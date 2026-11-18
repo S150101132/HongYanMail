@@ -15,7 +15,7 @@
 
 [Setup]
 AppId={{DDD65C07-9CFC-44D6-A0C9-36CDD453628C}
-AppName=鸿雁 · 工作邮箱
+AppName=鸿雁
 AppVersion={#AppVersion}
 AppVerName=鸿雁 {#AppVersion}
 AppPublisher=鸿雁
@@ -30,7 +30,7 @@ OutputDir=..\dist
 OutputBaseFilename=Hongyan-Setup-{#AppVersion}
 SetupIconFile=hongyan.ico
 UninstallDisplayIcon={app}\{#AppExe}
-UninstallDisplayName=鸿雁 · 工作邮箱
+UninstallDisplayName=鸿雁
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

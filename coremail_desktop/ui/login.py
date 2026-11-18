@@ -8,7 +8,7 @@ class LoginPane(QWidget):
         outer=QVBoxLayout(self); outer.addStretch()
         card=QWidget(); card.setObjectName('loginCard'); card.setMinimumWidth(500); card.setMaximumWidth(560)
         box=QVBoxLayout(card); box.setContentsMargins(32,32,32,32); box.setSpacing(18)
-        brand=QLabel('鸿雁  /  工作邮箱'); brand.setProperty('eyebrow',True); box.addWidget(brand)
+        brand=QLabel('鸿雁'); brand.setProperty('eyebrow',True); box.addWidget(brand)
         title=QLabel('让工作邮件，井然有序'); title.setProperty('heading',True); box.addWidget(title)
         note=QLabel('独立连接公司 Coremail · 密码仅用于本次登录'); note.setProperty('muted',True); box.addWidget(note)
         form=QFormLayout(); self.server=QLineEdit('https://newmail.inspur.com/coremail/'); self.account=QLineEdit(); self.password=QLineEdit(); self.password.setEchoMode(QLineEdit.EchoMode.Password)

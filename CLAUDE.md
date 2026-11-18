@@ -1,4 +1,4 @@
-# 鸿雁 · 工作邮箱 — project guide
+# 鸿雁 — project guide
 
 A Windows desktop client for the company Coremail server `https://newmail.inspur.com/coremail/`.
 Python 3.12 + PySide6 (Qt WebEngine). The web UI talks to a Qt-free backend through QWebChannel.

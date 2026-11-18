@@ -13,10 +13,10 @@ class MainWindow(QMainWindow):
         self.folder_generation = 0
         self.search_pattern=None; self.view_changes={}; self.next_offset=None; self.removed_count=0; self.folder_rows=[]
         self.task_composers = {}
-        self.setWindowTitle(APP_NAME+' · 工作邮箱'+(' · 演示数据' if demo else '')); self.setWindowIcon(app_icon()); self.resize(1280,800); self.setMinimumSize(1000,680)
+        self.setWindowTitle(APP_NAME+(' · 演示数据' if demo else '')); self.setWindowIcon(app_icon()); self.resize(1280,800); self.setMinimumSize(1000,680)
         toolbar=QToolBar(); toolbar.setMovable(False); self.addToolBar(toolbar)
         self.new_button=QPushButton('写邮件'); self.new_button.setProperty('primary',True); self.new_button.clicked.connect(lambda:self.compose('new')); toolbar.addWidget(self.new_button)
-        brand=QLabel('  '+APP_NAME+'  /  工作邮箱'); brand.setProperty('heading',True); toolbar.addWidget(brand)
+        brand=QLabel('  '+APP_NAME); brand.setProperty('heading',True); toolbar.addWidget(brand)
         spacer=QWidget(); spacer.setSizePolicy(__import__('PySide6.QtWidgets',fromlist=['QSizePolicy']).QSizePolicy.Policy.Expanding,__import__('PySide6.QtWidgets',fromlist=['QSizePolicy']).QSizePolicy.Policy.Preferred); toolbar.addWidget(spacer)
         folders_action=toolbar.addAction('文件夹'); folders_action.triggered.connect(lambda:self.folders.setVisible(not self.folders.isVisible()))
         drafts=toolbar.addAction('本机草稿'); drafts.triggered.connect(lambda:self.submit('list_drafts',{},0))

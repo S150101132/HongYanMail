@@ -78,7 +78,7 @@ class SentenceRecordTests(unittest.TestCase):
 
 class TitleBarTests(unittest.TestCase):
     def test_daily_app_sets_no_display_name(self):
-        # Qt appends it to what Windows shows (windowTitle() does not say so): 句子 - 鸿雁 · 工作邮箱.
+        # Qt appends it to what Windows shows (windowTitle() does not say so): 句子 - 鸿雁.
         import inspect
         from coremail_desktop import bootstrap
         source = inspect.getsource(bootstrap)

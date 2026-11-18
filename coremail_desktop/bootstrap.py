@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 def main(argv=None):
-    parser=argparse.ArgumentParser(description='鸿雁 · 工作邮箱')
+    parser=argparse.ArgumentParser(description='鸿雁')
     parser.add_argument('--demo',action='store_true',help='show explicitly synthetic data; no network')
     parser.add_argument('--classic',action='store_true',help='the earlier Qt Widgets interface')
     parser.add_argument('--minimized',action='store_true',help='start hidden in the tray (used by 开机自动启动)')
@@ -17,7 +17,7 @@ def main(argv=None):
     from PySide6.QtCore import QSettings
     from .ui.theme import apply_theme
     from .ui.main_window import MainWindow
-    app=QApplication.instance() or QApplication(sys.argv); app.setApplicationName('鸿雁'); app.setApplicationDisplayName('鸿雁 · 工作邮箱'); app.setOrganizationName('CoremailPreview')
+    app=QApplication.instance() or QApplication(sys.argv); app.setApplicationName('鸿雁'); app.setApplicationDisplayName('鸿雁'); app.setOrganizationName('CoremailPreview')
     apply_theme(app,QSettings('CoremailPreview','Desktop').value('dark',False,type=bool))
     if args.demo:
         from .ui.demo import DemoController
