@@ -701,15 +701,8 @@ class DemoAiClient:
                       'kind': 'done' if '完成' in s['text'] else 'wait' if '等待' in s['text'] else 'contact' if '邮件' in s['text'] else 'progress'}
                      for s in steps]
             return json.dumps({'items': items}, ensure_ascii=False), 0
-        if '鸿雁工作周报' in messages[0]['content']:
-            data = json.loads(text.partition('\n')[2])
-            done = [f'#{t["id"]} {t["system"]} {t["content"][:30]}' for t in data['active'] if t['end']]
-            moving = [f'#{t["id"]} {t["system"]} {t["records"][-1]["text"][:40]}' for t in data['active'] if t['records'] and not t['end']]
-            plan = [f'#{t["id"]} {t["system"]} {t["next"][:40]}' for t in data['unfinished'] if t['next']]
-            blocked = [f'#{t["id"]} {t["system"]} {t["blockers"][:40] or "受阻"}' for t in data['unfinished'] if t['status'] == '受阻']
-            return json.dumps({'subject': f'工作周报（演示，{data["from"]} 至 {data["to"]}）', 'summary': '演示模式：由本机根据任务记录生成，没有联网。',
-                               'sections': [{'title': '本周完成', 'items': done}, {'title': '本周进展', 'items': moving},
-                                            {'title': '受阻与风险', 'items': blocked}, {'title': '下周计划', 'items': plan}]}, ensure_ascii=False), 0
+        if '鸿雁周报助手' in messages[0]['content']:
+            return json.dumps(self._weekly('写本周周一到周日的 7 段日总结' in messages[0]['content']), ensure_ascii=False), 0
         if '鸿雁的表格结构助手' in messages[0]['content']:  # AI 优化表格: agrees with the page, names the purpose.
             data = json.loads(text.split('\n', 1)[1].rsplit('\n', 1)[0])
             return json.dumps({'tables': [{'purpose': 'expense' if any('费' in c['head'] for c in t['columns']) else 'list', 'rows': [], 'cols': [], 'emphasis': []}
@@ -784,6 +777,48 @@ class DemoAiClient:
         return json.dumps(value, ensure_ascii=False), 0
 
     @staticmethod
+    def _weekly(summary):
+        if summary:
+            return {'days': [
+                'BI系统：在驻场环境和客户 IT 同事梳理经营报表筛选口径；按现有样例搭建联调清单并记录待核对字段。CRM：和研发整理接口测试准备事项。',
+                'BI系统：继续验证报表筛选逻辑，逐项对照样例输出；整理口径差异并同步研发。CRM：根据接口联调记录补齐异常场景，更新后续复测清单。',
+                'BI系统：和研发在测试环境启动报表权限复核，梳理角色与数据范围的对应关系。CRM：整理客户反馈，按业务场景补写操作说明和测试步骤。',
+                'BI系统：继续复核权限样例并记录疑点，整理需要客户 IT 同事确认的数据范围。CRM：和研发回查异常流程，把复测顺序补充进联调文档。',
+                'BI系统：远程查看任务调度和近期告警，标注需要工作日跟进的现象。CRM：复盘本周的接口联调笔记，将待补材料归入共享工作清单。',
+                'BI系统：远程复看例行巡检记录，补齐告警核对步骤和交接说明。CRM：整理接口文档的待更新段落，把需协调的事项同步给国内研发。',
+                'BI系统：汇总本周报表口径、权限复核和巡检进展，明确下一阶段的样例验证顺序。CRM：归纳接口异常和复测准备事项，整理下周联调材料。',
+            ]}
+        from coremail_desktop.tasks.report import SLOTS
+        rows = [
+            (['BI系统：在驻场会议室和客户 IT 同事核对报表筛选口径，目的：确认联调所用的样例范围。',
+              'CRM：和项目经理线上对齐接口联调的场景清单，目的：安排复测顺序和人员配合。'],
+             ['BI系统：在测试环境和研发逐项调试经营报表，目的：定位筛选结果与样例的差异。',
+              'CRM：在测试环境和研发梳理接口异常用例，目的：补齐后续联调需要的测试样例。'],
+             ['CRM：整理联调记录并同步国内研发，目的：明确接口复测的待查事项和验证顺序。',
+              'BI系统：在项目工作区标记需核对的报表字段，目的：准备和客户确认的材料。']),
+            (['BI系统：和研发在测试环境复核报表权限样例，目的：检查不同角色的数据可见范围。'],
+             ['CRM：和客户 IT 同事线上走查异常处理流程，目的：补齐回归测试的场景和步骤。',
+              'BI系统：在项目工作区更新报表调试说明，目的：方便团队按统一步骤复核口径。'],
+             ['BI系统：汇总权限验证疑点并同步国内研发，目的：准备下一轮的数据范围核对。']),
+            (['CRM：和研发在测试环境检查接口回归用例，目的：整理需要补充的业务边界场景。'],
+             ['BI系统：和客户 IT 同事线上梳理报表异常样例，目的：把差异转成明确的验证步骤。'],
+             ['CRM：在共享工作区整理回归测试记录，目的：方便国内研发接手未核对的场景。']),
+            (['BI系统：线上和研发核对巡检告警处理说明，目的：为远程观察准备一致的检查口径。'],
+             ['CRM：在共享工作区梳理待更新的文档段落，目的：准备接口联调的交接材料。'],
+             ['BI系统：和国内研发远程核对巡检前的准备事项，目的：整理休息日轻量跟进清单。']),
+            (['BI系统：远程查看调度状态和例行巡检告警，目的：记录需要工作日跟进的现象。'],
+             ['CRM：在共享工作区整理接口联调笔记，目的：补齐测试交接需要的材料和背景。'],
+             ['BI系统：线上同步巡检要点给国内研发，目的：保留下周排查时可参考的现场信息。']),
+            (['CRM：远程复看近期接口告警并标记待核对项，目的：为工作日的异常复测准备线索。'],
+             ['BI系统：在项目工作区复盘报表调试笔记，目的：补齐样例验证的关键步骤和依据。'],
+             ['CRM：线上向国内研发同步文档补充点，目的：确认后续测试交接所需的信息。']),
+            (['BI系统：在驻场环境回顾报表口径的待核对项，目的：准备下阶段联调所需的业务样例。'],
+             ['CRM：线上和项目经理梳理接口复测安排，目的：明确配合人员和先后验证顺序。'],
+             ['BI系统：整理当天沟通记录并准备次日检查清单，目的：衔接下一周的联调工作。']),
+        ]
+        return {'days': [dict(zip(SLOTS, row)) for row in rows]}
+
+    @staticmethod
     def _mail_plan(rules, mail):
         """转为任务 in demo mode: update the task the user named, else a new task from the subject."""
         import re
@@ -803,8 +838,8 @@ class DemoAiClient:
         import re
         found = re.search(r'(?<![\d.])(\d{1,4})(?![\d.])', text)
         status = next((s for s in ('受阻', '进行中', '未开始', '待处理', '待验收') if s in text), '')
-        if re.search(r'周报|总结|汇报', text):
-            return {'reply': '演示模式：生成本周周报。', 'questions': [], 'actions': [], 'report': {'from': '', 'to': ''}}
+        if '周报' in text:
+            return {'reply': '从任务页或 Ctrl+K 命令框打开「周报」。', 'questions': [], 'actions': []}
         if not found and re.search(r'哪些|查|找|列出|看看', text):
             return {'reply': f'演示模式：按「{status or text}」筛选任务（本机生成，没有联网）。', 'questions': [], 'actions': [],
                     'show': {'view': 'open' if status else 'all', 'query': status, 'ids': []}}

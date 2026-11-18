@@ -121,7 +121,7 @@ class PageTest(unittest.TestCase):
         self.assertIn('id="tk-filter"', page)
         self.assertIn("$('#tk-ask').onclick = () => showAsk();", tasks)
         self.assertNotIn("api('tasksCommand'", tasks)
-        self.assertIn("writeReport('last')", tasks)
+        self.assertIn("$('#tk-report').onclick = () => Weekly.open();", tasks)
         ai = self.read('ai.js')
         self.assertIn("S.local === 'today' && typeof TD !== 'undefined' && TD.task", ai)  # The task card goes along.
 

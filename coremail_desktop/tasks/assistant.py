@@ -50,8 +50,7 @@ SYSTEM = f"""你是「{MARKER}」，把用户的一句话变成对 Saudi-NG 任�
 10. 用户只是查找、查看或询问任务（不要求修改）时，不输出 actions，输出 show 让任务列表筛选出来，并在 reply 里直接回答（例如有几条、分别是什么状态）：
     "show":{{"view":"open|done|canceled|all","query":"在全部字段中都要出现的关键词，用空格分隔，可空","ids":[确定的编号]}}
     下面的数据只有未完成任务和最近归档的任务；查找更早的归档任务时用 query 关键词，由系统在全部任务中搜索。
-11. 用户要周报、工作总结、汇报时，不输出 actions，输出 "report":{{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}}（最多 62 天）。
-    本周是 {{week}}，上周是 {{lastweek}}（每周从周日开始）。用户没说时间就用本周。
+11. 用户要周报时，不输出 actions，在 reply 里告诉用户可从任务页或 Ctrl+K 命令框打开「周报」。
 12. 用户说新增前提任务、支线任务、依赖任务、子任务时，要同时做两件事：用 create 新建这条任务，并给它 "ref":"N1"（第二条 N2，依此类推）；
     再对原任务用 progress 记录这件事，并在 fields.blockers 写明依赖，例如「依赖 #N1：在 IT 环境开发连接 LDAP 的插件」（保留原有的其他阻塞原因）。
     新任务的 content 末尾注明「（#原任务编号 的前提）」，system 沿用原任务的系统，owner 按用户说的写。系统执行时会把 #N1 换成新任务的真实编号；用户会在确认时逐项决定是否执行。
@@ -59,7 +58,7 @@ SYSTEM = f"""你是「{MARKER}」，把用户的一句话变成对 Saudi-NG 任�
     在 reply 里说明「#编号 已在某日记录过这条进展」；只把真正新的部分（例如新任务、依赖关系、状态变化）放进 actions。
 
 输出格式（JSON 对象）：
-{{"reply":"一两句话说明你理解的操作，或回答用户的问题","questions":["需要用户补充的问题，没有就空数组"],"actions":[…],"show":null,"report":null}}"""
+{{"reply":"一两句话说明你理解的操作，或回答用户的问题","questions":["需要用户补充的问题，没有就空数组"],"actions":[…],"show":null}}"""
 
 
 def _clip(value, limit):
@@ -106,10 +105,7 @@ def context(tasks, text, focus=()):
 def build_messages(text, history, tasks, today):
     yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
     data = json.dumps(context(tasks, ' '.join([text] + [h['content'] for h in history if h['role'] == 'user'])), ensure_ascii=False)
-    from coremail_desktop.tasks.report import week_of
-    (week, lastweek) = week_of(today)
     prompt = SYSTEM.replace('{today}', today).replace('{yesterday}', yesterday)
-    prompt = prompt.replace('{week}', f'{week[0]} 至 {week[1]}').replace('{lastweek}', f'{lastweek[0]} 至 {lastweek[1]}')
     messages = [{'role': 'system', 'content': prompt},
                 {'role': 'system', 'content': '任务数据（JSON）：\n' + data}]
     messages += [{'role': h['role'], 'content': h['content']} for h in history]
@@ -191,11 +187,8 @@ def parse_plan(content):
                 continue
         show = {'view': show.get('view') if show.get('view') in ('open', 'done', 'canceled', 'all') else 'all',
                 'query': _text(show.get('query'), 100), 'ids': list(dict.fromkeys(ids))[:100]}
-    report = value.get('report') if isinstance(value.get('report'), dict) else None
-    if report is not None:
-        report = {'from': _text(report.get('from'), 10), 'to': _text(report.get('to'), 10)}
     return {'reply': _text(value.get('reply'), 500), 'questions': questions, 'actions': actions, 'candidates': candidates[:3],
-            'show': show, 'report': report, 'fit': value.get('fit') if value.get('fit') in FITS else ''}
+            'show': show, 'fit': value.get('fit') if value.get('fit') in FITS else ''}
 
 
 def resolve_refs(action, ids):

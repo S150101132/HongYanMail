@@ -93,7 +93,8 @@ BACKEND_METHODS = {
     'tasksCommand': 'tasks_command', 'tasksCommandRun': 'tasks_command_run',
     'tasksFromMail': 'tasks_from_mail', 'taskUndo': 'task_undo', 'tasksMailIndex': 'tasks_mail_index',
     'taskStory': 'task_story', 'taskStoryTitles': 'task_story_titles',
-    'tasksNewMail': 'tasks_new_mail', 'tasksAutoMail': 'tasks_auto_mail', 'tasksReport': 'tasks_report',
+    'tasksNewMail': 'tasks_new_mail', 'tasksAutoMail': 'tasks_auto_mail',
+    'weeklyOpen': 'weekly_open', 'weeklyGenerate': 'weekly_generate', 'weeklySave': 'weekly_save',
     'aiEncrypted': 'ai_encrypted', 'setAiEncrypted': 'set_ai_encrypted',
     'understandStatus': 'understand_status', 'setUnderstand': 'set_understand', 'understandPending': 'understand_pending',
     'understandFetch': 'understand_fetch', 'understandMail': 'understand_mail', 'understandCards': 'understand_cards',
@@ -116,9 +117,10 @@ FAST_METHODS = {'savedLogin', 'profile', 'prefs', 'cachedView', 'searchLocal', '
                 'recipientGroups', 'aiSettings', 'mcpStatus', 'setMcp', 'cancelAsk', 'cancelAi', 'precheck', 'archiveStatus', 'archiveView', 'searchArchive',
                 'cancelSend', 'heldSends', 'threadCounts', 'openAttachment',
                 'aiEncrypted', 'understandStatus', 'understandPending', 'understandCards', 'understandView', 'understandRules',
-                'memoryProjects', 'memoryFacts', 'memoryRecent', 'memoryWeek', 'memoryPerson', 'followups', 'aboutMe', 'notesList'}
+                'memoryProjects', 'memoryFacts', 'memoryRecent', 'memoryWeek', 'memoryPerson', 'followups', 'aboutMe', 'notesList',
+                'weeklyOpen', 'weeklySave'}
 # AI calls take up to a minute: their own thread, so mail work never waits behind them.
-AI_METHODS = {'summarize', 'aiTest', 'aiModels', 'askMailbox', 'tasksCommand', 'tasksFromMail', 'taskStoryTitles', 'tasksAutoMail', 'tasksReport',
+AI_METHODS = {'summarize', 'aiTest', 'aiModels', 'askMailbox', 'tasksCommand', 'tasksFromMail', 'taskStoryTitles', 'tasksAutoMail', 'weeklyGenerate',
               'replyIdeas', 'draftReply', 'writeFromNote', 'styleTables', 'summarizeThread', 'understandMail', 'assistantDraftWrite',
               'memoryWeekBrief', 'aboutDraft', 'contactCompanies', 'notesBackfill'}
 # Streamed AI text: each piece reaches the page as an aiStream event.
@@ -574,6 +576,12 @@ class _PrintHost:
         self._render_print(mid, remote, ready)
         return True
 
+    def native_copyText(self, text):
+        if not isinstance(text, str):
+            raise AppError('INVALID_REQUEST')
+        QApplication.clipboard().setText(text)
+        return True
+
     def native_copyMail(self, mids=()):
         """Ctrl+C on mail: the messages go on the clipboard as .eml files, to paste into a
         folder, a chat or another mail. Encrypted mail is copied as its encrypted original."""
@@ -796,7 +804,7 @@ class AppShell(_PrintHost, QMainWindow):
             menu.addAction(action)
         self._tray_menu = menu
         self.tray.setContextMenu(menu)
-        self.tray.setToolTip('鸿雁 · 工作邮箱')
+        self.tray.setToolTip('鸿雁')
         self.tray.activated.connect(lambda reason: self.bring_to_front()
                                     if reason in (QSystemTrayIcon.ActivationReason.Trigger,
                                                   QSystemTrayIcon.ActivationReason.DoubleClick) else None)
@@ -818,7 +826,7 @@ class AppShell(_PrintHost, QMainWindow):
 
     def _show_title(self):
         """Unread count, name and the day's English sentence."""
-        title = f'鸿雁 · 工作邮箱　　{self.backend.daily_line()}'
+        title = f'鸿雁　　{self.backend.daily_line()}'
         self.setWindowTitle(f'({self._unread}) {title}' if self._unread else title)
 
     def _title_tick(self):
@@ -835,7 +843,7 @@ class AppShell(_PrintHost, QMainWindow):
 
     def _set_unread(self, count):
         self._unread = count
-        title = '鸿雁 · 工作邮箱'
+        title = '鸿雁'
         self._show_title()
         self.tray.setToolTip(f'{title} · {count} 封未读' if count else title)
 

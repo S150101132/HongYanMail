@@ -158,7 +158,6 @@ i[data-icon] svg { width: 100%; height: 100%; }
 @keyframes pulse { 50% { transform: scale(.92); opacity: .7; } }
 .logo.small { width: 24px; height: 24px; border-radius: 7px; }
 .brand-name { font-weight: 700; font-size: var(--fs-lg); letter-spacing: .5px; }
-.brand-sub { color: var(--muted); margin-left: 4px; }
 
 /* Login */
 .login { position: fixed; inset: 0; display: grid; place-items: center;
@@ -447,6 +446,8 @@ body.moving, body.moving * { cursor: move !important; user-select: none; }
 .toast.hold .hold-text { font-variant-numeric: tabular-nums; }
 /* Composer tables: a faint guide even when the table has no border; never sent. */
 .cmp-editor table td, .cmp-editor table th { outline: 1px dotted rgba(127, 127, 127, .35); outline-offset: -1px; }
+/* The signature's layout table is designed, not edited: no guides over it. */
+.cmp-editor .hy-signature td, .cmp-editor .hy-signature th { outline: none; }
 .cmp-editor img { max-width: 100%; }
 /* Table cells measure as in the recipient's mail (content-box): their widths are the mail's (table/layout.js). */
 .cmp-editor td, .cmp-editor th, .sig-editor td, .sig-editor th { box-sizing: content-box; }
@@ -1363,3 +1364,40 @@ html:not(.tb-lean) .lean-only { display: none !important; }
 .ask-notes { margin: 6px 0 0; }
 @media (max-width: 760px) { .nt-split { grid-template-columns: 1fr; } }
 .me-tick { flex: none; margin: 0 2px 0 0; }
+
+/* 周报 */
+.weekly-card { width: 1140px; }
+.weekly-head { gap: 8px; border-bottom: 1px solid var(--line-2); }
+.weekly-head > b { white-space: nowrap; }
+#weekly-body { scrollbar-gutter: stable; padding-top: 12px; }
+#weekly-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#weekly-fields h3 { margin: 12px 0 8px; font-size: var(--fs-md); }
+#weekly-plan-title { scroll-margin-top: 12px; }
+#weekly-paste { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+#weekly-paste summary { cursor: pointer; color: var(--text-2); }
+#weekly-pasted { display: block; margin-top: 8px; }
+.weekly-day { display: grid; grid-template-columns: 54px minmax(0, 1fr); align-items: start; gap: 10px; margin-bottom: 6px; }
+.weekly-day > b, .weekly-plan-day > b { padding-top: 9px; font-size: var(--fs-sm); }
+.weekly-editor { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+#weekly .weekly-editor textarea { flex: 1; field-sizing: content; min-height: 48px; padding: 5px 8px; font-size: var(--fs-sm); }
+#weekly textarea:focus { border-color: var(--accent); }
+.weekly-copy { flex: none; margin-top: 3px; }
+.weekly-copy.copied { color: var(--ok-strong); background: var(--ok-bg); }
+.weekly-copy:disabled { opacity: .35; cursor: default; }
+.weekly-grid { display: grid; grid-template-columns: 52px repeat(3, minmax(0, 1fr)); gap: 12px; }
+.weekly-grid-head { position: sticky; top: 0; z-index: 1; padding: 7px 0; background: var(--panel); color: var(--text-2); font-size: var(--fs-sm); }
+.weekly-plan-day { border-top: 1px solid var(--line-2); padding: 8px 0; }
+.weekly-slot { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.weekly-slot-label { display: none; }
+.weekly-carry { padding: 6px 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); color: var(--text-2); }
+.weekly-carry > span { font-size: var(--fs-xs); font-weight: 600; }
+.weekly-carry ul { margin: 3px 0 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.weekly-carry li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.weekly-carry li + li { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.weekly-add { justify-self: start; color: var(--muted); }
+@media (max-width: 760px) {
+  .weekly-head { flex-wrap: wrap; }
+  .weekly-grid { grid-template-columns: minmax(0, 1fr); }
+  .weekly-grid-head { display: none; }
+  .weekly-slot-label { display: block; color: var(--text-2); font-size: var(--fs-sm); }
+}

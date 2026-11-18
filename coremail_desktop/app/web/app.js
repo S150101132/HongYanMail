@@ -1,5 +1,5 @@
 'use strict';
-/* 鸿雁 · 工作邮箱 — web interface. Talks to Python only through the Qt bridge. */
+/* 鸿雁 — web interface. Talks to Python only through the Qt bridge. */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -2080,6 +2080,7 @@ function handleKey(e) {
     if (e.key === 'Escape') { $$('#prompt [data-close], #settings [data-close]').forEach((b) => !b.closest('.hidden') && b.click()); }
     return;
   }
+  if (!$('#weekly').classList.contains('hidden')) { Weekly.key(e); return; }
   if (e.ctrlKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quitApp(); return; }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'c' || e.key === 'C') && (READER_MID || (!$('#app').classList.contains('hidden') && !['tasks', 'contacts'].includes(S.local)))
       && copyMail(e)) return;

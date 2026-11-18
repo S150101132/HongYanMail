@@ -354,7 +354,7 @@ class WiringTest(unittest.TestCase):
         from coremail_desktop.app import shell
         for name in ('aiSettings', 'setAiSettings', 'aiTest', 'summarize'):
             self.assertIn(name, shell.BACKEND_METHODS)
-        self.assertEqual(shell.AI_METHODS, {'summarize', 'aiTest', 'aiModels', 'askMailbox', 'tasksCommand', 'tasksFromMail', 'taskStoryTitles', 'tasksAutoMail', 'tasksReport',
+        self.assertEqual(shell.AI_METHODS, {'summarize', 'aiTest', 'aiModels', 'askMailbox', 'tasksCommand', 'tasksFromMail', 'taskStoryTitles', 'tasksAutoMail', 'weeklyGenerate',
                                             'replyIdeas', 'draftReply', 'writeFromNote', 'styleTables', 'summarizeThread', 'understandMail',
                                             'assistantDraftWrite', 'memoryWeekBrief', 'aboutDraft', 'contactCompanies', 'notesBackfill'})
         self.assertFalse(shell.AI_METHODS & shell.FAST_METHODS)

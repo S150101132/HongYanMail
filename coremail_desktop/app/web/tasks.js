@@ -54,7 +54,6 @@ function renderTaskList() {
   $('#tk-sub').textContent = st.mode === 'trial' ? '演练模式' : '';
   $('#tk-new').classList.toggle('hidden', st.mode === 'off');
   $('#tk-ask').classList.toggle('hidden', st.mode === 'off');
-  $('#tk-report').classList.toggle('hidden', st.mode === 'off');
   $('.tk-filter-row').classList.toggle('hidden', st.mode === 'off');
   renderTaskBanner();
   if (st.mode === 'off') {
@@ -577,10 +576,7 @@ $('#tk-filter').addEventListener('keydown', async (e) => {
   if (!TK.rows.some((r) => r.id === TK.selected)) toast(`没有编号为 ${number[1]} 的任务`, { error: true });
 });
 $('#tk-ask').onclick = () => showAsk();
-$('#tk-report').onclick = () => {
-  const r = $('#tk-report').getBoundingClientRect();
-  showMenu(r.left, r.bottom + 4, [{ label: '本周周报', icon: 'mail', run: () => writeReport('') }, { label: '上周周报', icon: 'mail', run: () => writeReport('last') }]);
-};
+$('#tk-report').onclick = () => Weekly.open();
 
 // pick: the action's index when it gets a checkbox (each operation confirmed on its own).
 function planItem(p, pick, on = true) {
@@ -708,32 +704,6 @@ document.addEventListener('click', async (e) => {
   clearTaskFilter(); TK.view = 'all'; TK.selected = Number(chip.dataset.task); TK.tab = 'story';
   await openTasks();
 }, true);
-
-// ---------------------------------------------------------------- 周报
-// range: {from, to}, '' (this week) or 'last'. The report opens as a new mail; nothing is sent.
-async function writeReport(range) {
-  let start = '', end = '';
-  if (range === 'last') {
-    const today = new Date(tkToday() + 'T00:00:00');
-    const sunday = new Date(today); sunday.setDate(today.getDate() - today.getDay() - 7);
-    const saturday = new Date(sunday); saturday.setDate(sunday.getDate() + 6);
-    start = isoDay(sunday); end = isoDay(saturday);
-  } else if (range && range.from) { start = range.from; end = range.to || tkToday(); }
-  if (!(await tkAiConsent())) return;
-  toast('正在汇总任务记录并写周报…');
-  try {
-    const report = await api('tasksReport', { start, end });
-    const draft = await api('compose', { mode: 'new' });
-    draft.subject = report.subject;
-    draft.html = report.html + (draft.html || '');  // The signature stays below the report.
-    openComposer(draft);
-    C.dirty = true;
-    toast(`周报已写入新邮件（${report.from} 至 ${report.to}，涉及 ${report.active} 项任务）。请核对内容、填写收件人后再发送`, { ms: 8000 });
-  } catch (err) {
-    fail(err);
-    if (err.code === 'AI_NOT_CONFIGURED') openSettings('ai');
-  }
-}
 
 // ---------------------------------------------------------------- mail links
 async function linkMailToTask(m) {

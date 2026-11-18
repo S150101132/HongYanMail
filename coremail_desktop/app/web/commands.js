@@ -122,10 +122,7 @@ if (typeof document !== 'undefined') {
     }
     if (typeof MG !== 'undefined') add('命令', 'folderplus', '新建文件夹', () => MG.createFolder(null), ['建文件夹']);
     if (typeof toggleSidebar === 'function') add('命令', 'sidebar', '隐藏 / 显示左侧栏', () => toggleSidebar(), ['侧栏', '左侧栏'], 'Ctrl+B');
-    if (typeof writeReport === 'function') {
-      add('命令', 'mail', '写本周周报', () => writeReport(''), ['周报', '本周周报', '工作周报']);
-      add('命令', 'mail', '写上周周报', () => writeReport('last'), ['上周周报']);
-    }
+    add('命令', 'tasks', '周报', () => Weekly.open(), ['本周总结', '下周计划']);
     add('命令', 'tasks', '新建任务', () => { if (S.local !== 'tasks') $('#nav-tasks').click(); setTimeout(() => $('#tk-new').click(), 50); }, ['任务', '加任务']);
     add('命令', 'lock', '解锁个人证书', () => unlockCertificate(), ['证书', '解锁证书']);
     const theme = (t, label, names) => add('外观', 'settings', label, async () => {

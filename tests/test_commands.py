@@ -62,6 +62,8 @@ class WiringTest(unittest.TestCase):
         source = (WEB / 'commands.js').read_text(encoding='utf-8')
         self.assertIn('<script src="commands.js"></script>', page)
         self.assertLess(page.index('src="tasks.js"'), page.index('src="commands.js"'))  # Uses runCommand, showAsk, MG.
+        self.assertLess(page.index('src="weekly.js"'), page.index('src="tasks.js"'))
+        self.assertIn("'周报', () => Weekly.open()", source)
         self.assertIn('id="palette"', page)
         self.assertIn("CP.open()", (WEB / 'app.js').read_text(encoding='utf-8'))  # Ctrl+K
         # The reader's and the selection's buttons become commands as they stand, so every

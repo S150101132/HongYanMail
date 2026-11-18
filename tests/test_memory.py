@@ -179,7 +179,7 @@ class BackendTest(unittest.TestCase):
         after = b.memory_correct(line[0]['id'], 'edit', '11-01 安装')
         self.assertEqual(after['facts'][0]['actor'], 'user')
         # The AI summary of the week: kept for the same facts, made again when they change.
-        with mock.patch('coremail_desktop.tasks.report.week_of', return_value=[('2000-01-01', '2100-01-01')] * 2):
+        with mock.patch.object(b, '_memory_week_range', return_value=('2000-01-01', '2100-01-01')):
             group = b.memory_week()['groups'][0]
             self.assertEqual([f['text'] for f in group['facts'] if f['id'] in group['key']], ['11-01 安装'])
             b.ai_client = ai = FakeAi(json.dumps({'projects': [{'project': group['project'], 'brief': '安装定在 11-01', 'points': []}]}))

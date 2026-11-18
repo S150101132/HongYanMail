@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>鸿雁 · 工作邮箱</title>
+<title>鸿雁</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
 <!-- Login -->
 <section id="login" class="login hidden">
   <div class="login-card">
-    <div class="brand-row"><span class="logo"></span><span class="brand-name">鸿雁</span><span class="brand-sub">工作邮箱</span></div>
+    <div class="brand-row"><span class="logo"></span><span class="brand-name">鸿雁</span></div>
     <h1>欢迎回来</h1>
     <p class="muted">使用公司邮箱账号登录。密码仅在本机加密保存。</p>
     <form id="login-form" autocomplete="off">
@@ -125,7 +125,7 @@
     <section class="tk-list-pane">
       <div class="list-head tk-list-head">
         <div class="list-title-row tk-title-row"><h2>任务</h2><span id="tk-sub" class="muted small"></span><span class="spacer"></span>
-          <button id="tk-report" class="btn ghost sm" title="按任务进展起草周报，写进一封新邮件（不会发出）"><i data-icon="mail"></i>周报</button>
+          <button id="tk-report" class="btn ghost sm" title="打开本周总结和下周计划"><i data-icon="tasks"></i>周报</button>
           <button id="tk-new" class="btn ghost sm" title="不用 AI，手动填写新建任务"><i data-icon="pen"></i>新建</button></div>
         <div class="tk-filter-row"><label class="tk-filter"><i data-icon="search"></i><input id="tk-filter" type="search" spellcheck="false" placeholder="筛选：关键词；输入编号回车直接打开"></label>
           <button id="tk-ask" class="icon-btn" title="问鸿雁：在右侧对话里查任务、记进展、起草回复，会带上选中的任务 (Ctrl+J)"><i data-icon="ask"></i></button></div>
@@ -298,6 +298,34 @@
   <button data-w="120">小</button><button data-w="240">中</button><button data-w="480">大</button><button data-w="orig">原始大小</button><button data-w="del" class="danger">删除</button></div>
 
 <!-- Settings -->
+<div id="weekly" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="weekly-title">
+  <div class="modal-card weekly-card">
+    <div class="modal-head weekly-head">
+      <b id="weekly-title">周报</b><span class="spacer"></span>
+      <span id="weekly-status" class="muted small" role="status"></span>
+      <button id="weekly-gen-summary" class="btn ghost sm" disabled>重新生成总结</button>
+      <button id="weekly-gen-plan" class="btn ghost sm" disabled>重新生成计划</button>
+      <button id="weekly-close" class="icon-btn" title="关闭" aria-label="关闭周报"><i data-icon="close"></i></button>
+    </div>
+    <div class="modal-body" id="weekly-body">
+      <fieldset id="weekly-fields" class="hidden" disabled>
+        <section aria-labelledby="weekly-days-title">
+          <details id="weekly-paste"><summary>本周已填的计划（可粘贴）</summary>
+            <textarea id="weekly-pasted" rows="3" maxlength="50000" aria-label="本周已填的计划（可粘贴）"></textarea>
+          </details>
+          <h3 id="weekly-days-title">本周总结</h3>
+          <div id="weekly-days"></div>
+        </section>
+        <section aria-labelledby="weekly-plan-title">
+          <h3 id="weekly-plan-title">下周计划</h3>
+          <div class="weekly-grid weekly-grid-head" aria-hidden="true"><span></span><b>上午</b><b>下午</b><b>晚上</b></div>
+          <div id="weekly-plan"></div>
+        </section>
+      </fieldset>
+    </div>
+  </div>
+</div>
+
 <div id="settings" class="modal hidden" role="dialog" aria-label="设置">
   <div class="modal-card st-card">
     <div class="modal-head"><b>设置</b><span class="spacer"></span><button class="icon-btn" data-close><i data-icon="close"></i></button></div>
@@ -517,6 +545,7 @@
 <script src="mention.js"></script>
 <script src="ai.js"></script>
 <script src="archive.js"></script>
+<script src="weekly.js"></script>
 <script src="tasks.js"></script>
 <script src="understand.js"></script>
 <script src="memory.js"></script>

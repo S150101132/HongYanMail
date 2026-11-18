@@ -559,7 +559,8 @@ class CommandTests(unittest.TestCase):
         self.assertFalse(any('自研' in s['text'] or '撤销' in s['text'] for s in steps))
         self.assertEqual([e['kind'] for e in center.get(302)['events'][:3]], ['undone', 'progress', 'progress'])
         from coremail_desktop.tasks import report  # 周报 leaves them out too.
-        material = report.gather(list(center.store.tasks.values()), center.store.events(), '2026-10-18', '2026-10-24')
+        start, end, _, _ = report.week_of(center.today())
+        material = report.gather(list(center.store.tasks.values()), center.store.events(), start, end)
         records = next(t for t in material['active'] if t['id'] == 302)['records']
         self.assertEqual([r['text'] for r in records], ['改由 LDAP 插件对接'])
 
@@ -706,34 +707,21 @@ class CommandTests(unittest.TestCase):
         self.backend.open_message('demo3', mark_read=False)
         self.assertEqual(self.backend.tasks_auto_mail(302, 'demo3')['skipped'], 'nothing')
 
-    def test_weekly_report_uses_the_week_and_escapes_the_model(self):
+    def test_weekly_summary_gathers_the_full_week_when_tasks_are_on(self):
+        self.backend.login('https://demo.invalid/coremail/', 'demo@example.invalid', 'demo', True)
         center = self.backend.tasks
         center.progress(302, center.get(302)['rev'], '客户回复周四开通', date='2026-10-19')
         center.progress(330, center.get(330)['rev'], '上上周的事', date='2026-10-05')
+        center.progress(302, center.get(302)['rev'], '周日巡检', date='2026-10-25')
         center.complete(333, center.get(333)['rev'])
-        self.reply = {'subject': '工作周报', 'summary': '本周 <b>顺利</b>', 'sections': [
-            {'title': '本周完成', 'items': ['#333 CRM 完成验证']}, {'title': '本周进展', 'items': ['#302 CRM <script>x</script>']},
-            {'title': '别的', 'items': ['丢弃']}]}
-        result = self.backend.tasks_report()
-        self.assertEqual((result['from'], result['to']), ('2026-10-18', '2026-10-20'))  # Sunday to today.
-        material = json.loads(self.seen[0][1]['content'].partition('\n')[2])
+        self.reply = {'days': ['CRM：完成测试。'] * 7}
+        result = self.backend.weekly_generate('summary')
+        self.assertEqual((result['from'], result['to']), ('2026-10-19', '2026-10-25'))
+        material = json.loads(self.seen[0][1]['content'].splitlines()[1])
         self.assertEqual({t['id'] for t in material['active']}, {302, 333})  # 330's record is outside the week.
+        self.assertIn('周日巡检', [r['text'] for r in material['active'][0]['records']])
         self.assertEqual(material['active'][1]['end'], '2026-10-20')
         self.assertEqual([t['id'] for t in material['unfinished']], [302, 330])
-        self.assertIn('&lt;script&gt;', result['html'])
-        self.assertNotIn('<script>', result['html'])
-        self.assertIn('<h3 style="margin:16px 0 6px;font-size:15px">受阻与风险</h3>', result['html'])
-        self.assertIn('未完成任务一览', result['html'])
-        self.assertNotIn('丢弃', result['html'])
-        self.assertIn('- #333 CRM 完成验证', result['text'])
-        for start, end in (('2026-10-20', '2026-10-01'), ('2026-01-01', '2026-10-01'), ('x', '2026-10-01')):
-            with self.assertRaises(AppError) as caught:
-                self.backend.tasks_report(start, end)
-            self.assertEqual(caught.exception.code, 'TASK_REPORT_RANGE')
-        from coremail_desktop.app.demo import DemoAiClient
-        self.backend.ai_client = DemoAiClient()
-        self.assertEqual(self.backend.tasks_command('帮我写个上周的周报')['report'], {'from': '', 'to': ''})
-        self.assertIn('#302', self.backend.tasks_report('2026-10-18', '2026-10-20')['html'])
 
     def test_demo_assistant_plans_from_a_number(self):
         from coremail_desktop.app.demo import DemoAiClient

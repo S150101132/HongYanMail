@@ -16,7 +16,7 @@ from coremail_desktop.app import shell  # noqa: E402
 from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from coremail_desktop.app.backend import MailBackend  # noqa: E402
-from coremail_desktop.app.demo import DemoAdapter  # noqa: E402
+from coremail_desktop.app.demo import DemoAdapter, DemoAiClient  # noqa: E402
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else 'analysis/screens')
 theme = sys.argv[2] if len(sys.argv) > 2 else 'light'
@@ -514,8 +514,24 @@ STEPS += [
 ]
 
 
+def weekly_setup():
+    backend.ai_client = DemoAiClient()
+    backend.weekly_generate('summary')
+    backend.weekly_generate('plan')
+
+
+Y1 = len(STEPS)
+STEPS += [
+    (1200, weekly_setup, None),
+    (500, "$('#nav-tasks').click()", None),
+    (500, "$('#tk-report').click()", None),
+    (500, "$('#weekly-plan-title').scrollIntoView({ block: 'start' })", 'weekly-plan'),
+]
+
+
 def run(index=0):
     if index >= len(STEPS):
+        window.close()
         app.quit()
         return
     delay, script, name, *target = STEPS[index] + (None,)
@@ -537,6 +553,9 @@ def run(index=0):
     QTimer.singleShot(delay, act)
 
 
-run(NT if os.environ.get("HONGYAN_WALK_NT") else C3 if os.environ.get("HONGYAN_WALK_C3") else ME if os.environ.get("HONGYAN_WALK_ME") else AM if os.environ.get("HONGYAN_WALK_AM") else X1 if os.environ.get('HONGYAN_WALK_X1') else N1 if os.environ.get('HONGYAN_WALK_N1') else R5 if os.environ.get('HONGYAN_WALK_R5') else POLISH if os.environ.get('HONGYAN_WALK_POLISH') else R2 if os.environ.get('HONGYAN_WALK_R2') else M2 if os.environ.get('HONGYAN_WALK_M2') else SEC if os.environ.get('HONGYAN_WALK_SEC') else U1 if os.environ.get('HONGYAN_WALK_U1') else V10 if os.environ.get('HONGYAN_WALK_V10') else V07 if os.environ.get('HONGYAN_WALK_V07') else V05 if os.environ.get('HONGYAN_WALK_V05') else 0)
+run(Y1 if os.environ.get('HONGYAN_WALK_Y1') else NT if os.environ.get("HONGYAN_WALK_NT") else C3 if os.environ.get("HONGYAN_WALK_C3") else ME if os.environ.get("HONGYAN_WALK_ME") else AM if os.environ.get("HONGYAN_WALK_AM") else X1 if os.environ.get('HONGYAN_WALK_X1') else N1 if os.environ.get('HONGYAN_WALK_N1') else R5 if os.environ.get('HONGYAN_WALK_R5') else POLISH if os.environ.get('HONGYAN_WALK_POLISH') else R2 if os.environ.get('HONGYAN_WALK_R2') else M2 if os.environ.get('HONGYAN_WALK_M2') else SEC if os.environ.get('HONGYAN_WALK_SEC') else U1 if os.environ.get('HONGYAN_WALK_U1') else V10 if os.environ.get('HONGYAN_WALK_V10') else V07 if os.environ.get('HONGYAN_WALK_V07') else V05 if os.environ.get('HONGYAN_WALK_V05') else 0)
 app.exec()
+if backend.tasks:
+    backend.tasks.close()
+backend.logout()
 print('saved to', out)

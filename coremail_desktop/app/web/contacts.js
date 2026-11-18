@@ -330,9 +330,10 @@ function factsHtml(p) {
   return PERSON_FIELDS.filter(([k]) => p[k]).map(([k, label]) =>
     `<dt>${label}</dt><dd class="copyable" data-copy="${esc(p[k])}" title="点击复制${label}">${esc(p[k])}<i data-icon="copy"></i></dd>`).join('');
 }
-function copyText(text, label) {
-  const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select();
-  const ok = document.execCommand('copy'); t.remove(); toast(ok ? `已复制${label || ''}` : '无法访问剪贴板', { error: !ok });
+async function copyText(text, label) {
+  const ok = await api('copyText', { text }).catch(() => false);
+  toast(ok ? `已复制${label || ''}` : '无法访问剪贴板', { error: !ok });
+  return ok;
 }
 document.addEventListener('click', (e) => {
   const dd = e.target.closest('.copyable'); if (!dd) return;

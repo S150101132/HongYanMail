@@ -387,6 +387,8 @@ class MailBackend:
         self._archive_scan = None  # {'done', 'total'} while a scan runs.
         self._archive_key = ''
         self.tasks = None  # 任务中心 (tasks/center.py), opened on first use.
+        self._tasks_init_lock = threading.Lock()
+        self._weekly_lock = threading.Lock()  # 周报: save edits and merge AI output on separate bridge threads.
         self.memory = None  # 理解层 (memory/store.py): cards and correction rules of this account.
         self._understand_failed = {}  # mid -> code: mail the 理解层 could not read this session (not retried).
         self.ai_client = None  # Demo and tests: a stand-in chat client used instead of the configured one.
@@ -3633,10 +3635,11 @@ class MailBackend:
 
     # 任务中心 (tasks/center.py): not tied to the mail account, usable signed out.
     def _tasks(self):
-        if self.tasks is None:
-            from coremail_desktop.tasks.center import TaskCenter
-            self.tasks = TaskCenter(self.data_dir / 'tasks', self.protector)
-        return self.tasks
+        with self._tasks_init_lock:
+            if self.tasks is None:
+                from coremail_desktop.tasks.center import TaskCenter
+                self.tasks = TaskCenter(self.data_dir / 'tasks', self.protector)
+            return self.tasks
 
     def tasks_status(self):
         return self._tasks().status()
@@ -3764,19 +3767,103 @@ class MailBackend:
                 'source': 'archive' if mid.startswith('arc:') else 'eml' if mid.startswith('eml:') else 'server',
                 'attachments': [a.name for a in document.attachments][:20], 'text': text}
 
-    def tasks_report(self, start='', end=''):
-        """周报 for start..end (Riyadh dates; default this week, Sunday to today): the subject,
-        mail HTML and plain text, written by the AI from the task records of that time."""
+    def _weekly_today(self):
+        from coremail_desktop.tasks.rules import local_today
+        return self.tasks.today() if self.tasks else local_today()
+
+    def _weekly_view(self, cache, today):
         from coremail_desktop.tasks import report
-        center = self._tasks()
-        if center.status()['mode'] == 'off':
-            raise AppError('TASK_NOT_IMPORTED')
-        if not start and not end:
-            start, end = report.week_of(center.today())[0]
-        start, end = report.check_range(str(start or ''), str(end or ''))
-        material = report.gather(list(center.store.tasks.values()), center.store.events(), start, end)
-        content, _ = self._ai_call(report.messages(material), max_tokens=report.REPORT_TOKENS, json_mode=True)
-        return {**report.render(report.parse(content), material), 'from': start, 'to': end, 'active': len(material['active'])}
+        if cache is None:
+            raise AppError('NOT_AUTHENTICATED')
+        start, end, year, week = report.week_of(today)
+        key = report.week_key(year, week)
+        monday = datetime.fromisoformat(start)
+        previous = (monday - timedelta(days=7)).isocalendar()
+        following = (monday + timedelta(days=7)).isocalendar()
+        prior = cache.get('weekly:' + report.week_key(previous.year, previous.week)) or report.empty()
+        plan = report.expand_plan(prior['plan'])
+        record = {'key': key, 'year': year, 'week': week, 'from': start, 'to': end, 'nextWeek': following.week,
+                  'hasCurrentPlan': plan is not None, **cache.get('weekly:' + key, report.empty())}
+        return record, plan
+
+    def weekly_open(self):
+        """Current week's editable record and dates, from the encrypted mail cache."""
+        with self._weekly_lock:
+            return self._weekly_view(self.cache, self._weekly_today())[0]
+
+    def weekly_save(self, record):
+        from coremail_desktop.tasks import report
+        if not isinstance(record, dict) or not isinstance(record.get('key'), str):
+            raise AppError('WEEKLY_INVALID')
+        with self._weekly_lock:
+            cache = self.cache
+            current, _ = self._weekly_view(cache, self._weekly_today())
+            if record['key'] != current['key']:
+                raise AppError('WEEKLY_WEEK_CHANGED')
+            cache.set('weekly:' + current['key'], report.edits(record))
+        return True
+
+    def _weekly_mail(self, cache, start, end):
+        """Cached subjects and local dates only; the same encrypted-mail exclusions as 理解层."""
+        from coremail_desktop.tasks.rules import local_today
+        folders = self._folders or cache.get('folders') or []
+        roles = {f['id']: f.get('role') for f in folders}
+        sent = {fid for fid, role in roles.items() if role == 'sent'} or {'3'}
+        first = datetime.fromisoformat(start).timestamp()
+        after = (datetime.fromisoformat(end) + timedelta(days=1)).timestamp()
+        rows = cache.matching(lambda r: first <= (r.get('ts') or 0) < after and not r.get('mailbox'))
+        memory, material = self.memory, {'sent': [], 'act': []}
+        for row in sorted(rows, key=lambda r: (r['ts'], r['id'])):
+            flags, fid = row['flags'], row['fid']
+            if flags.get('draft') or flags.get('scheduleDelivery'):
+                continue
+            if fid in sent:
+                kind = 'sent'
+            elif memory and roles.get(fid) not in UNDERSTAND_SKIP:
+                card = memory.card(row['id']) or {}
+                if card.get('kind') != 'act' or not card.get('sure'):
+                    continue
+                kind = 'act'
+            else:
+                continue
+            if self._ai_access(row['id'], 'decrypted' if flags.get('encrypted') else 'none') == 'ok':
+                material[kind].append({'date': local_today(datetime.fromtimestamp(row['ts'], timezone.utc)), 'subject': row['subject']})
+        return material
+
+    def weekly_generate(self, part):
+        """Generate and save one part, keeping edits to the other part and to the pasted plan."""
+        from coremail_desktop.memory.profile import prompt, with_profile
+        from coremail_desktop.tasks import report
+        if part not in ('summary', 'plan'):
+            raise AppError('WEEKLY_INVALID')
+        with self._weekly_lock:
+            cache, today = self.cache, self._weekly_today()
+            record, plan = self._weekly_view(cache, today)
+        start, end = record['from'], record['to']
+        center = self.tasks or (self._tasks() if (self.data_dir / 'tasks' / 'tasks.db').is_file() else None)
+        tasks, events = (), ()
+        if center and center.status()['mode'] != 'off':
+            tasks = list(center.store.tasks.copy().values())
+            if part == 'summary':
+                events = center.store.events()
+        if part == 'summary':
+            material = {'currentPlan': plan if plan is not None else record['pastedPlan'], 'today': today,
+                        **report.gather(tasks, events, start, end),
+                        **self._weekly_mail(cache, start, end)}
+        else:
+            sunday = datetime.fromisoformat(end).date()
+            material = {'from': (sunday + timedelta(days=1)).isoformat(), 'to': (sunday + timedelta(days=7)).isoformat(),
+                        'unfinished': report.unfinished(tasks), 'days': record['days']}
+        about = prompt(self._profile_items(), self._projects()) if self.memory else ''
+        content, _ = self._ai_call(with_profile(report.messages(part, material), about), max_tokens=report.TOKENS[part], json_mode=True)
+        generated = report.parse(part, content)
+        with self._weekly_lock:
+            if cache is not self.cache:
+                raise AppError('NOT_AUTHENTICATED')
+            record, _ = self._weekly_view(cache, today)
+            record.update(generated)
+            cache.set('weekly:' + record['key'], report.edits(record))
+        return record
 
     def tasks_new_mail(self):
         """New mail in the conversations of unfinished tasks not yet looked at by 自动更新, one
@@ -4907,15 +4994,20 @@ class MailBackend:
         return name, [{**_fact_view(f), 'rows': [r for r in (self.cache.summary(s['mid']) for s in f['sources'] if s.get('mid')) if r]} for f in rows]
 
     # 每周需要知道、人物卡片、催办 (M3) -------------------------------------------------
+    @staticmethod
+    def _memory_week_range(offset):
+        today = datetime.now().date()
+        sunday = today - timedelta(days=(today.weekday() + 1) % 7 + offset * 7)
+        return sunday.isoformat(), ((sunday + timedelta(days=6)) if offset else today).isoformat()
+
     def memory_week(self, offset=0):
         """本周你需要知道的 (offset 1: last week): per project, the facts of the week."""
         from coremail_desktop.memory.merge import week
-        from coremail_desktop.tasks.report import week_of
         if offset not in (0, 1):
             raise AppError('MEMORY_INVALID')
         if not self._understand_on():
             return {'from': '', 'to': '', 'groups': []}
-        start, end = week_of(datetime.now().date().isoformat())[offset]
+        start, end = self._memory_week_range(offset)
         return {'from': start, 'to': end, 'groups': [{'project': g['project'], 'facts': [_fact_view(f) for f in g['facts']], 'key': g['key']}
                                                      for g in week(self.memory.facts, start, end, self._projects())]}
 
@@ -4924,12 +5016,11 @@ class MailBackend:
         Kept for the same facts of the same week; a new or changed fact makes it again."""
         from coremail_desktop.ai.weekly import WEEK_TOKENS, build_messages, parse
         from coremail_desktop.memory.merge import week
-        from coremail_desktop.tasks.report import week_of
         if offset not in (0, 1):
             raise AppError('MEMORY_INVALID')
         if not self._understand_on():
             return {'from': '', 'to': '', 'projects': {}}
-        start, end = week_of(datetime.now().date().isoformat())[offset]
+        start, end = self._memory_week_range(offset)
         groups = week(self.memory.facts, start, end, self._projects())
         if not groups:
             return {'from': start, 'to': end, 'projects': {}}
