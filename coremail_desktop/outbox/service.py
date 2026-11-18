@@ -9,6 +9,7 @@ from email.parser import BytesParser
 from email.utils import getaddresses
 from coremail_desktop.models import SendJob
 from coremail_desktop.errors import AppError
+from coremail_desktop.crypto.models import CryptoError
 from coremail_desktop.compose.recipients import normalize_recipients
 
 class OutboxService:
@@ -39,7 +40,9 @@ class OutboxService:
                 else:
                     job = replace(job,compose_id=self.adapter.create_compose(draft),envelope_recipients=envelope)
             except Exception as error:
-                code=error.code if isinstance(error,AppError) else 'INTERNAL_ERROR'
+                code=error.code if isinstance(error,(AppError,CryptoError)) else 'INTERNAL_ERROR'
+                # Built locally and refused for size: worded for sending, not for reading.
+                if isinstance(error,CryptoError) and code=='MESSAGE_TOO_LARGE': code='ENCRYPTED_TOO_LARGE'
                 # This branch precedes deliver. A user-requested retry is safe;
                 # accepted/unknown/submitting snapshots remain non-replayable.
                 try: self.journal.persist(replace(job,state='Failed',failure_code=code))

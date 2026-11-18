@@ -121,6 +121,17 @@ class OutboxTests(unittest.TestCase):
             self.assertEqual(adapter.calls, 1)
             self.assertEqual(service.recover_pending()[0].state,'Unknown')
             self.assertEqual(service.reconcile(jid).state,'Unknown')
+    def test_crypto_failure_while_preparing_keeps_its_fixed_code(self):
+        from coremail_desktop.crypto.models import CryptoError
+        class Adapter:
+            supports_encrypted_submission = True
+        for raised, expected in (('MESSAGE_TOO_LARGE', 'ENCRYPTED_TOO_LARGE'), ('SIGN_FAILED', 'SIGN_FAILED')):
+            def prepare(draft): raise CryptoError(raised)
+            with tempfile.TemporaryDirectory() as directory:
+                service = OutboxService(Adapter(), SendJournal(directory), prepare)
+                draft = DraftDocument('big',1,'new','me@example.test',('to@example.test',),(),(),'s','body',{},True)
+                job = service.journal.load(service.request_send(draft))
+                self.assertEqual((job.state, job.failure_code), ('Failed', expected))
     def test_encryption_requires_explicit_preparer(self):
         from dataclasses import replace
         with tempfile.TemporaryDirectory() as directory:
