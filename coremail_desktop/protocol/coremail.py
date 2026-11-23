@@ -92,7 +92,8 @@ class DesktopSession(CoremailSession):
         if not isinstance(result,dict): raise AppError('INVALID_RESPONSE')
         code = result.get('code')
         self._last_code = code if isinstance(code,str) and re.fullmatch(r'F[AS]_[A-Z0-9_]{1,60}',code) else None
-        if code == 'FA_UNAUTHORIZED': raise AppError('SESSION_EXPIRED')
+        # A dead sid answers FA_INVALID_SESSION (verified 2026-11-23, analysis/session-invalid-shape-2026-11-23.json).
+        if code in ('FA_UNAUTHORIZED','FA_INVALID_SESSION'): raise AppError('SESSION_EXPIRED')
         if code in ('FA_NEED_SECOND_AUTH','FA_NEED_VERIFY_CODE','FA_NEED_BIND_DEVICE'): raise AppError('AUTH_CHALLENGE')
         if code != 'S_OK': raise AppError('RPC_REJECTED')
         return result

@@ -31,9 +31,10 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(raised.exception.code,expected)
         class Response(io.BytesIO):
             def geturl(self): return 'https://example.test/coremail/s/json'
-        session._opener.open = lambda *args,**kwargs:Response(b'{"code":"FA_UNAUTHORIZED"}')
-        with self.assertRaises(AppError) as raised: session.call('mbox:getAllFolders',{})
-        self.assertEqual(raised.exception.code,'SESSION_EXPIRED')
+        for body in (b'{"code":"FA_UNAUTHORIZED"}', b'{"code":"FA_INVALID_SESSION"}'):  # The latter after a long offline spell.
+            session._opener.open = lambda *args,body=body,**kwargs:Response(body)
+            with self.assertRaises(AppError) as raised: session.call('mbox:getAllFolders',{})
+            self.assertEqual(raised.exception.code,'SESSION_EXPIRED')
     def test_read_retries_but_deliver_never_retries(self):
         from probe.coremail_transport import CoremailError
         class Flaky(FakeSession):
