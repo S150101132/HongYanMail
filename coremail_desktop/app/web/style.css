@@ -212,12 +212,16 @@ button.side-section { display: flex; align-items: center; gap: 4px; width: calc(
 button.side-section:hover { color: var(--text-2); }
 button.side-section i { width: 12px; height: 12px; transition: transform .12s; }
 button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
-.side-foot { flex: none; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
-.account-btn { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 8px; border-radius: 10px; cursor: pointer; text-align: left; }
+.side-foot { flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+.account-btn { width: 100%; display: flex; align-items: center; gap: 9px; border: 0; background: transparent; padding: 6px 8px; border-radius: 10px; cursor: pointer; text-align: left; color: var(--text); }
 .account-btn:hover { background: var(--hover); }
-.account-text { flex: 1; min-width: 0; display: grid; }
+.account-btn .avatar.sm { width: 28px; height: 28px; font-size: var(--fs-xs); }
+.account-text { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
 .account-text b, .account-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.account-text small { color: var(--muted); }
+.account-text b { font-size: var(--fs-sm); font-weight: 600; }
+.account-text small { color: var(--muted); font-size: var(--fs-xs); }
+.account-btn > i[data-icon] { width: 16px; height: 16px; color: var(--muted); opacity: .7; transition: opacity .15s, transform .3s; }
+.account-btn:hover > i[data-icon] { opacity: 1; color: var(--accent); transform: rotate(45deg); }
 
 .avatar { width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; flex: none; font-size: var(--fs-md); }
 .avatar.sm { width: 32px; height: 32px; font-size: var(--fs-sm); }
@@ -820,6 +824,8 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* AI 助手: 「总结这封」 panel and settings */
 .st-page .pref-row input { width: 260px; flex: none; }
+.st-page .accent-row { justify-content: flex-start; margin-top: 12px; }
+.st-page .accent-row input[type=color] { width: 36px; height: 28px; }
 .st-page .ai-model-pick { display: flex; flex-direction: column; gap: 6px; }
 .st-page .ai-model-pick select { width: 260px; }
 .ai-panel { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: var(--fs-sm); }

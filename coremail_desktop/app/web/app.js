@@ -271,7 +271,10 @@ async function enterApp(profile) {
   renderThreadToggle();
   $('#login').classList.add('hidden'); $('#boot').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#me-name').textContent = profile.name || profile.account;
-  $('#me-mail').textContent = profile.account;
+  $('#me-mail').textContent = profile.account.split('@')[0];
+  $('#btn-account').title = `${profile.name || profile.account}
+${profile.account}
+点击打开设置`;
   avatar($('#me-avatar'), profile.name, profile.account);
   const cached = await api('cachedView', { folder_id: '1' }).catch(() => null);
   if (cached && cached.folders.length) { S.folders = cached.folders; renderFolders(); }
