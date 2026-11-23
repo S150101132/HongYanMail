@@ -253,7 +253,7 @@ class BackendTest(unittest.TestCase):
     def test_followups_and_the_person_card(self):
         b = self.backend
         sent = next(r for r in b.cache.matching(lambda r: r['fid'] == '3'))
-        old = time.time() - 5 * 86400
+        old = b._mail_now() - 5 * 86400
         b.cache.update(sent['id'], ts=old, subject='请确认报价 unique-topic', to='"客户" <client@vendor.invalid>', preview='')
         rows = b.followups()
         self.assertEqual([(r['id'], r['waiting'], r['toNames']) for r in rows if r['id'] == sent['id']], [(sent['id'], 5, '客户')])

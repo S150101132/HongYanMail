@@ -4073,6 +4073,11 @@ class MailBackend:
             raise AppError(getattr(self, '_memory_error', '') or 'MEMORY_UNAVAILABLE' if self.cache is not None else 'NOT_AUTHENTICATED')
         return self.memory
 
+    def _mail_now(self):
+        """'Now' for the 'last N days of mail' windows: the demo mailbox carries its own date."""
+        clock = getattr(self.adapter, 'mail_clock', None)
+        return clock() if clock else time.time()
+
     def _understand_on(self):
         return self.memory is not None and self.cache is not None and self.prefs()['understand'] == 'on'
 
@@ -4081,7 +4086,7 @@ class MailBackend:
         the user's own folders (not sent, drafts, trash, spam; not shared mailboxes)."""
         folders = self._folders or self.cache.get('folders') or []
         roles = {f['id']: f.get('role') for f in folders}
-        cutoff = time.time() - UNDERSTAND_DAYS * 86400
+        cutoff = self._mail_now() - UNDERSTAND_DAYS * 86400
         return self.cache.matching(lambda r: not r.get('mailbox') and r['fid'] in roles and roles[r['fid']] not in UNDERSTAND_SKIP
                                    and (r.get('ts') or 0) >= cutoff and not r['flags'].get('draft') and not r['flags'].get('scheduleDelivery'))
 
@@ -4648,7 +4653,7 @@ class MailBackend:
         self._ai()
         folders = self._folders or self.cache.get('folders') or []
         roles = {f['id']: f.get('role') for f in folders}
-        cutoff = time.time() - self.BACKFILL_DAYS * 86400
+        cutoff = self._mail_now() - self.BACKFILL_DAYS * 86400
         rows = self.cache.matching(lambda r: not r.get('mailbox') and r['fid'] in roles and roles[r['fid']] not in UNDERSTAND_SKIP
                                    and (r.get('ts') or 0) >= cutoff and not r['flags'].get('draft'))
         rows = [r for r in rows if (self.memory.card(r['id']) or {}).get('kind') != 'ignore'
@@ -4817,7 +4822,7 @@ class MailBackend:
         """My sent mail of the last SENT_DAYS days on this computer, newest first."""
         from coremail_desktop.ai.profile import SENT_DAYS
         sent = next((f['id'] for f in self._folders if f['role'] == 'sent'), '3')
-        cutoff = time.time() - SENT_DAYS * 86400
+        cutoff = self._mail_now() - SENT_DAYS * 86400
         return [r for r in self.cache.summaries(str(sent), 0, 1000)[0] if (r.get('ts') or 0) >= cutoff and not r['flags'].get('draft')]
 
     def _about_people(self, rows):
@@ -4853,7 +4858,7 @@ class MailBackend:
         from coremail_desktop.ai.profile import SENT_DAYS, SENT_READ
         if self.cache is None:
             raise AppError('NOT_AUTHENTICATED')
-        sent, cutoff = next((f['id'] for f in self._folders if f['role'] == 'sent'), '3'), time.time() - SENT_DAYS * 86400
+        sent, cutoff = next((f['id'] for f in self._folders if f['role'] == 'sent'), '3'), self._mail_now() - SENT_DAYS * 86400
         for offset in range(0, SENT_PAGES * 100, 100):  # The server lists at most 100 a page.
             page = self.messages(str(sent), offset, 100)
             if not page['more'] or min((r.get('ts') or 0) for r in page['rows']) < cutoff:
@@ -5050,7 +5055,7 @@ class MailBackend:
             raise AppError('MEMORY_INVALID')
         if not self._understand_on():
             return {'on': False}
-        cutoff = time.time() - 90 * 86400
+        cutoff = self._mail_now() - 90 * 86400
         rows = self.cache.matching(lambda r: not r.get('mailbox') and (r.get('ts') or 0) >= cutoff and not r['flags'].get('draft') and (
             (r.get('fromEmail') or '').casefold() == email or email in (r.get('to') or '').casefold()))
         rows.sort(key=lambda r: r.get('ts') or 0, reverse=True)
@@ -5077,7 +5082,7 @@ class MailBackend:
             return []
         folders = self._folders or self.cache.get('folders') or []
         sent = {f['id'] for f in folders if f.get('role') == 'sent'}
-        now, mine = time.time(), self._mine()
+        now, mine = self._mail_now(), self._mine()
         cutoff, ready = now - UNDERSTAND_DAYS * 86400, now - FOLLOWUP_DAYS * 86400
         dismissed = set(self.memory.get('followupDismissed') or [])
         skip = skip_folders(folders)

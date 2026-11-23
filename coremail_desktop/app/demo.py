@@ -93,7 +93,7 @@ class DemoAdapter:
     supports_encrypted_submission = False
 
     def __init__(self):
-        now = datetime(2026, 10, 17, 10, 30)
+        self._now = now = datetime(2026, 10, 17, 10, 30)
         self.folders = {'1': '收件箱', '2': '草稿箱', '3': '已发送', '4': '已删除', '5': '垃圾邮件', '100': '项目归档'}
         self.rows = {}
         for i in range(140):
@@ -600,6 +600,10 @@ class DemoAdapter:
     def set_auto_reply(self, attrs):
         self.attrs.update(attrs)
         return True
+
+    def mail_clock(self):
+        """The demo mailbox's own 'now', so its 'last 30 days' windows stay filled as real time moves on."""
+        return self._now.timestamp()
 
     def account_now(self):
         return datetime(2026, 10, 17, 10, 30).strftime('%Y-%m-%d %H:%M:%S')
