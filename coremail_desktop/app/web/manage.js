@@ -20,19 +20,15 @@ const MG = {
   self(email) { const e = String(email || '').toLowerCase(); return !e || (S.profile.identities || []).concat(S.profile.account || []).some((i) => String(i).toLowerCase() === e); },
 
   // ------------------------------------------------------------ folders
-  folderDialog(title, value, okText) {
-    return promptDialog({ title, okText,
+  folderDialog(title, value, okText, submit) {
+    return promptDialog({ title, okText, submit,
       body: `<input type="text" id="mg-fname" maxlength="40" spellcheck="false" placeholder="文件夹名称" value="${esc(value || '')}">
         <p class="muted small mg-hint">最长 12 个汉字或 24 个字母，不能包含 % ' " \\ / : * ? &lt; &gt; | = , ^</p>`,
       collect: () => $('#mg-fname').value.trim() || null });
   },
-  // A name the server or the backend refuses reopens the dialog with what was typed.
-  async nameLoop(title, value, okText, save) {
-    for (let name = value; ;) {
-      name = await this.folderDialog(title, name, okText);
-      if (!name || name === value) return;
-      try { await save(name); return; } catch (err) { fail(err); if (!['INVALID_FOLDER_NAME', 'FOLDER_EXISTS'].includes(err && err.code)) return; }
-    }
+  // A name the server or the backend refuses is said in the dialog, with what was typed still there.
+  nameLoop(title, value, okText, save) {
+    return this.folderDialog(title, value, okText, async (name) => { if (name !== value) await save(name); });
   },
   createFolder(parent) {
     const p = parent ? folderById(parent) : null;
@@ -60,7 +56,7 @@ const MG = {
         collect: () => $('input[name="mg-mail"]:checked').value });
       if (!names[mail]) return;
       toast(`正在把 ${n} 封邮件移到「${names[mail]}」…`);
-    } else if (!(await confirmDialog(`删除文件夹「${f.name}」？`, '这个文件夹是空的，删除不会影响任何邮件。', '删除'))) return;
+    } else if (!(await confirmDialog(`删除文件夹「${f.name}」？`, '这个文件夹是空的，删除不会影响任何邮件。', '删除', true))) return;
     try {
       const res = await api('deleteFolder', { folder_id: f.id, mail });
       const here = S.folderId === f.id && !S.local;
@@ -78,7 +74,15 @@ const MG = {
       S.rows.forEach((r) => { if (r.fid === f.id) r.flags.read = true; });
       if (S.message && S.message.fid === f.id) S.message.flags.read = true;
       renderList();
-      toast(`已将「${f.name}」中的 ${res.done} 封邮件标为已读` + (res.failed ? `，${res.failed} 封未完成，请稍后重试` : ''), { error: !!res.failed });
+      const ids = res.ids || [];
+      toast(`已将「${f.name}」中的 ${res.done} 封邮件标为已读` + (res.failed ? `，${res.failed} 封未完成，请稍后重试` : ''), { error: !!res.failed,
+        action: ids.length ? { label: '撤销', run: async () => {
+          try {
+            const back = new Set();
+            for (let i = 0; i < ids.length; i += 100) { const r = await api('setFlags', { mid: ids.slice(i, i + 100), read: false }); r.done.forEach((x) => back.add(x)); applyFolders(r); }
+            S.rows.forEach((r) => back.has(r.id) && (r.flags.read = false)); if (!S.local || S.local === 'scheduled') renderList(); toast(back.size < ids.length ? `已撤销 ${back.size} 封，其余未完成` : '已撤销');
+          } catch (err) { fail(err); }
+        } } : null });
     } catch (err) { fail(err); }
   },
   refresh(fid) {
@@ -113,8 +117,7 @@ const MG = {
   // Two dialogs, each naming the count and that it cannot be undone.
   async confirmTwice(title, text, finalText) {
     if (!(await confirmDialog(title, `${text}此操作无法撤销，删除后无法找回。`, '继续'))) return false;
-    const ok = $('#prompt-ok'); ok.classList.add('danger-solid');
-    try { return !!(await confirmDialog('再次确认：永久删除', `${text}确定要永久删除吗？`, finalText)); } finally { ok.classList.remove('danger-solid'); }
+    return !!(await confirmDialog('再次确认：永久删除', `${text}确定要永久删除吗？`, finalText, true));
   },
   async purge(ids, after) {
     const n = ids.length;

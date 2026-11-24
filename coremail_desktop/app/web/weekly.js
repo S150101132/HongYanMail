@@ -4,7 +4,7 @@ const Weekly = (() => {
   const modal = $('#weekly'), fields = $('#weekly-fields'), paste = $('#weekly-pasted'), plan = $('#weekly-plan');
   const days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const slots = [['morning', '上午'], ['afternoon', '下午'], ['evening', '晚上']];
-  let record, trigger, timer, loading = false, closing = false, dirty = false, generating = '';
+  let record, trigger, timer, loading = false, closing = false, dirty = false, generating = '', undoable = null;
   let saving = Promise.resolve(true);
 
   function controls() {
@@ -28,7 +28,7 @@ const Weekly = (() => {
   }
 
   function changed() {
-    dirty = true;
+    dirty = true; undoable = null;
     clearTimeout(timer);
     timer = setTimeout(save, 250);
   }
@@ -146,7 +146,7 @@ const Weekly = (() => {
     if (loading || closing) return;
     closing = true; controls();
     try {
-      if (await save() || await confirmDialog('关闭周报', '周报修改未保存。关闭窗口会丢失这些修改。', '关闭')) hide();
+      if (await save() || await confirmDialog('关闭周报', '周报修改未保存。关闭窗口会丢失这些修改。', '关闭', true)) hide();
     } finally { closing = false; controls(); }
   }
 
@@ -155,11 +155,18 @@ const Weekly = (() => {
     generating = part; controls();
     try {
       if (!(await save())) return;
+      const before = structuredClone(part === 'summary' ? record.days : record.plan), key = record.key;
       const result = await api('weeklyGenerate', { part });
       if (record?.key !== result.key) return;
       // Keep the other part's input values and copy marks intact.
       if (part === 'summary') { record.days = result.days; renderDays(); $('#weekly-body').scrollTop = 0; }
       else { record.plan = result.plan; renderPlan(); $('#weekly-plan-title').scrollIntoView({ block: 'start' }); }
+      const mine = undoable = {};
+      toast(`已重新生成${part === 'summary' ? '总结' : '计划'}`, { action: { label: '撤销', run: () => {
+        if (record?.key !== key || undoable !== mine) { toast('之后又改过，没有撤销'); return; }
+        if (part === 'summary') { record.days = before; renderDays(); } else { record.plan = before; renderPlan(); }
+        changed();
+      } } });
     } catch (err) { fail(err); }
     finally { generating = ''; controls(); }
   }

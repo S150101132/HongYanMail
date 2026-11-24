@@ -75,6 +75,7 @@ function renderAiPanel(m) {
 }
 
 function aiMenu(button, m) {
+  if (threadSize(itemOf(m.id)) < 2) { summarizeMessage(m); return; }
   const r = button.getBoundingClientRect();
   showMenu(r.left, r.bottom + 4, [
     { label: '总结这封', icon: 'summary', run: () => summarizeMessage(m) },
@@ -450,7 +451,7 @@ function fillModels(current, ids) {
 $('#ai-model-list').onchange = (e) => {
   const manual = !e.target.value;
   $('#ai-model').classList.toggle('hidden', !manual);
-  if (manual) { $('#ai-model').value = ''; $('#ai-model').focus(); } else $('#ai-model').value = e.target.value;
+  if (manual) { $('#ai-model').value = ''; $('#ai-model').focus(); } else { $('#ai-model').value = e.target.value; api('setAiSettings', { model: e.target.value }).then(settingsSaved, fail); }
 };
 function aiValues() {
   const values = { base_url: $('#ai-base').value, model: $('#ai-model').value };
@@ -458,7 +459,7 @@ function aiValues() {
   return values;
 }
 $('#ai-save').onclick = async () => {
-  try { await api('setAiSettings', aiValues()); toast('AI 设置已保存'); renderAiSettings(); } catch (err) { fail(err); }
+  try { await api('setAiSettings', aiValues()); settingsSaved(); renderAiSettings(); } catch (err) { fail(err); }
 };
 $('#ai-actions').onchange = async (e) => {
   try { await api('setAiSettings', { actions: e.target.checked }); toast(e.target.checked ? '对话里可以提议邮件操作' : '对话里不再提议邮件操作'); } catch (err) { fail(err); renderAiSettings(); }
@@ -489,7 +490,7 @@ $('#ai-test').onclick = async () => {
   b.disabled = false; b.textContent = '测试连接'; renderAiSettings();
 };
 $('#ai-clear').onclick = async () => {
-  if (!(await confirmDialog('清除 API Key', '清除后「总结」将不可用，需要重新填写 Key。', '清除'))) return;
+  if (!(await confirmDialog('清除 API Key', '清除后「总结」将不可用，需要重新填写 Key。', '清除', true))) return;
   try { await api('setAiSettings', { clear_key: true }); toast('已清除 API Key'); renderAiSettings(); } catch (err) { fail(err); }
 };
 
@@ -500,14 +501,16 @@ $('#ai-clear').onclick = async () => {
 const CHAT_TURNS = 6;  // ai/agent.py: earlier turns sent with each question.
 S.chat = { id: '', turns: [], attach: '' };  // turn: {question, allow, here, loading, steps, result | error}
 
-function chatOpen() { return $('#app').classList.contains('chatting'); }
+let chatWanted = null;  // Set at once; the column itself changes inside a view transition.
+function chatOpen() { return chatWanted ?? $('#app').classList.contains('chatting'); }
 function showAsk(question) {
-  $('#app').classList.add('chatting');
+  const shown = chatOpen() ? Promise.resolve() : MOTION.layout(() => $('#app').classList.add('chatting'));
+  chatWanted = true;
   renderAsk();
   if (question && question.trim()) { $('#ask-input').value = question.trim(); askMailbox(); }
-  else $('#ask-input').focus();
+  else shown.then(() => $('#ask-input').focus());
 }
-function hideAsk() { $('#app').classList.remove('chatting'); }
+function hideAsk() { if (chatOpen()) { chatWanted = false; MOTION.layout(() => $('#app').classList.remove('chatting')); } }
 function toggleChat() { if (chatOpen()) hideAsk(); else showAsk(); }
 function newChat() {
   if (S.chat.turns.some((t) => t.loading)) api('cancelAsk').catch(() => {});

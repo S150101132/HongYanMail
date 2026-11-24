@@ -27,7 +27,7 @@ function showHold(res, meta = {}) {
 }
 function dropHold(localId) {
   const h = HOLDS.get(localId); if (!h) return null;
-  clearInterval(h.timer); clearTimeout(h.stale); h.el.remove(); HOLDS.delete(localId);
+  clearInterval(h.timer); clearTimeout(h.stale); MOTION.leave(h.el); HOLDS.delete(localId);
   return h;
 }
 async function undoSend(localId) {

@@ -1215,7 +1215,8 @@ class MailBackend:
             failed += result['failed']
         if box:
             self.shared_mailboxes(refresh=True)
-        return self._folders_result(done=len(done), failed=len(failed))
+        # ids: what was marked, so the page can offer 撤销 (back to unread, these only).
+        return self._folders_result(done=len(done), failed=len(failed), ids=list(done))
 
     # Spam --------------------------------------------------------------------
     def _role_id(self, role, default):

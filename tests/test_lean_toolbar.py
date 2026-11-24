@@ -93,7 +93,8 @@ class ReachTest(unittest.TestCase):
 
     def test_switch_and_commands(self):
         self.assertIn('id="toolbar-seg"', (WEB / 'index.html').read_text(encoding='utf-8'))
-        self.assertIn("toolbar: $('#toolbar-seg .on').dataset.toolbar", self.app)
+        self.assertIn("toolbar: () => $('#toolbar-seg .on').dataset.toolbar", self.app)  # 设置 saves it as it changes (U11).
+        self.assertIn("'toolbar-seg': 'toolbar'", self.app)
         self.assertIn("classList.toggle('tb-lean'", self.app)
         commands = (WEB / 'commands.js').read_text(encoding='utf-8')
         self.assertIn('visible(b) || folded(b)', commands)  # Ctrl+K still finds the folded buttons.

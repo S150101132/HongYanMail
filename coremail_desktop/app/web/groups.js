@@ -57,26 +57,23 @@ async function groupFromMessage(m) {
 // recent contacts and the company directory) and the member list.
 async function editGroup(group, preset) {
   const state = { name: group ? group.name : '', members: (preset || (group ? group.members : [])).map((m) => ({ ...m })) };
-  for (;;) {
-    const got = await groupDialog(group, state);
-    if (!got) return null;
-    if (!got.name) { toast('请填写组名称', { error: true }); continue; }
-    if (!got.members.length) { toast('请至少添加一位成员', { error: true }); continue; }
-    try {
-      const saved = await api('saveRecipientGroup', { value: { id: group ? group.id : null, name: got.name, members: got.members } });
-      await loadGroups(); renderGroups();
-      toast(group ? `收件人组「${saved.name}」已保存` : `已新建收件人组「${saved.name}」（${saved.members.length} 人）`);
-      return saved;
-    } catch (err) { fail(err); }
-  }
+  const saved = await groupDialog(group, state, async (got) => {
+    if (!got.name) throw { message: '请填写组名称' };
+    if (!got.members.length) throw { message: '请至少添加一位成员' };
+    return api('saveRecipientGroup', { value: { id: group ? group.id : null, name: got.name, members: got.members } });
+  });
+  if (!saved) return null;
+  await loadGroups(); renderGroups();
+  toast(group ? `收件人组「${saved.name}」已保存` : `已新建收件人组「${saved.name}」（${saved.members.length} 人）`);
+  return saved;
 }
-function groupDialog(group, state) {
+function groupDialog(group, state, submit) {
   const body = `<input type="text" id="grp-name" maxlength="40" placeholder="组名称，例如：项目周会" value="${esc(state.name)}">
     <div class="grp-add"><input type="text" id="grp-input" spellcheck="false" placeholder="输入姓名或邮箱，从通讯录和最近联系人中选择；也可直接输入地址后回车">
       <select id="grp-field" title="新成员默认为"><option value="to">主送</option><option value="cc">抄送</option></select></div>
     <div class="grp-head muted small"><span id="grp-count"></span><span class="spacer"></span><a data-all="to">全部设为主送</a><a data-all="cc">全部设为抄送</a></div>
     <div id="grp-members" class="grp-members"></div>`;
-  return promptDialog({ title: group ? '编辑收件人组' : '新建收件人组', okText: '保存', body,
+  return promptDialog({ title: group ? '编辑收件人组' : '新建收件人组', okText: '保存', body, submit,
     onOpen: (d) => {
       const input = $('#grp-input', d);
       const draw = () => drawGroupMembers(state);
@@ -184,7 +181,7 @@ function showGroup(id) {
   $('#grp-write').onclick = () => writeToGroup(g);
   $('#grp-edit').onclick = () => editGroup(g);
   $('#grp-delete').onclick = async () => {
-    if (!(await confirmDialog('删除收件人组', `确定删除收件人组「${g.name}」吗？已写好的邮件不受影响。`, '删除'))) return;
+    if (!(await confirmDialog('删除收件人组', `确定删除收件人组「${g.name}」吗？已写好的邮件不受影响。`, '删除', true))) return;
     try { S.groups = await api('deleteRecipientGroup', { group_id: g.id }); CT.group = null; renderGroups(); renderCard(null); } catch (err) { fail(err); }
   };
 }

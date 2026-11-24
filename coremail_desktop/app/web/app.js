@@ -108,14 +108,33 @@ function toast(text, opts = {}) {
   const el = document.createElement('div');
   el.className = 'toast' + (opts.error ? ' err' : '');
   el.innerHTML = `<span>${esc(text)}</span>`;
+  let settled = false;
+  const gone = (acted) => {
+    clearTimeout(timer);
+    if (settled) return;
+    settled = true;
+    const b = $('button', el); if (b) b.disabled = true;
+    MOTION.leave(el);
+    if (!acted && opts.expire) opts.expire();
+  };
   if (opts.action) {
     const b = document.createElement('button'); b.textContent = opts.action.label;
-    b.onclick = () => { opts.action.run(); el.remove(); }; el.appendChild(b);
+    b.onclick = () => { if (settled) return; gone(true); opts.action.run(); }; el.appendChild(b);
   }
   $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), opts.ms || (opts.error ? 6000 : 3500));
+  // Anything that can be undone stays as long everywhere (8 s); the pointer resting on a toast keeps it.
+  const life = opts.ms || (opts.action ? 8000 : opts.error ? 6000 : 3500);
+  let timer = setTimeout(gone, life);
+  el.onmouseenter = () => clearTimeout(timer);
+  el.onmouseleave = () => { clearTimeout(timer); timer = setTimeout(gone, 2000); };
+  return el;
 }
 function fail(err) { toast((err && err.message) || '操作未完成，请稍后重试。', { error: true }); }
+// Something that cannot be taken back once done (a local draft deleted) is done only after its
+// 撤销 toast has gone; 撤销 puts it back. Closing the app meanwhile keeps it (the safe side).
+function afterUndo(text, commit, restore) {
+  toast(text, { action: { label: '撤销', run: () => restore && restore() }, expire: commit });
+}
 
 // Any path shown with class path-link (its data-path) opens in Explorer on click.
 function setPath(el, path) { el.dataset.path = path || ''; el.textContent = path || el.dataset.empty || ''; el.classList.toggle('unset', !path); }
@@ -161,12 +180,17 @@ function showMenu(x, y, items) {
   const r = m.getBoundingClientRect();
   m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+  MOTION.origin(m, x, y);
 }
 function hideMenu() { $('#menu').classList.add('hidden'); }
 
-function promptDialog({ title, text = '', body = '', okText = '确定', onOpen, collect }) {
+let promptSeq = 0;
+function promptDialog({ title, text = '', body = '', okText = '确定', onOpen, collect, submit, danger }) {
   return new Promise((resolve) => {
-    const d = $('#prompt');
+    const d = $('#prompt'), seq = ++promptSeq;
+    let busy = false;
+    const ok = $('#prompt-ok'), error = $('#prompt-error');
+    ok.classList.toggle('danger-solid', !!danger); ok.disabled = false; error.textContent = '';
     $('#prompt-title').textContent = title;
     $('#prompt-text').textContent = text;
     $('#prompt-text').classList.toggle('hidden', !text);
@@ -176,14 +200,27 @@ function promptDialog({ title, text = '', body = '', okText = '确定', onOpen, 
     renderIcons(d);
     d.classList.remove('hidden');
     const done = (value) => { d.classList.add('hidden'); d.onkeydown = null; resolve(value); };
-    $$('[data-close]', d).forEach((b) => (b.onclick = () => done(null)));
-    $('#prompt-ok').onclick = () => done(collect ? collect() : true);
-    d.onkeydown = (e) => { if (e.key === 'Enter' && collect && e.target.tagName === 'INPUT') { e.preventDefault(); done(collect()); } };
+    $$('[data-close]', d).forEach((b) => (b.onclick = () => { if (!busy) done(null); }));
+    // With submit: the dialog stays while it runs; an error (thrown {message}) shows in the dialog, nothing closes and reopens.
+    const finish = async () => {
+      if (busy || seq !== promptSeq) return;
+      const value = collect ? collect() : true;
+      if (!submit || value === null || value === false) { done(value); return; }
+      busy = true; ok.disabled = true; error.textContent = '';
+      try { const r = await submit(value); if (seq === promptSeq) done(r === undefined ? value : r); }
+      catch (err) {
+        if (seq !== promptSeq) return;
+        error.textContent = (err && err.message) || '操作未完成，请稍后重试。'; ok.disabled = false; MOTION.swap(error, { lift: 0, from: .2 });
+      } finally { busy = false; }
+    };
+    ok.onclick = finish;
+    d.onkeydown = (e) => { if (e.key === 'Enter' && collect && e.target.tagName === 'INPUT') { e.preventDefault(); finish(); } };
     if (onOpen) onOpen(d, done);
     const first = $('input', d); if (first) setTimeout(() => first.focus(), 30);
   });
 }
-const confirmDialog = (title, text, okText = '确定') => promptDialog({ title, text, okText, collect: () => true });
+// danger: the confirm button is red — for anything that deletes, discards or cannot be undone.
+const confirmDialog = (title, text, okText = '确定', danger = false) => promptDialog({ title, text, okText, danger, collect: () => true });
 
 // ---------------------------------------------------------------- theme
 function applyTheme(theme, density) {
@@ -368,7 +405,7 @@ function applyWidths() {
   if (S.prefs.sidebarHidden) $('#app').style.setProperty('--side-w', '0px');
 }
 function toggleSidebar() {
-  S.prefs.sidebarHidden = !S.prefs.sidebarHidden; applyWidths();
+  S.prefs.sidebarHidden = !S.prefs.sidebarHidden; MOTION.layout(applyWidths);
   api('setPrefs', { values: { sidebarHidden: S.prefs.sidebarHidden } }).catch(() => {});
 }
 $('#btn-side-hide').onclick = toggleSidebar;
@@ -418,6 +455,7 @@ function renderFolders() {
       <i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i><span class="fname">${esc(f.name)}</span>
       <span class="count">${f.unread && f.role !== 'sent' && f.role !== 'trash' ? f.unread : ''}</span></a>`).join('');
   renderIcons(nav);
+  MOTION.bumpChanged('folder', $$('.folder', nav).map((a) => [a.dataset.id, $('.count', a)]));
   $$('.folder', nav).forEach((a) => {
     a.onclick = () => selectFolder(a.dataset.id);
     a.ondragover = (e) => { if (e.dataTransfer.types.includes('text/x-hongyan-mid')) { e.preventDefault(); a.classList.add('drop'); } };
@@ -478,6 +516,7 @@ function renderShared() {
 function applyFolders(res) { if (res.shared) S.shared = res.shared; if (res.folders.length) S.folders = res.folders; renderFolders(); }
 
 function selectFolder(id) {
+  clearTimeout(searchTimer); searchToken++;
   S.folderId = String(id); S.local = null; S.search = null; $('#search').value = ''; SF.reset();
   S.rows = []; S.total = null; S.more = false; S.multi.clear(); S.open.clear(); renderSelection();
   const box = boxOf(id); if (box) S.openBoxes.add(box.id);
@@ -697,10 +736,10 @@ function renderList() {
   for (const it of S.items) {
     const r = it.rows[0];
     const g = S.search ? null : (window.UC && UC.group(r)) || groupOf(parseTs(r));
-    if (g && g !== group) { group = g; html += `<div class="group-head">${g}</div>`; }
+    if (g && g !== group) { group = g; html += `<div class="group-head" data-flip="g:${esc(g)}">${g}</div>`; }
     html += rowHtml(r, it);
     if (it.key && S.open.has(it.key) && threadSize(it) > 1) {
-      html += '<div class="thread-kids" role="group">' + threadRows(it).map(childHtml).join('') +
+      html += `<div class="thread-kids" role="group" data-flip="k:${esc(it.key)}">` + threadRows(it).map(childHtml).join('') +
         (S.threadLoading.has(it.key) ? '<div class="kids-note">正在查找往来邮件…</div>' : '') + '</div>';
     }
   }
@@ -713,10 +752,11 @@ function renderList() {
   } else {
     html += `<div class="list-foot">${S.search && S.searchMore ? `已显示 ${rows.length} 封 · <button class="btn ghost sm" id="search-more">加载更多结果</button>` : S.search ? `共 ${rows.length} 封` : '已全部加载'}</div>`;
   }
-  const top = list.scrollTop;
+  const top = list.scrollTop, snap = MOTION.snapshot(list);
   list.innerHTML = html;
   list.scrollTop = top;
   renderIcons(list);
+  MOTION.flip(snap);
   const unread = S.rows.filter((r) => !r.flags.read).length;
   $('#list-sub').textContent = S.search ? '' : (S.total != null ? `${S.total} 封` : '') ;
   if (S.filter !== 'all' && S.more && rows.length < 15 && !S.loading && !S.search) loadList(false);
@@ -803,7 +843,19 @@ $$('#filter-seg button[data-filter]').forEach((b) => (b.onclick = () => {
   $$('#filter-seg button[data-filter]').forEach((x) => x.classList.toggle('on', x === b));
   S.filter = b.dataset.filter; renderList();
 }));
-$('#btn-refresh').onclick = () => { api('syncNow'); if (!S.local) loadList(true); api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {}); loadShared(); };
+$('#btn-refresh').onclick = async () => {
+  const b = $('#btn-refresh'); if (b.classList.contains('busy')) return;
+  b.classList.add('busy');
+  api('syncNow'); loadShared();
+  await Promise.all([S.local ? null : loadList(true), api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {})]);
+  spinDone(b);
+};
+// A spinning icon stops at the end of its turn, never mid-way.
+function spinDone(b) {
+  const i = $('i', b); if (!i || MOTION.reduced()) { b.classList.remove('busy'); return; }
+  i.addEventListener('animationiteration', () => b.classList.remove('busy'), { once: true });
+  setTimeout(() => b.classList.remove('busy'), 900);
+}
 
 // ---------------------------------------------------------------- search
 let searchToken = 0;
@@ -816,14 +868,15 @@ async function runSearch(q) {
   $$('#filter-seg button[data-filter]').forEach((x) => x.classList.toggle('on', x.dataset.filter === 'all'));
   $('#list-title').textContent = '搜索结果';
   SF.renderChips();
-  S.rows = await api('searchLocal', { query: q, filters }).catch(() => []);
-  if (token !== searchToken) return;
+  const local = await api('searchLocal', { query: q, filters }).catch(() => []);
+  if (token !== searchToken || !S.search) return;
+  S.rows = local;
   renderList();
   $('#list-sub').textContent = '本机结果 · 正在搜索服务器…';
   try {
     const [remote, archived] = await Promise.all([api('searchServer', { query: q, filters }),
       api('searchArchive', { query: q, filters }).catch(() => ({ rows: [], total: 0 }))]);
-    if (token !== searchToken) return;
+    if (token !== searchToken || !S.search) return;
     S.rows = dedupe(S.rows.concat(remote.rows, archived.rows)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     S.searchMore = remote.more ? { query: q, filters, offset: 50, token } : null;
     renderList();
@@ -850,7 +903,7 @@ $('#search').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.target.value = ''; clearSearch(); e.target.blur(); }
   if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); SF.open(); }
 });
-let searchTimer = null;
+var searchTimer = null;  // var: selectFolder may clear it before this line has run.
 $('#search').addEventListener('input', (e) => {
   clearTimeout(searchTimer);
   if (!e.target.value.trim()) { if (!Object.keys(SF.active()).length) clearSearch(); return; }
@@ -862,7 +915,8 @@ $('#search').addEventListener('input', (e) => {
     // A search leaves 今天 and the other local views (V1), as Enter does: the list is the results.
     if (S.local) { S.local = null; S.multi.clear(); S.open.clear(); renderSelection(); renderFolders(); }
     S.search = q; S.searchMore = null; S.rows = rows;
-    $('#list-title').textContent = '搜索结果'; renderList(); $('#list-sub').textContent = '本机结果 · 回车搜索服务器';
+    $('#list-title').textContent = '搜索结果'; renderList(); $('#list-sub').textContent = '本机结果 · 稍候搜索服务器';
+    searchTimer = setTimeout(() => { if ($('#search').value.trim() === q && token === searchToken && !S.local) runSearch(q); }, 700);
   }, 220);
 });
 
@@ -887,7 +941,9 @@ async function selectMessage(id, opts = {}) {
     avatar($('#r-avatar'), summary.fromName, summary.fromEmail);
     $('#r-date').textContent = longDate(parseTs(summary)); $('#r-to').textContent = '';
     $('#r-attachments').classList.add('hidden'); $('#r-banners').innerHTML = ''; $('#r-sec').innerHTML = '';
-    writeFrame('<div style="color:#98a2b3">正在加载…</div>');
+    if (!S.message || S.message.id !== id) MOTION.swap($('#reader-body .reader-scroll'), { lift: 3 });
+    writeFrame('');  // Blank first: a body from the cache arrives before the eye notices; a slow one says so.
+    setTimeout(() => { if (token === openToken && (!S.message || S.message.id !== id)) writeFrame('<div style="color:#98a2b3">正在加载…</div>'); }, 300);
   }
   api('allowRemoteImages', { allow: S.allowRemote.has(id) });
   const showRead = (read) => {
@@ -918,7 +974,9 @@ async function selectMessage(id, opts = {}) {
     if (token !== openToken) return;
     if (early) showRead(false);
     S.message = null;
-    writeFrame(`<div style="color:#d92d20">${esc(err.message)}</div>`);
+    writeFrame('');
+    $('#r-banners').innerHTML = `<div class="banner bad"><span>${esc(err.message)}</span><span class="spacer"></span><button class="btn" id="r-retry">重试</button></div>`;
+    $('#r-retry').onclick = () => selectMessage(id, { noScroll: true });
   }
 }
 
@@ -1100,6 +1158,7 @@ function externalLinks(doc) {
 }
 function renderFlagButton() { $$('.reader-toolbar [data-act="flag"]').forEach((b) => b.classList.toggle('on', !!(S.message && S.message.flags.flagged))); }
 function renderBody(m) {
+  MOTION.swap($('#r-frame'), { lift: 0, from: 0 });
   const report = !m.html && monitorReport(m.subject, m.text);  // 服务器巡检邮件（H1，web/monitor.js）
   if (m.html) writeFrame(m.html, { remote: S.allowRemote.has(m.id), paper: true });
   else if (report) writeFrame(report, {});
@@ -1292,9 +1351,11 @@ async function moveMessage(id, folderId, undo) {
   if (r && r.fid === String(folderId)) return;
   if (r && !S.search) removeRow(id);
   try {
+    const from = r && r.fid;
     await api('move', { mid: id, folder_id: String(folderId) });
+    if (r) r.fid = String(folderId);
     if (undo) { toast('已撤销'); loadList(true); }
-    else toast(`已移动到「${(folderById(folderId) || {}).name || '文件夹'}」`);
+    else toast(`已移到「${(folderById(folderId) || {}).name || '文件夹'}」`, { action: from ? { label: '撤销', run: () => moveMessage(id, from, true) } : null });
     api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
     if (boxOf(folderId)) loadShared();
   } catch (err) { fail(err); loadList(true); }
@@ -1505,10 +1566,18 @@ $('#nav-scheduled').onclick = () => {
   $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(3);
   refreshScheduled();
 };
-async function openLocalDraft(id) { try { openComposer(await api('restoreDraft', { local_id: id })); } catch (err) { fail(err); } }
+async function openLocalDraft(id) {
+  PENDING_DELETE.delete(id);  // Opened again during its 撤销 window: it stays.
+  if (C.draft && C.draft.localId === id && !$('#composer').classList.contains('hidden')) { $('#cmp-editor').focus(); return; }  // Already open: keep the live copy.
+  try { const draft = await api('restoreDraft', { local_id: id }); await reopenDraft(() => openComposer(draft)); } catch (err) { fail(err); }
+}
 async function deleteLocalDraft(id) {
-  if (!(await confirmDialog('删除草稿', '确定删除这份本机草稿吗？此操作无法撤销。', '删除'))) return;
-  await api('deleteDraft', { local_id: id }).catch(fail); $('#nav-drafts').click();
+  const row = $(`#mail-list .row[data-id="${CSS.escape(id)}"]`);
+  if (row) MOTION.list($('#mail-list'), () => row.remove());
+  const mine = pendingDelete(id);
+  afterUndo('已删除草稿', () => {
+    if (mine()) api('deleteDraft', { local_id: id }).then(() => { refreshDraftCount(); if (S.local === 'drafts') $('#nav-drafts').click(); }).catch(fail);
+  }, () => { PENDING_DELETE.delete(id); if (S.local === 'drafts') $('#nav-drafts').click(); });
 }
 
 // ---------------------------------------------------------------- composer
@@ -1657,7 +1726,7 @@ function wireChipInput(box, input) {
       e.preventDefault(); addChip(box, input, sug.items[sug.index]); return;
     }
     if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); commitInput(box, input); return; }
-    if (e.key === 'Backspace' && !input.value) { const chips = $$('.chip', box); if (chips.length) { chips[chips.length - 1].remove(); C.dirty = true; } }
+    if (e.key === 'Backspace' && !input.value) { const chips = $$('.chip', box); if (chips.length) { chips[chips.length - 1].remove(); C.dirty = true; renderEncrypt(); } }
     if (e.key === 'Escape' && open) { e.stopPropagation(); hideSuggest(); }
   });
   input.addEventListener('blur', () => setTimeout(() => { if (input.value.trim() && sug.input !== input) commitInput(box, input); }, 150));
@@ -1857,7 +1926,8 @@ async function pickSchedule() {
     ...(now.getHours() < 17 ? [['今天 18:00', at(18, 0)]] : []), ['明天 09:00', at(9, 0, 1)], ['明天 14:00', at(14, 0, 1)]];
   const start = C.draft.scheduleAt ? new Date(C.draft.scheduleAt) : quick[0][1];
   const value = await promptDialog({ title: '定时发送', okText: '确定',
-    text: '邮件会先保存在服务器的草稿箱，到时间由服务器发出；在此之前可以随时取消。',
+    text: '邮件会先保存在服务器的草稿箱，到时间由服务器发出；在此之前可以随时取消。' +
+      (encryptOn() ? '\n注意：这封邮件会加密，服务器不接受加密邮件定时发送——到发送时会请你选择立即加密发送，或关闭加密再定时。' : ''),
     body: `<div class="sched-form"><div class="sched-quick">${quick.map(([label, d]) => `<button data-at="${d.getTime()}">${label}</button>`).join('')}</div>
       <input type="datetime-local" id="sched-at" value="${localInput(start)}" min="${localInput(now)}"></div>`,
     onOpen: (d) => $$('[data-at]', d).forEach((b) => (b.onclick = () => { $('#sched-at').value = localInput(new Date(+b.dataset.at)); })),
@@ -1948,14 +2018,19 @@ async function sendMail() {
 }
 function closeComposer(sent) {
   clearInterval(C.timer);
+  if ($('#composer').contains(document.activeElement)) document.activeElement.blur();
   $('#composer').classList.add('hidden'); $('#composer').classList.remove('max'); placeComposer(null); hideSuggest();
-  if (!sent && C.dirty) saveDraft(true).then((res) => res && !res.serverError && toast(res.serverDraftId ? '已保存到服务器草稿箱' : '已保存到本机草稿'));
+  if (!sent && C.dirty) {
+    const id = C.draft && C.draft.localId;
+    saveDraft(true).then((res) => res && !res.serverError && toast(res.serverDraftId ? '已保存到服务器草稿箱' : '已保存到本机草稿',
+      { action: id && !res.serverDraftId ? { label: '继续写', run: () => openLocalDraft(id) } : null }));
+  }
   if (sent) C.draft = null;
 }
 $('#cmp-send').onclick = sendMail;
 $('#cmp-save').onclick = () => saveDraft(false);
 $('#cmp-close').onclick = () => closeComposer(false);
-$('#cmp-max').onclick = () => { placeComposer(null); $('#composer').classList.toggle('max'); };
+$('#cmp-max').onclick = () => MOTION.layout(() => { placeComposer(null); $('#composer').classList.toggle('max'); });
 // Drag the title bar to move the floating composer; it stays fully on screen. Closing or maximizing resets it.
 function placeComposer(x, y) {
   const box = $('#composer');
@@ -1980,14 +2055,33 @@ $('#composer .cmp-head').addEventListener('pointerdown', (e) => {
 });
 $('#composer .cmp-head').addEventListener('dblclick', (e) => { if (!e.target.closest('button') && !document.documentElement.classList.contains('reader-only')) $('#cmp-max').click(); });
 addEventListener('resize', () => { const box = $('#composer'); if (box.style.left) placeComposer(parseFloat(box.style.left), parseFloat(box.style.top)); });
-$('#cmp-discard').onclick = async () => {
-  if (!(await confirmDialog('丢弃草稿', '确定丢弃这封邮件吗？本机草稿也会删除。', '丢弃'))) return;
-  const id = C.draft && C.draft.localId;
+// 丢弃: gone at once, no question. 撤销 brings the letter back exactly as it was on screen; its local
+// copy is deleted only when the toast has gone, and not at all if it was opened again meanwhile.
+const PENDING_DELETE = new Map();  // localId -> the token of the discard that may delete it
+function pendingDelete(id) { const token = {}; PENDING_DELETE.set(id, token); return () => PENDING_DELETE.get(id) === token && PENDING_DELETE.delete(id); }
+// Whatever is open and unsaved is saved before another letter takes the window; if that save fails, nothing is switched.
+async function reopenDraft(open) {
+  if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty && !(await saveDraft(true))) {
+    toast('正在写的邮件没能保存，先保存或关闭它再试', { error: true }); return false;
+  }
+  open(); return true;
+}
+$('#cmp-discard').onclick = () => {
+  if (!C.draft) return;
+  const snap = { ...collectDraft(), html: $('#cmp-editor').innerHTML, attachments: [...(C.draft.attachments || [])],
+    encrypt: C.encrypt, sign: C.sign };
+  const id = C.draft.localId, mine = id ? pendingDelete(id) : () => false;
   C.dirty = false; closeComposer(true);
-  if (id) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(() => {});
+  afterUndo('已丢弃草稿', () => {
+    if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(() => {});
+  }, () => {
+    if (id && PENDING_DELETE.has(id)) PENDING_DELETE.delete(id);
+    reopenDraft(() => { openComposer(snap); C.dirty = true; });
+  });
 };
 $('#btn-compose').onclick = () => startCompose('new');
 composer.addEventListener('keydown', (e) => {
+  if ($('#composer').classList.contains('hidden')) { e.preventDefault(); e.stopPropagation(); return; }
   if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); sendMail(); }
   else if (e.ctrlKey && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveDraft(false); }
   else if (e.key === 'Escape' && $('#suggest').classList.contains('hidden')) { e.preventDefault(); closeComposer(false); }
@@ -1997,6 +2091,8 @@ composer.addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------- settings
 function openSettings() {
   const p = S.prefs;
+  saveSettingsNow();  // Anything still waiting is written (and in S.prefs) before the page is filled from it.
+  settingsFilling = true;
   const d = $('#settings'); d.classList.remove('hidden'); renderIcons(d);
   $$('#theme-seg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === p.theme));
   $$('#density-seg button').forEach((b) => b.classList.toggle('on', b.dataset.density === p.density));
@@ -2009,7 +2105,8 @@ function openSettings() {
   $('#pref-autostart').checked = !!p.autostart;
   $('#pref-close').value = p.closeAction || '';
   // The first-close dialog may have remembered a choice since the page last read prefs.
-  api('prefs').then((fresh) => { S.prefs.closeAction = fresh.closeAction; $('#pref-close').value = fresh.closeAction || ''; }).catch(() => {});
+  const opened = settingsSeq;
+  settingsQueue.then(() => api('prefs')).then((fresh) => { if (settingsSeq !== opened || settingsDirty.has('closeAction')) return; S.prefs.closeAction = fresh.closeAction; $('#pref-close').value = fresh.closeAction || ''; }).catch(() => {});
   $('#pref-undo').value = String(p.undoSeconds ?? 10); $('#pref-precheck').checked = p.precheck !== false;
   showTablePrefs({ ...TB_PREFS, ...(p.tables || {}) });
   $('#pref-signature').innerHTML = p.signature || '';
@@ -2019,6 +2116,7 @@ function openSettings() {
   renderAiSettings();  // ai.js: settings open only on a click, after every file has loaded.
   api('runtimeStatus').then((r) => { $('#runtime-note').classList.toggle('hidden', r.sandboxed); setPath($('#data-dir'), r.dataDir); }).catch(() => {});
   api('certificateStatus').then((c) => { S.profile.certificate = c; renderCertStatus(); }).catch(() => {});
+  queueMicrotask(() => { settingsFilling = false; });  // After the signature editor's own mutation records.
 }
 function renderSidePicks() {
   const hidden = S.prefs.hiddenFolders || [];
@@ -2038,7 +2136,7 @@ $$('#theme-seg button').forEach((b) => (b.onclick = () => {
 }));
 $$('#density-seg button').forEach((b) => (b.onclick = () => { $$('#density-seg button').forEach((x) => x.classList.toggle('on', x === b)); document.documentElement.dataset.density = b.dataset.density; }));
 $$('#toolbar-seg button').forEach((b) => (b.onclick = () => { $$('#toolbar-seg button').forEach((x) => x.classList.toggle('on', x === b)); document.documentElement.classList.toggle('tb-lean', b.dataset.toolbar !== 'full'); }));
-// 多彩主题色: previewed at once; 取消 puts the saved colour back (applyTheme).
+// 多彩主题色: applied at once and saved (saveSettingsSoon).
 function showTablePrefs(t) {
   $('#pref-tb-theme').value = t.theme; $('#pref-tb-head').value = t.headAlign; $('#pref-tb-date').value = t.dateAlign; $('#pref-tb-colors').checked = t.keepColors !== false;
 }
@@ -2048,21 +2146,69 @@ const accentDraft = () => ($('#pref-accent').dataset.custom ? $('#pref-accent').
 $('#pref-accent').oninput = (e) => { e.target.dataset.custom = '1'; applyAccent(e.target.value); };
 $('#pref-accent-reset').onclick = () => { $('#pref-accent').value = ACCENT_DEFAULT; $('#pref-accent').dataset.custom = ''; applyAccent(''); };
 $('#btn-account').onclick = () => openSettings();  // Through the wrappers the other files add.
-$$('#settings [data-close]').forEach((b) => (b.onclick = () => { $('#settings').classList.add('hidden'); applyTheme(S.prefs.theme, S.prefs.density); }));
-$('#btn-save-settings').onclick = async () => {
-  const values = { theme: $('#theme-seg .on').dataset.theme, density: $('#density-seg .on').dataset.density, toolbar: $('#toolbar-seg .on').dataset.toolbar, colorAccent: accentDraft(), pollSeconds: +$('#pref-poll').value,
-    notify: $('#pref-notify').checked, markReadOnOpen: $('#pref-markread').checked, autostart: $('#pref-autostart').checked, undoSeconds: +$('#pref-undo').value, precheck: $('#pref-precheck').checked, signature: signatureHtml(), tables: tablePrefs(),
-    closeAction: $('#pref-close').value, hiddenFolders: $$('#pref-side input[data-side]').filter((c) => !c.checked).map((c) => c.dataset.side) };
-  try {
-    S.prefs = await api('setPrefs', { values });
-    applyTheme(S.prefs.theme, S.prefs.density);
-    renderFolders();
-    api('startSync', { seconds: S.prefs.pollSeconds });
-    $('#settings').classList.add('hidden'); toast(S.prefs.autostart === values.autostart ? '设置已保存' : '设置已保存，但本机不允许修改开机启动项');
-  } catch (err) { fail(err); }
+// 设置: every page saves as it changes — no 保存 / 取消. 常规 and 写信 go through saveSettingsSoon (text and the
+// signature after a short pause); closing saves anything still pending. The header says 已保存 for a moment.
+let settingsTimer = null, settingsQueue = Promise.resolve(), settingsFilling = false;
+const settingsDirty = new Set();
+const SETTING_READ = {  // pref key -> its value on the page now
+  theme: () => $('#theme-seg .on').dataset.theme, density: () => $('#density-seg .on').dataset.density, toolbar: () => $('#toolbar-seg .on').dataset.toolbar,
+  colorAccent: () => accentDraft(), pollSeconds: () => +$('#pref-poll').value, notify: () => $('#pref-notify').checked, markReadOnOpen: () => $('#pref-markread').checked,
+  autostart: () => $('#pref-autostart').checked, undoSeconds: () => +$('#pref-undo').value, precheck: () => $('#pref-precheck').checked,
+  signature: () => signatureHtml(), tables: () => tablePrefs(), closeAction: () => $('#pref-close').value,
+  // Folders not drawn (not loaded yet) keep their saved choice.
+  hiddenFolders: () => { const drawn = $$('#pref-side input[data-side]'), ids = new Set(drawn.map((c) => c.dataset.side));
+    return [...(S.prefs.hiddenFolders || []).filter((id) => !ids.has(id)), ...drawn.filter((c) => !c.checked).map((c) => c.dataset.side)]; },
 };
+const SETTING_OF = { 'theme-seg': 'theme', 'density-seg': 'density', 'toolbar-seg': 'toolbar', 'pref-accent': 'colorAccent', 'pref-accent-reset': 'colorAccent',
+  'pref-poll': 'pollSeconds', 'pref-notify': 'notify', 'pref-markread': 'markReadOnOpen', 'pref-autostart': 'autostart', 'pref-undo': 'undoSeconds',
+  'pref-precheck': 'precheck', 'pref-close': 'closeAction', 'pref-side': 'hiddenFolders', 'pref-tb-reset': 'tables', 'pref-tb-theme': 'tables',
+  'pref-tb-head': 'tables', 'pref-tb-date': 'tables', 'pref-tb-colors': 'tables' };
+function settingChanged(key, ms = 0) {
+  if (settingsFilling || !key) return;
+  settingsDirty.add(key);
+  clearTimeout(settingsTimer); settingsTimer = setTimeout(saveSettingsNow, ms);
+}
+const saveSettingsSoon = (ms = 0) => Object.keys(SETTING_READ).forEach((k) => settingChanged(k, ms));  // Tools: write the whole page.
+// Writes the changed preferences (and only those). The page's own copy (S.prefs) takes them at once, so
+// reopening 设置 while the write is on its way shows them; a reply is kept only if nothing newer was queued.
+let settingsSeq = 0;
+function saveSettingsNow() {
+  clearTimeout(settingsTimer); settingsTimer = null;
+  if (!settingsDirty.size) return settingsQueue;
+  const values = Object.fromEntries([...settingsDirty].map((k) => [k, SETTING_READ[k]()]));
+  settingsDirty.clear();
+  Object.assign(S.prefs, values);
+  const seq = ++settingsSeq;
+  settingsQueue = settingsQueue.then(async () => {
+    try {
+      const prefs = await api('setPrefs', { values });
+      if (seq === settingsSeq) S.prefs = prefs;
+      applyTheme(S.prefs.theme, S.prefs.density);
+      if ('hiddenFolders' in values) renderFolders();
+      if ('pollSeconds' in values) api('startSync', { seconds: prefs.pollSeconds });
+      if ('autostart' in values && prefs.autostart !== values.autostart) { $('#pref-autostart').checked = !!prefs.autostart; toast('本机不允许修改开机启动项', { error: true }); }
+      else settingsSaved();
+    } catch (err) { fail(err); }
+  });
+  return settingsQueue;
+}
+function settingsSaved() {
+  const s = $('#st-saved'); s.textContent = '已保存'; s.classList.add('on');
+  clearTimeout(s.timer); s.timer = setTimeout(() => s.classList.remove('on'), 1600);
+}
+const settingOf = (el) => { for (let x = el; x && x !== document; x = x.parentElement) if (SETTING_OF[x.id]) return SETTING_OF[x.id]; return null; };
+for (const pane of ['general', 'compose']) {
+  const el = $(`#settings [data-pane="${pane}"]`);
+  el.addEventListener('change', (e) => { if (!e.target.closest('#pref-signature, #sig-toolbar')) settingChanged(settingOf(e.target)); });
+  el.addEventListener('click', (e) => { const b = e.target.closest('.seg button, #pref-tb-reset, #pref-accent-reset'); if (b) settingChanged(settingOf(b)); });
+}
+$('#pref-accent').addEventListener('input', () => settingChanged('colorAccent', 400));
+// The signature changes by typing, pasting, its toolbar and its image tools (sizes, removal): watch the editor itself.
+new MutationObserver(() => settingChanged('signature', 800)).observe($('#pref-signature'), { childList: true, subtree: true, characterData: true, attributes: true });
+$$('#settings [data-close]').forEach((b) => (b.onclick = () => { saveSettingsNow(); $('#settings').classList.add('hidden'); }));
 $('#btn-cert').onclick = () => { $('#settings').classList.add('hidden'); unlockCertificate(); };
 async function quitApp() {
+  await saveSettingsNow();
   // A letter being written is kept as a draft first, as closing the composer would.
   if (!$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true).catch(() => {});
   api('quit').catch(() => {});
@@ -2070,6 +2216,7 @@ async function quitApp() {
 $('#btn-quit').onclick = quitApp;
 $('#btn-logout').onclick = async () => {
   if (!(await confirmDialog('退出登录', '退出后需要重新输入密码。本机缓存保持加密保存。', '退出登录'))) return;
+  await saveSettingsNow();
   $('#settings').classList.add('hidden');
   await api('logout', { forget: true }).catch(() => {});
   await api('closeReaders').catch(() => {});

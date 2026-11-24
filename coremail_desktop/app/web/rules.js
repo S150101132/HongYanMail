@@ -144,7 +144,7 @@ const RL = {
       $('[data-down]', el).onclick = () => this.run('moveRule', { rule_id: id, step: 1 }, '已调整顺序');
       $('[data-edit]', el).onclick = () => this.edit(rule);
       $('[data-del]', el).onclick = async () => {
-        if (await confirmDialog('删除收信规则', `删除规则「${rule.name}」后，服务器不再对新邮件执行它。已经处理过的邮件不受影响。`, '删除')) this.run('deleteRule', { rule_id: id }, '规则已删除');
+        if (await confirmDialog('删除收信规则', `删除规则「${rule.name}」后，服务器不再对新邮件执行它。已经处理过的邮件不受影响。`, '删除', true)) this.run('deleteRule', { rule_id: id }, '规则已删除');
       };
     });
   },
@@ -408,8 +408,8 @@ const AR = {
 
 // Settings pages: the left list picks one page. Local pages are in index.html; the
 // server-backed ones (rules, auto-reply; manage.js adds 黑白名单) load when opened.
-// Only 常规 and 写信 hold preferences saved by the 保存 button at the foot.
-const SAVED_PAGES = ['general', 'compose'];
+// 常规、写信 and the local switches save as they change (app.js settingChanged); the AI connection has one
+// 保存 (address and key together); the server pages (rules, auto-reply) are saved to the server by their own buttons.
 function addSettingsPage(name, label, icon) {
   $('#st-nav').insertAdjacentHTML('beforeend', `<button data-tab="${name}"><i data-icon="${icon}"></i>${label}</button>`);
   const pane = document.createElement('div');
@@ -424,7 +424,6 @@ function addSettingsPage(name, label, icon) {
     if (!$(`#st-nav [data-tab="${name}"]`)) name = 'general';
     $$('#st-nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('#settings [data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== name));
-    $('#st-foot').classList.toggle('hidden', !SAVED_PAGES.includes(name));
     $('#st-main').scrollTop = 0;
     if (name === 'rules') TG.load().then(() => RL.load());
     if (name === 'autoreply') AR.load();

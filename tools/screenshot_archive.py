@@ -118,8 +118,8 @@ FOLDER = str(account).replace('\\', '\\\\')
 STEPS = [
     (2500, None, None),
     (300, "openSettings(); setTimeout(() => $('#archive-section').scrollIntoView({block: 'start'}), 50)", None),
-    (300, f"$('#archive-folder').value = '{FOLDER}'", None),
-    (600, "$('#archive-save').click()", None),
+    (300, "0", None),
+    (600, f"saveArchive({{ folder: '{FOLDER}' }})", None),
     (1500, "document.body.offsetWidth", 'archive-settings'),
     (300, "$('#settings [data-close]').click(); $('#nav-archive').click()", None),
     (900, "document.body.offsetWidth", 'archive-list'),

@@ -183,7 +183,7 @@
         <button class="tb sent-only lean-hide hidden" data-act="status" data-label="投递状态" data-menu-icon="route" title="查看每位收件人的投递和阅读状态"><i data-icon="route"></i><span>投递状态</span></button>
         <button class="tb sched-only lean-hide hidden" data-act="unschedule" data-label="取消定时" data-menu-icon="clock" title="取消定时，邮件转为普通草稿"><i data-icon="clock"></i><span>取消定时</span></button>
         <span class="tb-sep"></span>
-        <button class="tb main-only" data-act="ask" title="问 AI：打开右侧对话并带上这封邮件 (Ctrl+J)"><i data-icon="ask"></i><span>AI</span></button>
+        <button class="tb main-only" data-act="ask" title="问鸿雁：带上这封邮件提问 (Ctrl+J)"><i data-icon="ask"></i><span>AI</span></button>
         <button class="tb lean-hide" data-act="summarize" data-label="AI 总结" data-menu-icon="summary" title="AI 总结这封邮件或整个会话（正文会发送到 AI 服务）"><i data-icon="summary"></i><span>总结</span></button>
         <button class="tb lean-hide" data-act="aireply" data-label="AI 回复" data-menu-icon="reply" title="AI 给出回复方向并起草回复（正文会发送到 AI 服务）"><i data-icon="reply"></i><span>AI 回复</span></button>
         <span class="spacer"></span>
@@ -289,7 +289,7 @@
     <label class="check small" title="收件人打开邮件时，请求对方回复已读回执"><input type="checkbox" id="cmp-receipt"> 请求已读回执</label>
     <span class="spacer"></span>
     <span class="muted small" id="cmp-size"></span>
-    <button id="cmp-discard" class="icon-btn" title="丢弃草稿"><i data-icon="trash"></i></button>
+    <button id="cmp-discard" class="icon-btn danger" title="丢弃草稿（可撤销）"><i data-icon="trash"></i></button>
   </div>
   <div id="cmp-drop" class="drop-hint hidden">松开以添加附件</div>
 </div>
@@ -328,7 +328,7 @@
 
 <div id="settings" class="modal hidden" role="dialog" aria-label="设置">
   <div class="modal-card st-card">
-    <div class="modal-head"><b>设置</b><span class="spacer"></span><button class="icon-btn" data-close><i data-icon="close"></i></button></div>
+    <div class="modal-head"><b>设置</b><span id="st-saved" class="st-saved muted small" role="status" aria-live="polite"></span><span class="spacer"></span><button class="icon-btn" data-close title="关闭（改动已自动保存）"><i data-icon="close"></i></button></div>
     <div class="st-layout">
       <nav class="st-nav" id="st-nav" role="tablist" aria-label="设置分类">
         <div class="st-group">通用</div>
@@ -416,7 +416,7 @@
           <label class="pref-row">模型<span class="ai-model-pick"><select id="ai-model-list" title="服务商提供的模型"></select><input id="ai-model" type="text" spellcheck="false" class="hidden" placeholder="模型名称"></span></label>
           <label class="pref-row">API Key<input id="ai-key" type="password" autocomplete="off" spellcheck="false"></label>
           <p class="muted small" id="ai-status"></p>
-          <div class="row-gap"><button class="btn ghost" id="ai-save">保存 AI 设置</button><button class="btn ghost" id="ai-test">测试连接</button>
+          <div class="row-gap"><button class="btn primary" id="ai-save">保存</button><button class="btn ghost" id="ai-test">测试连接</button>
             <button class="btn ghost danger hidden" id="ai-clear">清除 Key</button></div>
           <label class="check"><input id="ai-actions" type="checkbox"> 允许 AI 在对话里提议邮件操作（标为已读、星标、移动、移到已删除）</label>
           <p class="muted small">AI 只提出计划，在对话里点「执行」才会操作，执行后可以撤销；不会彻底删除，也不会发信。</p>
@@ -426,11 +426,10 @@
             <div class="tk-commit"><code id="mcp-command"></code><button class="btn ghost sm" id="mcp-copy">复制</button></div>
             <p class="muted small" id="mcp-use"></p></div>
           <h3>加密邮件</h3>
-          <label class="check"><input id="uc-enc-allow" type="checkbox"> 允许 AI 读取加密邮件（不再逐封询问）</label>
+          <label class="check"><input id="uc-enc-allow" type="checkbox" disabled> 允许 AI 读取加密邮件（不再逐封询问）</label>
           <p class="muted small">打开后，总结、AI 回复、问鸿雁、任务中心和「理解新邮件」都可以读取加密邮件解密后的正文，正文会发送到上面的 AI 服务。下面排除的文件夹和发件人仍然每封先询问，「理解新邮件」会跳过它们。</p>
           <div id="uc-enc-folders" class="uc-folders"></div>
-          <label class="pref-row">排除发件人<textarea id="uc-enc-senders" rows="2" spellcheck="false" placeholder="每行一个邮箱地址，或 @域名"></textarea></label>
-          <div class="row-gap"><button class="btn ghost" id="uc-enc-save">保存加密邮件设置</button></div>
+          <label class="pref-row">排除发件人<textarea id="uc-enc-senders" disabled rows="2" spellcheck="false" placeholder="每行一个邮箱地址，或 @域名"></textarea></label>
           <h3>理解新邮件</h3>
           <p class="muted small">AI 在后台把最近 30 天收到的每封邮件读一遍（只读一次）：分成「要我做」「知会」「可以忽略」，写出一句话要点、要你做什么和截止日期。列表里的「要我做」「知会」小标识、要点和阅读窗格会用到这些结果。不会标为已读，不会移动、删除或回复邮件。每月约处理 150 封邮件。</p>
           <label class="check"><input id="uc-on" type="checkbox"> 理解新邮件</label>
@@ -477,8 +476,7 @@
             <div class="path-item"><div class="path-main"><div class="path-label">Outlook 数据文件（.pst）</div><a class="path-link" id="archive-pst" data-empty="未设置" title="点击在资源管理器中打开">未设置</a></div><button class="btn ghost" id="archive-pick-pst">更改</button></div>
           </div>
           <p class="muted small" id="archive-status"></p>
-          <div class="row-gap"><button class="btn ghost" id="archive-save">保存并扫描</button>
-            <button class="btn ghost" id="archive-rescan">重新扫描</button><button class="btn ghost danger" id="archive-off">停用</button></div>
+          <div class="row-gap"><button class="btn ghost" id="archive-rescan">重新扫描</button><button class="btn ghost danger" id="archive-off">停用</button></div>
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="tasks">
           <h3 id="tasks-section">任务中心</h3>
@@ -497,8 +495,6 @@
         </div>
       </div>
     </div>
-    <div class="modal-foot st-foot" id="st-foot"><span class="muted small">本页修改点「保存」后生效</span><span class="spacer"></span>
-      <button class="btn ghost" data-close>取消</button><button class="btn primary" id="btn-save-settings">保存</button></div>
   </div>
 </div>
 
@@ -513,7 +509,7 @@
 <div id="prompt" class="modal hidden" role="dialog">
   <div class="modal-card">
     <div class="modal-head"><b id="prompt-title"></b><span class="spacer"></span><button class="icon-btn" data-close><i data-icon="close"></i></button></div>
-    <div class="modal-body"><p id="prompt-text" class="muted"></p><div id="prompt-body"></div></div>
+    <div class="modal-body"><p id="prompt-text" class="muted"></p><div id="prompt-body"></div><p id="prompt-error" class="form-error" role="alert"></p></div>
     <div class="modal-foot"><button class="btn ghost" data-close>取消</button><button class="btn primary" id="prompt-ok">确定</button></div>
   </div>
 </div>
@@ -526,6 +522,7 @@
 <script src="icons.js"></script>
 <script src="markdown.js"></script>
 <script src="monitor.js"></script>
+<script src="motion.js"></script>
 <script src="app.js"></script>
 <script src="table/model.js"></script>
 <script src="table/types.js"></script>

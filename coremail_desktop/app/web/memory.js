@@ -355,7 +355,7 @@ async function renderMe() {
     if (b.dataset.meAct === 'edit') { meEdit(e.group, e); return; }
     if (b.dataset.meAct === 'keep' || b.dataset.meAct === 'no') { api('aboutPending', { id: e.id, keep: b.dataset.meAct === 'keep' }).then(() => renderMe()).catch(fail); return; }
     if (b.dataset.meAct === 'restore') { api('aboutRestore', { id: e.id }).then(() => renderMe()).catch(fail); return; }
-    api('aboutEntry', { id: e.id, remove: true }).then(() => renderMe()).catch(fail);
+    api('aboutEntry', { id: e.id, remove: true }).then(() => { renderMe(); toast('已删除这一条', { action: { label: '撤销', run: () => api('aboutEntry', { id: '', group: e.group, text: e.text, email: e.email || '' }).then(() => renderMe()).catch(fail) } }); }).catch(fail);
   }));
 }
 
@@ -451,7 +451,7 @@ function meBulk() {
   $('#me-bulk-note').onclick = () => meToNote([...ME.picked]);
   $('#me-bulk-none').onclick = () => { ME.picked.clear(); $$('[data-me-tick]').forEach((c) => { c.checked = false; }); meBulk(); };
   $('#me-bulk-del').onclick = async () => {
-    if (!await confirmDialog(`删除 ${n} 条？`, '删除后 AI 就不再参考这些条目；不能撤销，需要时可以重新添加。', '删除')) return;
+    if (!await confirmDialog(`删除 ${n} 条？`, '删除后 AI 就不再参考这些条目；不能撤销，需要时可以重新添加。', '删除', true)) return;
     try { await api('aboutRemove', { ids: [...ME.picked] }); toast(`已删除 ${n} 条`); ME.picked.clear(); renderMe(); } catch (err) { fail(err); }
   };
 }

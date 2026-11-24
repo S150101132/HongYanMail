@@ -175,7 +175,7 @@ STEPS += [
     (900, "openSettings()", None),
     (700, LOGO_PNG, None),
     (700, "$('#pref-signature img').click(); $('#pref-signature').scrollIntoView({ block: 'center' })", 'signature-logo'),
-    (500, "$('#btn-save-settings').click()", None),
+    (500, "saveSettingsSoon(); saveSettingsNow()", None),
     (900, lambda: (backend.set_prefs({'undoSeconds': 0}),
                    backend.save_recipient_group({'name': '项目周会', 'members': [
                        {'name': '张晓明', 'email': 'zhangxm@example.invalid', 'field': 'to'},

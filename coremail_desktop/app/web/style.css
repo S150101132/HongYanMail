@@ -39,7 +39,21 @@
   --fs-md: 14px;
   --fs-lg: 16px;
   --fs-xl: 20px;
-  --ease: cubic-bezier(.2, 0, 0, 1);
+  /* 动效 (U12): one motion language. Every transition and animation uses these; motion.js reads the same values.
+     press 90 — a key or button going down; fast 150 — small things (hover, a chevron, an icon, a menu);
+     base 220 — panels and dialogs coming and going, rows moving; slow 320 — the layout itself changing.
+     Leaving is quicker than arriving (about 2/3): what goes away should not hold the eye. */
+  --t-press: 90ms;
+  --t-fast: 150ms;
+  --t-base: 220ms;
+  --t-slow: 320ms;
+  --t-out: 140ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);         /* State changes in place: colour, border, shadow. */
+  --ease-out: cubic-bezier(.22, 1, .36, 1);  /* Arriving and moving: fast start, long soft landing. */
+  --ease-in: cubic-bezier(.4, 0, 1, 1);      /* Leaving: gathers speed, gone. */
+  --ease-spring: linear(0, .25 7%, .57 16%, .82 26%, .97 37%, 1.03 47%, 1.04 56%, 1.02 70%, 1);  /* A tick or a knob settling. */
+  --lift: 6px;     /* How far things travel on their way in; 0 under reduced motion. */
+  --pop: .97;      /* How small a dialog or menu starts; 1 under reduced motion. */
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -189,7 +203,7 @@ i[data-icon] svg { width: 100%; height: 100%; }
 
 /* Column splitters: drag to resize, double-click to reset */
 .splitter { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 6; touch-action: none; }
-.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .12s; }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--t-fast); }
 .splitter:hover::after, .splitter.drag::after { background: var(--accent); }
 body.resizing, body.resizing * { cursor: col-resize !important; }
 body.resizing iframe { pointer-events: none; }
@@ -203,14 +217,14 @@ body.resizing iframe { pointer-events: none; }
 .folder i[data-icon], .folder .count { flex: none; }
 .folder .count { font-size: var(--fs-xs); font-weight: 600; color: var(--accent); }
 .folder.drop { outline: 2px dashed var(--accent); }
-.folder.box .chev { width: 14px; height: 14px; margin-right: -4px; color: var(--muted); transition: transform .15s; }
+.folder.box .chev { width: 14px; height: 14px; margin-right: -4px; color: var(--muted); transition: transform var(--t-fast); }
 .folder.box.open .chev { transform: rotate(90deg); }
 .folder.sub { padding-left: 34px; }
 .side-section { margin: 14px 10px 4px; font-size: var(--fs-xs); color: var(--muted); font-weight: 600; letter-spacing: .5px; }
 /* 标签 heading folds its list (collapsed by default, remembered in prefs.tagsOpen). */
 button.side-section { display: flex; align-items: center; gap: 4px; width: calc(100% - 20px); padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
 button.side-section:hover { color: var(--text-2); }
-button.side-section i { width: 12px; height: 12px; transition: transform .12s; }
+button.side-section i { width: 12px; height: 12px; transition: transform var(--t-fast); }
 button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .side-foot { flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
 .account-btn { width: 100%; display: flex; align-items: center; gap: 9px; border: 0; background: transparent; padding: 6px 8px; border-radius: 10px; cursor: pointer; text-align: left; color: var(--text); }
@@ -220,7 +234,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .account-text b, .account-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-text b { font-size: var(--fs-sm); font-weight: 600; }
 .account-text small { color: var(--muted); font-size: var(--fs-xs); }
-.account-btn > i[data-icon] { width: 16px; height: 16px; color: var(--muted); opacity: .7; transition: opacity .15s, transform .3s; }
+.account-btn > i[data-icon] { width: 16px; height: 16px; color: var(--muted); opacity: .7; transition: opacity var(--t-fast), transform var(--t-base); }
 .account-btn:hover > i[data-icon] { opacity: 1; color: var(--accent); transform: rotate(45deg); }
 
 .avatar { width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; flex: none; font-size: var(--fs-md); }
@@ -265,7 +279,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .row.conv { grid-template-columns: 16px 34px 1fr; gap: 8px; padding-left: 10px; }
 .twisty { width: 16px; height: 22px; margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; border-radius: 4px; }
 .twisty:hover { color: var(--accent); background: var(--accent-soft); }
-.twisty i { width: 14px; height: 14px; transition: transform .12s; }
+.twisty i { width: 14px; height: 14px; transition: transform var(--t-fast); }
 .twisty.open i { transform: rotate(90deg); }
 .twisty.none { visibility: hidden; }
 .row.conv.unread::before { left: 3px; }
@@ -442,7 +456,7 @@ body.moving, body.moving * { cursor: move !important; user-select: none; }
 .menu .menu-chips button.swatch[style*="transparent"] { background: linear-gradient(135deg, transparent 45%, #d92d20 45% 55%, transparent 55%); }
 .menu i[data-icon] { width: 16px; height: 16px; color: var(--muted); }
 .toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 70; justify-items: center; }
-.toast { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--toast-bg); color: var(--toast-text); border: 1px solid var(--toast-line); border-radius: 10px; box-shadow: var(--shadow); font-size: var(--fs-sm); max-width: 560px; animation: rise .18s ease-out; }
+.toast { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--toast-bg); color: var(--toast-text); border: 1px solid var(--toast-line); border-radius: 10px; box-shadow: var(--shadow); font-size: var(--fs-sm); max-width: 560px; }
 .toast.err { background: #b42318; border-color: #b42318; color: #fff; }
 .toast button { border: 0; background: transparent; color: #93c5fd; cursor: pointer; font-weight: 600; }
 .toast.hold { background: var(--toast-bg); min-width: 320px; justify-content: space-between; }
@@ -576,7 +590,7 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 .ct-node.on > i { color: var(--accent); }
 .ct-node .ct-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ct-node .count { font-size: var(--fs-xs); color: var(--muted); }
-.ct-twist { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); transition: transform .12s; }
+.ct-twist { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); transition: transform var(--t-fast); }
 .ct-twist i { width: 13px; height: 13px; }
 .ct-twist.open { transform: rotate(90deg); }
 .ct-twist.none { visibility: hidden; }
@@ -639,8 +653,8 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 .iv-badge { font-size: var(--fs-xs); font-weight: 500; padding: 1px 7px; border-radius: 9px; background: var(--line-2); color: var(--text-2); }
 .switch { position: relative; width: 34px; height: 20px; flex: none; display: inline-block; }
 .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-.switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--line); transition: background .15s; cursor: pointer; }
-.switch span::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--line); transition: background var(--t-fast); cursor: pointer; }
+.switch span::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--t-fast); }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(14px); }
 .switch-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
@@ -1088,7 +1102,7 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tk-title-row .btn { white-space: nowrap; flex: none; }
 .tk-title-row h2, .tk-title-row #tk-sub { white-space: nowrap; flex: none; }
 .tk-title-row { overflow: hidden; }
-.tk-ask { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 1px 2px rgba(16, 24, 40, .05); transition: border-color .12s, box-shadow .12s; }
+.tk-ask { display: flex; align-items: flex-end; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 1px 2px rgba(16, 24, 40, .05); transition: border-color var(--t-fast), box-shadow var(--t-fast); }
 .tk-ask:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .tk-ask > i[data-icon] { color: var(--accent); width: 18px; height: 18px; margin-bottom: 6px; flex: none; }
 .tk-ask textarea { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; resize: none; overflow-y: hidden; line-height: 21px; height: 29px; padding: 4px 0; font-size: var(--fs-md); }
@@ -1212,7 +1226,7 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mem-week-head > * { flex: none; white-space: nowrap; }
 .mem-week-head > .muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mem-week-head > .spacer { flex: 1; }
-.mem-chev { transition: transform .15s; transform: rotate(-90deg); }
+.mem-chev { transition: transform var(--t-fast); transform: rotate(-90deg); }
 .mem-chev.open { transform: none; }
 .mem-week { max-height: 38vh; overflow-y: auto; padding-bottom: 4px; }
 .mem-week-group { margin: 4px 0 8px; }
@@ -1291,17 +1305,129 @@ html:not(.tb-lean) .lean-only { display: none !important; }
 #grp-q { width: 100%; margin-bottom: 8px; }
 
 /* 界面打磨 (U1): state changes ease in, keyboard focus is visible, numbers line up, motion honours the system. */
-.btn, .icon-btn, .seg button, .folder, .row, .account-btn, .att, .chip, .tk-row, .uc-strip button {
-  transition: background-color .12s var(--ease), color .12s var(--ease), border-color .12s var(--ease), box-shadow .12s var(--ease); }
-.btn:active:not(:disabled), .icon-btn:active { transform: translateY(1px); }
+.btn, .icon-btn, .seg button, .folder, .row, .account-btn, .att, .chip, .tk-row, .uc-strip button, .tb, .menu button, .sug, .cp-item, .pick-list button, .cmp-toolbar button, .twisty, .me-tab, .enc-toggle, .nt-items li {
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), transform var(--t-press) var(--ease); }
+/* Pressed: the control gives a little under the finger and springs back on release. */
+.btn:active:not(:disabled), .icon-btn:active, .tb:active:not(:disabled), .cmp-toolbar button:active, .enc-toggle:active { transform: scale(.96); transition-duration: 0s; }
+.compose-btn:active { transform: scale(.98); }
+.row:active { transition-duration: 0s; }
+
+/* 动效 (U12) — coming and going. Overlays are shown and hidden with .hidden (display: none); display is
+   transitioned as a discrete property, so they fade and settle in, and fade out before display flips back.
+   Clicks never land on something that is on its way out. */
+.modal, .menu, .suggest, .person-pop, .search-panel, .find-bar, .tbl-picker, .composer, .chat-here {
+  transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out),
+    display var(--t-base) allow-discrete, overlay var(--t-base) allow-discrete; }
+.modal.hidden, .menu.hidden, .suggest.hidden, .person-pop.hidden, .search-panel.hidden, .find-bar.hidden, .tbl-picker.hidden, .composer.hidden, .chat-here.hidden {
+  opacity: 0; pointer-events: none; transition-duration: var(--t-out); transition-timing-function: var(--ease-in); }
+@starting-style { .modal, .menu, .suggest, .person-pop, .search-panel, .find-bar, .tbl-picker, .composer, .chat-here { opacity: 0; } }
+/* Dialogs: the dimmed backdrop fades, the card settles from a touch smaller and lower. */
+.modal-card, .cp-card { transition: transform var(--t-base) var(--ease-out); }
+.modal.hidden .modal-card, .modal.hidden .cp-card { transform: translateY(var(--lift)) scale(var(--pop)); transition-duration: var(--t-out); transition-timing-function: var(--ease-in); }
+@starting-style { .modal-card, .cp-card { transform: translateY(var(--lift)) scale(var(--pop)); } }
+/* Menus and pop-ups grow from where they were opened (motion.js sets the origin). */
+.menu, .suggest, .person-pop, .tbl-picker { transform-origin: var(--origin, top left); }
+.menu.hidden, .suggest.hidden, .person-pop.hidden, .tbl-picker.hidden { transform: scale(var(--pop)); }
+@starting-style { .menu, .suggest, .person-pop, .tbl-picker { transform: scale(var(--pop)); } }
+.search-panel.hidden, .find-bar.hidden { transform: translateY(calc(var(--lift) * -1)); }
+@starting-style { .search-panel, .find-bar { transform: translateY(calc(var(--lift) * -1)); } }
+/* The composer rises from the bottom edge it is docked to, and sinks back there. */
+.composer.hidden { transform: translateY(calc(var(--lift) * 4)); }
+@starting-style { .composer { transform: translateY(calc(var(--lift) * 4)); } }
+/* Dragging the composer follows the pointer exactly: position is never transitioned (maximize is a view transition). */
+.person-pop.leaving { opacity: 0; transform: scale(var(--pop)); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in); }
+/* Toasts rise in, and leave by fading down (toast() adds .leaving). */
+.toast { animation: rise var(--t-base) var(--ease-out); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in); }
+.toast.leaving { opacity: 0; transform: translateY(var(--lift)) scale(.98); }
+@keyframes rise { from { transform: translateY(calc(var(--lift) + 4px)) scale(.98); opacity: 0; } }
+/* Strips that push the list down (offline, task banner, search conditions) open and close their height instead of jumping. */
+.sync-bar, .tk-banner, .search-chips, .uc-top, #r-banners > .banner, .ds-note {
+  interpolate-size: allow-keywords; overflow: clip;
+  transition: height var(--t-base) var(--ease-out), opacity var(--t-base) var(--ease-out), padding var(--t-base) var(--ease-out), display var(--t-base) allow-discrete; }
+.sync-bar.hidden, .tk-banner.hidden, .search-chips.hidden, .uc-top.hidden { height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; transition-duration: var(--t-out); }
+@starting-style { .sync-bar, .tk-banner, .search-chips, .uc-top, #r-banners > .banner { height: 0; opacity: 0; } }
+/* Content swapped in place (a message opened, a page of results) fades up; motion.js plays it. */
+@keyframes swap-in { from { opacity: 0; transform: translateY(calc(var(--lift) * .5)); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes tick { 0% { transform: scale(.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
+/* Icons and chevrons that turn (folders, conversations, sections) share one turn. */
+.folder.box .chev, button.side-section i, .twisty i, .ct-twist, .mem-chev, .account-btn > i[data-icon] { transition: transform var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+/* A star or a toggle that turns on pops once; turning off is quiet. */
+.tb.on[data-act="flag"] i, .row .marks .star, .weekly-copy.copied i, .chat-note-saved i { animation: tick var(--t-base) var(--ease-spring); }
+.switch span, .switch span::after { transition: background-color var(--t-fast) var(--ease), transform var(--t-base) var(--ease-spring); }
+/* Numbers that change stay in their columns. */
+.count, .tcount, #multi-count, #multi-count-big, .hold-text, #tk-sub, #list-sub { font-variant-numeric: tabular-nums; }
+/* Loading: a calm shimmer; spinners keep turning (they say "working"), decorative pulses do not loop forever. */
+.skeleton { animation-duration: 1.6s; animation-timing-function: var(--ease); }
+.boot-logo { animation: pulse 1.6s var(--ease) infinite; }
+/* Busy: a refresh icon turns while mail is fetched (app.js spinDone stops it at the end of a turn). */
+.icon-btn.busy i { animation: tk-spin .8s linear infinite; }
+/* Unread dot: comes and goes in place when a row is read or marked unread. */
+.row::before { content: ""; position: absolute; left: 5px; top: 50%; width: 7px; height: 7px; margin-top: -3px; border-radius: 50%; background: var(--accent);
+  opacity: 0; transform: scale(.3); transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out); }
+.row.unread::before { opacity: 1; transform: none; }
+.row.child::before { left: 52px; }
+.row.conv::before { left: 3px; }
+/* Multi-select: the ✓ on the avatar pops in. */
+.row.msel .avatar::after { animation: tick var(--t-base) var(--ease-spring); }
+/* A narrow sidebar (icons only) still says where unread mail is: a dot on the folder icon. */
+@media (max-width: 1180px) {
+  .sidebar .folder { position: relative; }
+  .sidebar .folder .count:not(:empty) { display: block; position: absolute; top: 7px; left: calc(50% + 6px); width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; overflow: hidden; }
+}
+.app.chatting .sidebar .folder { position: relative; }
+.app.chatting .sidebar .folder .count:not(:empty) { display: block; position: absolute; top: 7px; left: calc(50% + 6px); width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; overflow: hidden; }
+/* A dialog's refusal (a name taken, a field missing) sits beside its buttons; the dialog stays open. */
+#prompt-error { margin: 10px 0 0; min-height: 0; }
+#prompt-error:empty { display: none; }
+#prompt-ok:disabled { opacity: .6; cursor: progress; }
+.icon-btn.danger:hover { color: var(--danger); background: var(--danger-bg); }
+/* 设置 saves as it changes: a quiet 已保存 beside the title, fading in and out. */
+.st-saved { margin-left: 10px; color: var(--ok); opacity: 0; transition: opacity var(--t-base) var(--ease); }
+.st-saved.on { opacity: 1; }
+/* Lists animated by motion.js position their fading rows inside themselves. */
+.mail-list { position: relative; }
+/* Panes that take turns in one place (reader: empty / one mail / many; settings pages; whole views) fade in when they come. */
+#reader-empty:not(.hidden), #reader-multi:not(.hidden), #reader-task:not(.hidden), .st-pane:not(.hidden),
+.app.contacts-mode .contacts-view, .app.tasks-mode .tasks-view {  animation: fade-in var(--t-fast) var(--ease-out); }
+/* Folding sections (<details>) open and close their height. */
+details { interpolate-size: allow-keywords; }
+details::details-content { height: 0; overflow: clip; transition: height var(--t-base) var(--ease-out), content-visibility var(--t-base) allow-discrete; }
+details[open]::details-content { height: auto; }
+details > summary { transition: color var(--t-fast) var(--ease); }
+/* View transitions (motion.js layout): the panes move to their new columns as themselves, without stretching. */
+:root.vt .sidebar { view-transition-name: side; }
+:root.vt .list-pane { view-transition-name: list; }
+:root.vt .reader-pane { view-transition-name: reader; }
+:root.vt .chat-pane { view-transition-name: chat; }
+:root.vt .tasks-view { view-transition-name: tasks; }
+:root.vt .contacts-view { view-transition-name: contacts; }
+:root.vt .composer { view-transition-name: composer; }
+::view-transition-group(*) { animation-duration: var(--t-base); animation-timing-function: var(--ease-out); overflow: clip; }
+::view-transition-old(*), ::view-transition-new(*) { height: 100%; width: 100%; object-fit: none; object-position: left top; }
+::view-transition-old(*) { animation: var(--t-out) var(--ease-in) both vt-out; }
+::view-transition-new(*) { animation: var(--t-base) var(--ease-out) both vt-in; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
 :focus { outline: none; }
 :focus-visible:not(input):not(textarea):not(select):not([contenteditable]):not(iframe) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row:focus-visible, .folder:focus-visible { outline-offset: -2px; }
 .folder .count, .row .when, .row .tcount, .td-head { font-variant-numeric: tabular-nums; }
 /* Read mail steps back so unread rows lead. */
 .row:not(.unread):not(.sel):not(.msel) .avatar { opacity: .82; }
+/* Reduced motion: nothing travels, grows or loops for show; things still fade (briefly) so a change is not a jump,
+   and spinners keep turning because they say "still working". motion.js skips its movement too. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  :root { --lift: 0px; --pop: 1; --t-base: 120ms; --t-slow: 120ms; --ease-spring: var(--ease); }
+  *, *::before, *::after { animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  .tk-spin, .ai-wait span { animation-iteration-count: infinite !important; }
+  .skeleton, .boot-logo { animation: none !important; }
+  .btn:active:not(:disabled), .icon-btn:active, .tb:active:not(:disabled), .cmp-toolbar button:active, .enc-toggle:active, .compose-btn:active { transform: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  /* Heights snap: only opacity eases. */
+  .sync-bar, .tk-banner, .search-chips, .uc-top, #r-banners > .banner, .ds-note, details::details-content { transition-property: opacity, display, content-visibility !important; }
 }
 
 /* 设置 → 关于我 (Me1) */

@@ -181,6 +181,7 @@ class BackendTest(unittest.TestCase):
         self.assertGreater(unread, 0)
         res = b.mark_all_read('1')
         self.assertEqual((res['done'], res['failed']), (unread, 0))
+        self.assertEqual(len(res['ids']), unread, 'The marked ids come back so the page can offer 撤销.')
         self.assertEqual(self.folder('1')['unread'], 0)
         self.assertFalse(any(not r['flags']['read'] for r in b.adapter.rows.values() if r['fid'] == '1'))
         self.assertEqual(b.mark_all_read('1')['done'], 0)

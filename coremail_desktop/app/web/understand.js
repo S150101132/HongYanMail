@@ -235,6 +235,9 @@ setInterval(ucRound, 3 * 60 * 1000);
 
 // First start with AI set up: ask once (the design's Q1 and Q5).
 async function ucAsk() {
+  // Not while writing, typing or in another dialog: try again a little later.
+  const busy = !$('#composer').classList.contains('hidden') || isTyping(document.activeElement) || $$('.modal').some((m) => !m.classList.contains('hidden'));
+  if (busy) { setTimeout(ucAsk, 30000); return; }
   const ai = await api('aiSettings').catch(() => null);
   if (!ai || !ai.ready || S.prefs.understand) return;
   const value = await promptDialog({ title: '让 AI 先把新邮件读一遍？', okText: '开启',
@@ -273,7 +276,10 @@ async function renderUcSettings() {
   $('#uc-enc-allow').checked = enc.allow;
   $('#uc-enc-folders').innerHTML = '<b class="small">排除文件夹</b>' + S.folders.map((f) => `<label class="check" style="padding-left:${(f.depth || 0) * 18}px">` +
     `<input type="checkbox" data-ucf="${esc(f.id)}"${enc.folders.includes(f.id) ? ' checked' : ''}> ${esc(f.name)}</label>`).join('');
-  $('#uc-enc-senders').value = enc.senders.join('\n');
+  // Not over what is being typed there; the saved text is what a refused edit goes back to.
+  if (document.activeElement !== $('#uc-enc-senders')) $('#uc-enc-senders').value = enc.senders.join('\n');
+  $('#uc-enc-senders').dataset.saved = enc.senders.join('\n');
+  ucEncLoaded = true; $('#uc-enc-allow').disabled = $('#uc-enc-senders').disabled = false;
   $('#uc-on').checked = st.state === 'on';
   $('#uc-gist').checked = S.prefs.listGist !== false;
   $('#mem-facts').checked = !!S.prefs.memoryFacts;
@@ -290,14 +296,16 @@ async function renderUcSettings() {
     try { await api('understandDeleteRule', { rule_id: b.dataset.ucdel }); renderUcSettings(); } catch (err) { fail(err); }
   }));
 }
-$('#uc-enc-save').onclick = async () => {
-  try {
-    await api('setAiEncrypted', { allow: $('#uc-enc-allow').checked, folders: $$('#uc-enc-folders [data-ucf]').filter((c) => c.checked).map((c) => c.dataset.ucf),
-      senders: $('#uc-enc-senders').value.split(/[\s,;，；]+/).filter(Boolean) });
-    toast('加密邮件设置已保存');
-    renderUcSettings();
-  } catch (err) { fail(err); }
-};
+let ucEncLoaded = false;
+async function saveUcEncrypted(values, restore) {
+  if (!ucEncLoaded) { restore(); return; }
+  try { await api('setAiEncrypted', values); settingsSaved(); } catch (err) { fail(err); restore(); }
+}
+$('#uc-enc-allow').addEventListener('change', (e) => saveUcEncrypted({ allow: e.target.checked }, () => { e.target.checked = !e.target.checked; }));
+$('#uc-enc-folders').addEventListener('change', (e) => saveUcEncrypted({ folders: $$('#uc-enc-folders [data-ucf]').filter((c) => c.checked).map((c) => c.dataset.ucf) },
+  () => { e.target.checked = !e.target.checked; }));
+$('#uc-enc-senders').addEventListener('change', (e) => { const was = e.target.dataset.saved || '';
+  saveUcEncrypted({ senders: e.target.value.split(/[\s,;，；]+/).filter(Boolean) }, () => { e.target.value = was; }).then(() => { if (e.target.value !== was) e.target.dataset.saved = e.target.value; }); });
 $('#uc-on').onchange = async () => {
   try {
     UC.status = await api('setUnderstand', { state: $('#uc-on').checked ? 'on' : 'off' });
@@ -313,6 +321,6 @@ $('#uc-gist').onchange = async () => {
   try { S.prefs = await api('setPrefs', { values: { listGist: $('#uc-gist').checked } }); renderList(); } catch (err) { fail(err); }
 };
 $('#uc-clear').onclick = async () => {
-  if (!(await confirmDialog('清除理解结果和规则', '删除本机保存的全部理解结果和你添加的规则。之后「理解新邮件」开着时，会重新读最近 30 天的邮件（再次发送给 AI 服务）。', '清除'))) return;
+  if (!(await confirmDialog('清除理解结果和规则', '删除本机保存的全部理解结果和你添加的规则。之后「理解新邮件」开着时，会重新读最近 30 天的邮件（再次发送给 AI 服务）。', '清除', true))) return;
   try { UC.status = await api('understandClear'); UC.cards.clear(); renderList(); renderUcSettings(); renderUcNav(); if (typeof memReset === 'function') memReset(); } catch (err) { fail(err); }
 };

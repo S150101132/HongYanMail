@@ -92,7 +92,7 @@ function ntEditor() {
         return;
       }
       if (act === 'remove') {
-        if (!await confirmDialog(`删除「${n.title}」？`, '删除后 AI 不再参考它；不能撤销。只是暂时用不上可以「归档」。', '删除')) return;
+        if (!await confirmDialog(`删除「${n.title}」？`, '删除后 AI 不再参考它；不能撤销。只是暂时用不上可以「归档」。', '删除', true)) return;
         await api('noteRemove', { id: n.id }); NT.pick = '';
       } else {
         await api('noteState', { id: n.id, ...(act === 'check' ? { checked: true } : act === 'lock' ? { locked: !n.locked } : { archived: act === 'archive' }) });

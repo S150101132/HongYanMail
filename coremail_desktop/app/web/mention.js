@@ -114,13 +114,11 @@ async function checkRemovedMentions() {
   const chipsOf = (email) => ['to', 'cc'].flatMap((f) => $$(`.chips[data-field="${f}"] .chip`)).filter((c) => c.dataset.email.toLowerCase() === email.toLowerCase());
   for (const person of gone) {
     if (!chipsOf(person.email).length) continue;
-    const s = getSelection(); const keep = s.rangeCount ? s.getRangeAt(0).cloneRange() : null;
-    MN.asking = true;
-    const yes = await confirmDialog('同时移除收件人？', `正文中已没有“@${person.name}”。要把 ${person.name}（${person.email}）也从收件人中移除吗？`, '移除收件人');
-    MN.asking = false;
-    if (yes) { chipsOf(person.email).forEach((c) => c.remove()); C.dirty = true; renderEncrypt(); toast(`已从收件人中移除 ${person.name}`); }
-    editorEl.focus();
-    if (keep && keep.startContainer.isConnected) { s.removeAllRanges(); s.addRange(keep); }
+    const draft = C.draft;
+    toast(`正文中已没有 @${person.name}，要同时移出收件人吗？`, { action: { label: '移出', run: () => {
+      if (C.draft !== draft || $('#composer').classList.contains('hidden') || [...mentionsIn().values()].some((v) => v.email === person.email)) return;
+      chipsOf(person.email).forEach((c) => c.remove()); C.dirty = true; renderEncrypt(); toast(`已从收件人中移除 ${person.name}`);
+    } } });
   }
 }
 

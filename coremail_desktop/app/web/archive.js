@@ -74,21 +74,26 @@ const _archiveOpenSettings = openSettings;
 openSettings = function (...args) { const r = _archiveOpenSettings(...args); renderArchiveSettings(); return r; };
 $('#archive-pick').onclick = async () => {
   const folder = await api('pickFolder', { title: '选择官方客户端的邮箱文件夹（其中有 archmails）' }).catch(fail);
-  if (folder) setPath($('#archive-folder'), folder);
+  if (folder) saveArchive({ folder });
 };
 $('#archive-pick-pst').onclick = async () => {
   const path = await api('pickPst').catch(fail);
-  if (path) setPath($('#archive-pst'), path);
+  if (path) saveArchive({ pst: path });
 };
-$('#archive-save').onclick = async () => {
-  try {
-    applyArchiveStatus(await api('setArchiveFolder', { folder: $('#archive-folder').dataset.path || '', pst: $('#archive-pst').dataset.path || '' }));
-    if (archiveOn(S.archive)) scanArchive(false); else toast('已停用本地存档');
-  } catch (err) { fail(err); }
-};
+let archiveQueue = Promise.resolve();
+function saveArchive(pick = {}) {
+  archiveQueue = archiveQueue.then(async () => {
+    try {
+      const now = { folder: $('#archive-folder').dataset.path || '', pst: $('#archive-pst').dataset.path || '', ...pick };
+      applyArchiveStatus(await api('setArchiveFolder', now));
+      if (archiveOn(S.archive)) scanArchive(false); else toast('已停用本地存档');
+    } catch (err) { fail(err); }
+  });
+  return archiveQueue;
+}
 $('#archive-rescan').onclick = () => scanArchive(false);
 $('#archive-off').onclick = async () => {
-  if (!(await confirmDialog('停用本地存档', '左侧将不再显示「本地存档」，搜索和问邮箱也不再包含这些邮件。官方客户端的文件和 .pst 文件不受影响，以后可以重新选择。', '停用'))) return;
+  if (!(await confirmDialog('停用本地存档', '左侧将不再显示「本地存档」，搜索和问鸿雁也不再包含这些邮件。官方客户端的文件和 .pst 文件不受影响，以后可以重新选择。', '停用'))) return;
   try {
     applyArchiveStatus(await api('setArchiveFolder', { folder: '', pst: '' }));
     if (S.local === 'archive') selectFolder(S.folderId);

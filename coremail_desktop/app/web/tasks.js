@@ -852,7 +852,7 @@ $('#tasks-compare').onclick = async () => {
   } catch (err) { fail(err); }
 };
 $('#tasks-restore').onclick = async () => {
-  if (!(await confirmDialog('从 任务数据.json 恢复', '用任务文件夹中的 任务数据.json 替换鸿雁中的全部任务和时间线（例如换了电脑）。当前任务库会先备份。恢复后进入正式模式。', '恢复'))) return;
+  if (!(await confirmDialog('从 任务数据.json 恢复', '用任务文件夹中的 任务数据.json 替换鸿雁中的全部任务和时间线（例如换了电脑）。当前任务库会先备份。恢复后进入正式模式。', '恢复', true))) return;
   try {
     await saveTaskFolder();
     const res = await api('tasksRestore', { mode: 'live' });
