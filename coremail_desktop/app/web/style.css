@@ -841,7 +841,7 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .st-page .accent-row { justify-content: flex-start; margin-top: 12px; }
 .st-page .accent-row input[type=color] { width: 36px; height: 28px; }
 .st-page .ai-model-pick { display: flex; flex-direction: column; gap: 6px; }
-.st-page .ai-model-pick select { width: 260px; }
+.st-page .ai-model-pick select, .st-page #ai-provider { width: 260px; }
 .ai-panel { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: var(--fs-sm); }
 .ai-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 12px; background: var(--accent-soft); }
 .ai-head i { width: 15px; height: 15px; color: var(--accent); }

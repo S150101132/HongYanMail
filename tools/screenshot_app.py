@@ -528,6 +528,17 @@ STEPS += [
     (500, "$('#weekly-plan-title').scrollIntoView({ block: 'start' })", 'weekly-plan'),
 ]
 
+# 服务商 Google Gemini (U13; HONGYAN_WALK_GM=1 runs only these).
+GM = len(STEPS)
+STEPS += [
+    (2500, "openSettings(); $('#st-nav [data-tab=ai]').click()", None),
+    (1200, "document.body.offsetWidth", 'gm-deepseek'),
+    (300, "(() => { const s = $('#ai-provider'); s.value = 'gemini'; s.dispatchEvent(new Event('change')); })()", None),
+    (1500, "document.body.offsetWidth", 'gm-gemini'),
+    (300, "(() => { const s = $('#ai-provider'); s.value = 'deepseek'; s.dispatchEvent(new Event('change')); })()", None),
+    (1200, "$('#settings').classList.add('hidden')", None),
+]
+
 
 def run(index=0):
     if index >= len(STEPS):
@@ -553,7 +564,7 @@ def run(index=0):
     QTimer.singleShot(delay, act)
 
 
-run(Y1 if os.environ.get('HONGYAN_WALK_Y1') else NT if os.environ.get("HONGYAN_WALK_NT") else C3 if os.environ.get("HONGYAN_WALK_C3") else ME if os.environ.get("HONGYAN_WALK_ME") else AM if os.environ.get("HONGYAN_WALK_AM") else X1 if os.environ.get('HONGYAN_WALK_X1') else N1 if os.environ.get('HONGYAN_WALK_N1') else R5 if os.environ.get('HONGYAN_WALK_R5') else POLISH if os.environ.get('HONGYAN_WALK_POLISH') else R2 if os.environ.get('HONGYAN_WALK_R2') else M2 if os.environ.get('HONGYAN_WALK_M2') else SEC if os.environ.get('HONGYAN_WALK_SEC') else U1 if os.environ.get('HONGYAN_WALK_U1') else V10 if os.environ.get('HONGYAN_WALK_V10') else V07 if os.environ.get('HONGYAN_WALK_V07') else V05 if os.environ.get('HONGYAN_WALK_V05') else 0)
+run(GM if os.environ.get('HONGYAN_WALK_GM') else Y1 if os.environ.get('HONGYAN_WALK_Y1') else NT if os.environ.get("HONGYAN_WALK_NT") else C3 if os.environ.get("HONGYAN_WALK_C3") else ME if os.environ.get("HONGYAN_WALK_ME") else AM if os.environ.get("HONGYAN_WALK_AM") else X1 if os.environ.get('HONGYAN_WALK_X1') else N1 if os.environ.get('HONGYAN_WALK_N1') else R5 if os.environ.get('HONGYAN_WALK_R5') else POLISH if os.environ.get('HONGYAN_WALK_POLISH') else R2 if os.environ.get('HONGYAN_WALK_R2') else M2 if os.environ.get('HONGYAN_WALK_M2') else SEC if os.environ.get('HONGYAN_WALK_SEC') else U1 if os.environ.get('HONGYAN_WALK_U1') else V10 if os.environ.get('HONGYAN_WALK_V10') else V07 if os.environ.get('HONGYAN_WALK_V07') else V05 if os.environ.get('HONGYAN_WALK_V05') else 0)
 app.exec()
 if backend.tasks:
     backend.tasks.close()

@@ -2629,11 +2629,17 @@ class MailBackend:
                 'actions': record.get('actions') is not False}
 
     def set_ai_settings(self, base_url=None, model=None, key=None, clear_key=False, actions=None):
-        from coremail_desktop.ai.client import check_base_url, check_key, check_model
+        from coremail_desktop.ai.client import DEFAULT_BASE_URL, check_base_url, check_key, check_model
         with self._ai_lock:
             record = self._ai_record()
             if base_url is not None:
-                record['baseUrl'] = check_base_url(base_url)
+                old, new = record.get('baseUrl') or DEFAULT_BASE_URL, check_base_url(base_url)
+                if new != old:  # Each service keeps its own key: switching back brings it back.
+                    keys = record.setdefault('keys', {})
+                    if record.get('key'):
+                        keys[old] = record['key']
+                    record['key'] = keys.pop(new, '')
+                record['baseUrl'] = new
             if model is not None:
                 record['model'] = check_model(model)
             if clear_key:

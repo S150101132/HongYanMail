@@ -127,8 +127,8 @@ def ask(question, call, tools, progress=lambda step: None, cancelled=lambda: Fal
             break
         rounds += 1
         messages.append({'role': 'assistant', 'content': message['content'],
-                         'tool_calls': [{'id': c['id'], 'type': 'function', 'function': {'name': c['name'], 'arguments': c['arguments']}}
-                                        for c in calls]})
+                         'tool_calls': [{'id': c['id'], 'type': 'function', 'function': {'name': c['name'], 'arguments': c['arguments']},
+                                         **({'extra_content': c['extra']} if c.get('extra') else {})} for c in calls]})
         for index, c in enumerate(calls):
             if cancelled():
                 raise AppError('AI_CANCELLED')

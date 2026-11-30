@@ -82,6 +82,55 @@ class ClientTest(unittest.TestCase):
             ChatClient(base, 'm', KEY, opener=opener).chat([])
             self.assertIsNone(sent(opener))
 
+    def test_gemini_thinks_little_and_gets_room_for_it(self):
+        base = 'https://generativelanguage.googleapis.com/v1beta/openai/'
+        stream = b'data: {"choices": [{"delta": {"content": "x"}}]}\n\ndata: [DONE]\n\n'
+        opener = FakeOpener(reply(), stream)
+        chat = ChatClient(base, 'gemini-flash-latest', KEY, opener=opener)
+        chat.chat([], max_tokens=100)
+        body = json.loads(opener.requests[0].data.decode('utf-8'))
+        self.assertEqual(opener.requests[0].full_url, base + 'chat/completions')
+        self.assertEqual((body['reasoning_effort'], body['max_tokens'], body.get('thinking')), ('low', 2148, None))
+        chat.stream([], lambda piece: None, max_tokens=100)
+        self.assertEqual(json.loads(opener.requests[1].data.decode('utf-8'))['max_tokens'], 2148)
+        opener = FakeOpener(reply())
+        ChatClient('https://api.deepseek.com', 'deepseek-chat', KEY, opener=opener).chat([], max_tokens=100)
+        body = json.loads(opener.requests[0].data.decode('utf-8'))
+        self.assertEqual((body['max_tokens'], 'reasoning_effort' in body), (100, False))
+
+    def test_gemini_bad_key_400_is_an_auth_failure(self):
+        chat, _, _ = client(400, error_body=b'[{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}]')
+        with self.assertRaises(AppError) as raised:
+            chat.chat([])
+        self.assertEqual(raised.exception.code, 'AI_AUTH_FAILED')
+
+    def test_gemini_models_drop_prefix_and_non_chat(self):
+        ids = ['models/gemini-flash-latest', 'models/gemini-2.5-pro', 'models/text-embedding-004', 'models/gemini-2.5-flash-image',
+               'models/gemini-2.5-flash-preview-tts', 'models/gemini-live-2.5-flash', 'models/imagen-4.0-generate-001',
+               'models/gemma-3-27b-it', 'models/gemini-embedding-001', 'models/gemini-4-hydrogen']
+        body = json.dumps({'object': 'list', 'data': [{'id': i} for i in ids]}).encode()
+        gemini = ChatClient('https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-flash-latest', KEY, opener=FakeOpener(body))
+        self.assertEqual(gemini.models(), ['gemini-2.5-pro', 'gemini-4-hydrogen', 'gemini-flash-latest'])
+        names = ['qwen-live-chat', 'models/x', 'my-embedder']  # Other services: listed as they are.
+        other = ChatClient('https://llm.corp.example/v1', 'm', KEY, opener=FakeOpener(json.dumps({'data': [{'id': n} for n in names]}).encode()))
+        self.assertEqual(other.models(), sorted(names))
+
+    def test_gemma_on_gemini_gets_no_reasoning_effort(self):
+        opener = FakeOpener(reply())
+        ChatClient('https://generativelanguage.googleapis.com/v1beta/openai', 'gemma-3-27b-it', KEY, opener=opener).chat([], max_tokens=100)
+        body = json.loads(opener.requests[0].data.decode('utf-8'))
+        self.assertEqual((body['max_tokens'], 'reasoning_effort' in body), (100, False))
+
+    def test_tool_call_extra_content_is_kept(self):  # Gemini 3+ thought_signature must go back with the call.
+        extra = {'google': {'thought_signature': 'c2ln'}}
+        body = json.dumps({'choices': [{'message': {'content': '', 'tool_calls': [
+            {'id': 'c1', 'type': 'function', 'function': {'name': 'search_mail', 'arguments': '{}'}, 'extra_content': extra},
+            {'id': 'c2', 'type': 'function', 'function': {'name': 'read_mail', 'arguments': '{}'}}]}}]}).encode()
+        chat, _, _ = client(body)
+        message, _ = chat.complete([], tools=[{}])
+        self.assertEqual(message['tool_calls'][0]['extra'], extra)
+        self.assertNotIn('extra', message['tool_calls'][1])
+
     def test_http_errors_are_fixed_codes_and_only_429_5xx_retry(self):
         cases = {401: ('AI_AUTH_FAILED', 1), 403: ('AI_AUTH_FAILED', 1), 402: ('AI_QUOTA', 1), 404: ('AI_NOT_FOUND', 1),
                  302: ('AI_NOT_FOUND', 1), 400: ('AI_BAD_RESPONSE', 1), 429: ('AI_RATE_LIMITED', 3), 503: ('AI_UNAVAILABLE', 3)}
@@ -279,6 +328,20 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 'INVALID_AI_SETTINGS')
         self.assertEqual(self.backend.ai_settings()['baseUrl'], 'https://llm.corp.example/v1')
         self.assertFalse(self.backend.set_ai_settings(clear_key=True)['hasKey'])
+
+    def test_each_service_keeps_its_own_key(self):
+        gemini, other = 'https://generativelanguage.googleapis.com/v1beta/openai', 'AIza-test-0123456789abcdef'
+        self.backend.set_ai_settings(key=KEY)  # DeepSeek, the default.
+        self.assertFalse(self.backend.set_ai_settings(base_url=gemini, model='gemini-flash-latest')['hasKey'])  # Not carried over.
+        self.backend.set_ai_settings(key=other)
+        self.assertEqual(self.backend._ai()._key, other)
+        self.assertTrue(self.backend.set_ai_settings(base_url='https://api.deepseek.com/')['hasKey'])
+        self.assertEqual(self.backend._ai()._key, KEY)
+        self.backend.set_ai_settings(base_url=gemini)
+        self.assertEqual(self.backend._ai()._key, other)
+        raw = (Path(self.directory) / 'ai.bin').read_bytes()
+        self.assertNotIn(KEY.encode(), raw)
+        self.assertNotIn(other.encode(), raw)
 
     def test_not_configured(self):
         self.backend.open_message('demo1', mark_read=False)

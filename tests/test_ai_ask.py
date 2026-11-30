@@ -213,6 +213,15 @@ class AgentTest(unittest.TestCase):
         self.assertEqual([m['tool_call_id'] for m in tool_messages], ['c10', 'c20'])
         self.assertEqual(model.seen[0][1], SPECS)
 
+    def test_thought_signature_goes_back_with_the_call(self):  # Gemini 3+ refuses the next round without it.
+        extra = {'google': {'thought_signature': 'c2ln'}}
+        steps = [{'content': '', 'tool_calls': [{'id': 'c1', 'name': 'search_mail', 'arguments': '{"keywords": "预算"}', 'extra': extra}]},
+                 {'content': '没有找到。', 'tool_calls': []}]
+        seen = []
+        ask('问', lambda messages, specs: (seen.append(json.loads(json.dumps(messages))), steps.pop(0))[1], FakeMailbox().tools())
+        sent = next(m for m in seen[1] if m['role'] == 'assistant' and m.get('tool_calls'))['tool_calls'][0]
+        self.assertEqual(sent['extra_content'], extra)
+
     def test_rounds_run_out_and_the_model_must_answer(self):
         model = Script(*[('tools', [('search_mail', {'keywords': f'k{i}'})]) for i in range(agent.MAX_ROUNDS)],
                        ('answer', '只找到部分信息 [M1]'))

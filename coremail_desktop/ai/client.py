@@ -1,4 +1,5 @@
-"""OpenAI-compatible chat completions client (DeepSeek by default).
+"""OpenAI-compatible chat completions client (DeepSeek by default; Google Gemini via its
+OpenAI-compatible endpoint).
 
 Only fixed AppError codes leave this module: response bodies and server error text
 are never echoed. HTTPS only, no redirects (a redirect could carry the key elsewhere).
@@ -15,6 +16,11 @@ from coremail_desktop.errors import AppError
 
 DEFAULT_BASE_URL = 'https://api.deepseek.com'
 DEFAULT_MODEL = 'deepseek-chat'
+GEMINI_HOST = 'generativelanguage.googleapis.com'
+GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'  # Google's OpenAI-compatible endpoint.
+GEMINI_MODEL = 'gemini-flash-latest'  # Google's alias for its current Flash model.
+GEMINI_THINKING_ROOM = 2048  # Gemini counts thinking against max_tokens.
+NOT_CHAT = re.compile(r'(?:^|[-_/.])(?:embed\w*|image|imagen|tts|audio|live|veo|aqa|gemma)(?:$|[-_/.\d])', re.I)  # Gemini /models entries that cannot chat here.
 MAX_RESPONSE = 2 * 1024 * 1024
 RETRY_CODES = ('AI_RATE_LIMITED', 'AI_UNAVAILABLE')  # 429 and 5xx; 401/402 never retry.
 MODEL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$')
@@ -63,7 +69,9 @@ def _http_code(error):
             text = error.read(65536).decode('utf-8', 'replace').casefold()
         except Exception:
             text = ''
-        # Looked at locally to pick the code; never shown.
+        # Looked at locally to pick the code; never shown. Gemini answers a bad key with 400.
+        if 'api key' in text or 'api_key' in text:
+            return 'AI_AUTH_FAILED'
         return 'AI_CONTEXT_TOO_LONG' if status == 413 or 'context' in text or 'too long' in text else 'AI_BAD_RESPONSE'
     return 'AI_NOT_FOUND'  # 3xx, 404, 405: the address or model is not an API endpoint.
 
@@ -92,9 +100,14 @@ class ChatClient:
         self.opener = opener or build_opener(_NoRedirect)
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
         # DeepSeek thinks by default: the reasoning would use up the small max_tokens below and
-        # leave no answer. Other OpenAI-compatible services may refuse this field.
+        # leave no answer. Other OpenAI-compatible services may refuse this field. Gemini cannot
+        # turn thinking off for 2.5 Pro / 3 / 4, so it thinks a little and gets room for it.
         host = urlsplit(self.base_url).hostname.casefold()
-        self._extra = {'thinking': {'type': 'disabled'}} if host == 'deepseek.com' or host.endswith('.deepseek.com') else {}
+        self._gemini, self._extra, self._room = host == GEMINI_HOST, {}, 0
+        if host == 'deepseek.com' or host.endswith('.deepseek.com'):
+            self._extra = {'thinking': {'type': 'disabled'}}
+        elif self._gemini and self.model.startswith('gemini'):  # Not Gemma: it does not think.
+            self._extra, self._room = {'reasoning_effort': 'low'}, GEMINI_THINKING_ROOM
 
     def chat(self, messages, max_tokens=800, json_mode=False, temperature=0.3):
         """-> (reply text, total tokens). Retries 429 and 5xx with backoff. temperature 0 for
@@ -107,7 +120,7 @@ class ChatClient:
     def complete(self, messages, tools=None, max_tokens=800, json_mode=False, temperature=0.3):
         """-> ({content, tool_calls: [{id, name, arguments}]}, total tokens). tools: function
         definitions the model may call instead of answering."""
-        body = {'model': self.model, 'messages': messages, 'max_tokens': max_tokens, 'temperature': temperature, 'stream': False, **self._extra}
+        body = {'model': self.model, 'messages': messages, 'max_tokens': max_tokens + self._room, 'temperature': temperature, 'stream': False, **self._extra}
         if json_mode:
             body['response_format'] = {'type': 'json_object'}
         if tools:
@@ -125,7 +138,7 @@ class ChatClient:
         """Streamed reply: each piece of text goes to on_delta as it arrives. -> (text, total
         tokens). Retries 429 and 5xx only before any text arrived; cancelled() is checked
         between pieces and ends the call with AI_CANCELLED."""
-        body = {'model': self.model, 'messages': messages, 'max_tokens': max_tokens, 'temperature': 0.3,
+        body = {'model': self.model, 'messages': messages, 'max_tokens': max_tokens + self._room, 'temperature': 0.3,
                 'stream': True, 'stream_options': {'include_usage': True}, **self._extra}
         data, parts = json.dumps(body, ensure_ascii=False).encode('utf-8'), []
         for attempt in range(self.retries + 1):
@@ -190,7 +203,10 @@ class ChatClient:
             raise AppError(_failure(error)) from None
         try:
             items = json.loads(raw.decode('utf-8'))['data'] if len(raw) <= MAX_RESPONSE else None
-            ids = {item['id'] for item in items if isinstance(item.get('id'), str) and MODEL_RE.match(item['id'])}
+            names = [item['id'] for item in items if isinstance(item.get('id'), str)]
+            if self._gemini:  # Lists 'models/gemini-…', and models that cannot chat.
+                names = [n[7:] for n in names if n.startswith('models/') and not NOT_CHAT.search(n)]
+            ids = {n for n in names if MODEL_RE.match(n)}
         except (ValueError, KeyError, TypeError, AttributeError):
             raise AppError('AI_BAD_RESPONSE') from None
         return sorted(ids)[:300]
@@ -218,13 +234,16 @@ class ChatClient:
             value = json.loads(raw.decode('utf-8'))
             message = value['choices'][0]['message']
             content = message.get('content') or ''
-            calls = [{'id': c['id'], 'name': c['function']['name'], 'arguments': c['function']['arguments'] or '{}'}
-                     for c in message.get('tool_calls') or ()]
+            raw_calls = message.get('tool_calls') or ()
+            calls = [{'id': c['id'], 'name': c['function']['name'], 'arguments': c['function']['arguments'] or '{}'} for c in raw_calls]
             tokens = int((value.get('usage') or {}).get('total_tokens') or 0)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise AppError('AI_BAD_RESPONSE') from None
         if not isinstance(content, str) or not all(isinstance(c[k], str) and c[k] for c in calls for k in c):
             raise AppError('AI_BAD_RESPONSE')
+        for call, raw in zip(calls, raw_calls):  # Gemini 3+ wants its thought_signature back with the call.
+            if isinstance(raw.get('extra_content'), dict):
+                call['extra'] = raw['extra_content']
         if not content.strip() and not calls:
             raise AppError('AI_BAD_RESPONSE')
         return {'content': content, 'tool_calls': calls}, tokens

@@ -425,12 +425,15 @@ async function summarizeMessage(m, opts = {}) {
 }
 
 // ---------------------------------------------------------------- settings
+let aiRender = 0;  // Answers from before the last switch of 服务商 are dropped.
 function renderAiSettings() {
-  const status = $('#ai-status');
+  const status = $('#ai-status'), seq = ++aiRender;
   api('aiSettings').then((a) => {
+    if (seq !== aiRender) return;
     $('#ai-base').value = a.baseUrl; $('#ai-key').value = '';
+    showProvider(providerOf(a.baseUrl));
     fillModels(a.model, [a.model]);
-    if (a.hasKey || a.demo) api('aiModels').then((ids) => fillModels(a.model, ids)).catch(() => {});  // Stays on the saved one.
+    if (a.hasKey || a.demo) api('aiModels').then((ids) => { if (seq === aiRender) fillModels(a.model, ids); }).catch(() => {});  // Stays on the saved one.
     $('#ai-key').placeholder = a.hasKey ? '已保存（不可查看），输入新 Key 可替换' : '未设置';
     $('#ai-clear').classList.toggle('hidden', !a.hasKey);
     $('#ai-actions').checked = a.actions;
@@ -439,11 +442,29 @@ function renderAiSettings() {
       ` 本月已调用 ${a.usage.calls} 次，共 ${a.usage.tokens} tokens。`;
   }).catch(fail);
 }
+// 服务商: picking one fills its address and default model and saves at once; its own key comes back.
+const AI_PROVIDERS = {
+  deepseek: { base: 'https://api.deepseek.com', model: 'deepseek-chat', presets: ['deepseek-chat', 'deepseek-reasoner'] },
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-flash-latest', presets: ['gemini-flash-latest'] },
+};
+const providerOf = (base) => Object.keys(AI_PROVIDERS).find((p) => AI_PROVIDERS[p].base === base.replace(/\/+$/, '')) || 'custom';
+function showProvider(p) {
+  $('#ai-provider').value = p;
+  $('#ai-gemini-note').classList.toggle('hidden', p !== 'gemini');
+}
+$('#ai-provider').onchange = async (e) => {
+  const p = AI_PROVIDERS[e.target.value];
+  showProvider(e.target.value); aiRender++;
+  if (!p) {  // 其他: type the address and its key, then 保存 (the key goes with that address only).
+    $('#ai-key').value = ''; $('#ai-key').placeholder = '填这个服务的 Key'; $('#ai-clear').classList.add('hidden');
+    $('#ai-base').focus(); $('#ai-base').select(); return;
+  }
+  try { await api('setAiSettings', { base_url: p.base, model: p.model }); settingsSaved(); renderAiSettings(); } catch (err) { fail(err); renderAiSettings(); }
+};
 // 模型: a drop-down of what the service offers (GET /models), plus 「手动填写…」 for a name it does not list.
-const AI_PRESETS = ['deepseek-chat', 'deepseek-reasoner'];  // While the list is not in yet, or the service has none.
 function fillModels(current, ids) {
   const list = $('#ai-model-list');
-  const presets = ids.length > 1 || !/deepseek\.com/.test($('#ai-base').value) ? [] : AI_PRESETS;
+  const presets = ids.length > 1 ? [] : (AI_PROVIDERS[providerOf($('#ai-base').value)] || { presets: [] }).presets;  // While the list is not in yet.
   const names = [...new Set([current, ...ids, ...presets])].filter(Boolean);
   list.innerHTML = names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('') + '<option value="">手动填写…</option>';
   list.value = current; $('#ai-model').value = current; $('#ai-model').classList.add('hidden');
