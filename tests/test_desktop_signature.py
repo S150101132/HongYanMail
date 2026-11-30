@@ -190,6 +190,10 @@ class SignedSendTest(unittest.TestCase):
         self.assertEqual(message['signature']['status'], 'valid')
         self.assertTrue(message['signature']['emailMatch'])
         self.assertTrue(message['signature']['directory'])
+        # The directory check is kept in the cache: reopening later asks the server nothing.
+        self.backend._docs.clear(); self.backend._signer_directory = None
+        self.backend.adapter.public_certificates = lambda emails: self.fail('directory asked again')
+        self.assertTrue(self.backend.open_message('sent1')['signature']['directory'])
 
     def test_encrypted_without_signature_stays_unsigned(self):
         self.unlock()

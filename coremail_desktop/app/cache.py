@@ -160,6 +160,11 @@ class MailCache:
             self._db.execute('UPDATE bodies SET at=? WHERE mid=?', (time.time(), mid))
             return data
 
+    def has_body(self, mid):
+        """Whether the source is cached, without decrypting it."""
+        with self._lock:
+            return self._db.execute('SELECT 1 FROM bodies WHERE mid=?', (mid,)).fetchone() is not None
+
     def put_body(self, mid, raw):
         with self._lock:
             self._db.execute('INSERT OR REPLACE INTO bodies VALUES (?,?,?,?)',

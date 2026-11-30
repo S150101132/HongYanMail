@@ -138,6 +138,9 @@ POPOUT_EVENTS = {'mailChanged', 'authRequired', 'afterSend'}  # afterSend: 发�
 # One-shot documents for printing, served at hongyan://app/print/<token>.html.
 _PRINT_DOCS = {}
 BACKGROUND_METHODS = {'prefetch', 'networkCheck'}
+# Opening a mail has its own thread: a cached mail shows at once, never behind a sync, a
+# folder load or a move on the mail thread. Its mark-read goes to the mail thread (defer).
+READER_METHODS = {'openMessage'}
 # Sending (encrypting, uploading attachments) takes seconds to minutes: its own thread, so
 # reading and moving mail never waits behind it. 'send' first passes the mail thread, so
 # the composer's earlier saves land before it.
@@ -365,9 +368,11 @@ class Bridge(QObject):
             self._archive = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-archive')
             self._tasks = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-tasks')
             self._send = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-send')
+            self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-reader')
+            self.backend.defer = self._later
         else:
             self._serial, self._fast, self._background, self._ai = share._serial, share._fast, share._background, share._ai
-            self._archive, self._tasks, self._send = share._archive, share._tasks, share._send
+            self._archive, self._tasks, self._send, self._reader = share._archive, share._tasks, share._send, share._reader
         self._done.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
         self._mcp = None
         if share is None:  # 本机只读 MCP 服务 (X1): one listener, its calls on the AI thread.
@@ -384,6 +389,13 @@ class Bridge(QObject):
             self._mcp.start(record['pipe'], record['key'].encode('ascii')) if record else self._mcp.stop()
         except OSError as error:
             self.shell.log_internal_error('mcp', error)
+
+    def _later(self, work):
+        """Server work after a reply (mark read on open), queued on the mail thread."""
+        try:
+            self._serial.submit(work)
+        except RuntimeError:
+            pass  # Closing: the next sync settles it.
 
     def emit_event(self, name, value=None):
         self.event.emit(name, json.dumps(value, ensure_ascii=False))
@@ -424,7 +436,8 @@ class Bridge(QObject):
                     # Fast start signs in on the first server call: a changed password shows up here.
                     self.emit_event('authRequired', {'message': login_message(code)})
                 self._done.emit(request_id, False, json.dumps({'code': code, 'message': text}, ensure_ascii=False))
-        pool = (self._background if name in BACKGROUND_METHODS else self._fast if name in FAST_METHODS
+        pool = (self._background if name in BACKGROUND_METHODS else self._reader if name in READER_METHODS
+                else self._fast if name in FAST_METHODS
                 else self._ai if name in AI_METHODS else self._archive if name in ARCHIVE_METHODS
                 else self._tasks if name in TASK_METHODS else self._send if name in SEND_METHODS else self._serial)
 
@@ -474,6 +487,7 @@ class Bridge(QObject):
         self._ai.shutdown(wait=False, cancel_futures=True)
         self._archive.shutdown(wait=False, cancel_futures=True)
         self._send.shutdown(wait=False, cancel_futures=True)
+        self._reader.shutdown(wait=False, cancel_futures=True)
         self._tasks.shutdown(wait=False)  # Task changes already asked for still run (and export).
 
 
@@ -1057,6 +1071,9 @@ class AppShell(_PrintHost, QMainWindow):
             self._set_unread((inbox or {}).get('unread') or 0)
             self.bridge.emit_event('synced', value)
             fresh = value['new']
+            # New mail and the top of the inbox are downloaded now, so opening them is instant.
+            ids = [r['id'] for r in fresh] + [r['id'] for r in value['rows'][:20]]
+            self.bridge.run('internal:prefetch', 'prefetch', {'ids': ids, 'limit': 20})
             if fresh and self.backend.prefs().get('notify', True):
                 self._last_new = fresh[0]['id']
                 if len(fresh) == 1:

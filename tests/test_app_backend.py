@@ -352,6 +352,56 @@ class BackendTest(unittest.TestCase):
         self.backend.adapter.fetch_mime = lambda mid: (_ for _ in ()).throw(AppError('NETWORK_ERROR'))
         self.assertTrue(self.backend.open_message(ids[0], mark_read=False)['html'])
 
+    def test_opening_shows_at_once_and_marks_read_later_on_the_mail_thread(self):
+        queued = []
+        self.backend.defer = queued.append
+        row = next(r for r in self.backend.messages('1', 0, 50)['rows'] if not r['flags']['read'])
+        self.backend.adapter.set_message_flags = lambda *a, **k: self.fail('server asked before the mail showed')
+        message = self.backend.open_message(row['id'])
+        self.assertTrue(message['markedRead'] and message['flags']['read'])
+        self.assertEqual(len(queued), 1)
+        del self.backend.adapter.set_message_flags  # The demo adapter's own method again.
+        queued.pop()()
+        self.assertTrue(self.backend.adapter.rows[row['id']]['flags']['read'])
+        self.assertTrue(self.backend.cache.summary(row['id'])['flags']['read'])
+
+    def test_prefetch_and_opening_download_a_mail_once(self):
+        import threading
+        mid = self.backend.messages('1', 0, 5)['rows'][0]['id']
+        original, calls, gate = self.backend.adapter.fetch_mime, [], threading.Event()
+
+        def slow(remote, **kwargs):
+            calls.append(remote)
+            gate.wait(5)
+            return original(remote, **kwargs)
+        self.backend.adapter.fetch_mime = slow
+        worker = threading.Thread(target=self.backend.prefetch, args=([mid],))
+        worker.start()
+        while not calls:
+            pass
+        opener = threading.Thread(target=self.backend.open_message, args=(mid,), kwargs={'mark_read': False})
+        opener.start()
+        gate.set(); worker.join(5); opener.join(5)
+        self.assertEqual(len(calls), 1)
+
+    def test_opening_has_its_own_thread(self):
+        from coremail_desktop.app import shell
+        self.assertIn('openMessage', shell.READER_METHODS)  # Never behind a sync or a folder load.
+        self.assertFalse(shell.READER_METHODS & (shell.FAST_METHODS | shell.BACKGROUND_METHODS | shell.AI_METHODS))
+
+    def test_prefetch_limit_counts_downloads_not_cached_mail(self):
+        ids = [r['id'] for r in self.backend.messages('1', 0, 30)['rows']]
+        self.assertEqual(self.backend.prefetch(ids[:10], limit=20), 10)
+        self.assertEqual(self.backend.prefetch(ids, limit=20), 20)  # The 10 cached ones cost no download.
+
+    def test_many_opened_mails_stay_parsed(self):
+        ids = [r['id'] for r in self.backend.messages('1', 0, 30)['rows']]
+        for mid in ids:
+            self.backend.open_message(mid, mark_read=False)
+        self.backend.cache.get_body = lambda mid: self.fail('parsed again')
+        self.backend.open_message(ids[0], mark_read=False)
+        self.assertEqual(list(self.backend._docs)[0], ids[0])  # Reopened: newest again.
+
     def test_prefs_are_validated(self):
         prefs = self.backend.set_prefs({'pollSeconds': 5, 'theme': 'dark', 'unknown': 1, 'notify': 'yes'})
         self.assertEqual(prefs['pollSeconds'], 30)
