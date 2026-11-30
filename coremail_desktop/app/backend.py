@@ -3856,8 +3856,18 @@ class MailBackend:
             material = {'from': (sunday + timedelta(days=1)).isoformat(), 'to': (sunday + timedelta(days=7)).isoformat(),
                         'unfinished': report.unfinished(tasks), 'days': record['days']}
         about = prompt(self._profile_items(), self._projects()) if self.memory else ''
-        content, _ = self._ai_call(with_profile(report.messages(part, material), about), max_tokens=report.TOKENS[part], json_mode=True)
-        generated = report.parse(part, content)
+        for attempt in range(2):  # An unusable reply is often a one-off: ask once more.
+            content = None
+            try:
+                content, _ = self._ai_call(with_profile(report.messages(part, material), about), max_tokens=report.TOKENS[part], json_mode=True)
+                generated = report.parse(part, content)
+                break
+            except AppError as error:
+                if error.code != 'AI_BAD_RESPONSE':
+                    raise
+                self._weekly_log(part, attempt, 'call' if content is None else report.shape(content))
+                if attempt:
+                    raise
         with self._weekly_lock:
             if cache is not self.cache:
                 raise AppError('NOT_AUTHENTICATED')
@@ -3865,6 +3875,14 @@ class MailBackend:
             record.update(generated)
             cache.set('weekly:' + record['key'], report.edits(record))
         return record
+
+    def _weekly_log(self, part, attempt, reason):
+        """周报 failures in the data folder: part, attempt and the reply's shape, never its text."""
+        try:
+            with open(self.data_dir / 'weekly-errors.log', 'a', encoding='utf-8') as stream:
+                stream.write(f'{datetime.now():%Y-%m-%d %H:%M:%S} {part} #{attempt + 1}: {reason}\n')
+        except OSError:
+            pass
 
     def tasks_new_mail(self):
         """New mail in the conversations of unfinished tasks not yet looked at by 自动更新, one

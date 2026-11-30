@@ -3,7 +3,6 @@ import json
 from datetime import date, timedelta
 
 from coremail_desktop.ai.summary import marks
-from coremail_desktop.ai.writing import _json
 from coremail_desktop.errors import AppError
 from coremail_desktop.tasks.rules import CANCELED, DONE, OPEN_STATUSES, is_day
 from coremail_desktop.tasks.story import undone_seqs, visible_lines
@@ -102,9 +101,60 @@ def messages(part, material):
             {'role': 'user', 'content': f'{start}\n{data}\n{end}'}]
 
 
+def _repair(text):
+    """Almost-JSON made loadable: a " inside a string that does not end it (the next non-space
+    character is not , : ] }) is escaped, and trailing commas are dropped. Seen on 真机: 7
+    days of summary, ~1000 chars, not loadable."""
+    out, inside, nested, i = [], False, False, 0
+    while i < len(text):
+        char = text[i]
+        if inside:
+            if char == '\\':
+                out.append(text[i:i + 2])
+                i += 2
+                continue
+            if char == '"':
+                rest = text[i + 1:].lstrip()
+                if nested:  # Closes an inner pair, as in "表A", "表B": never ends the string.
+                    nested = False
+                    out.append('\\"')
+                elif not rest or rest[0] in ',:]}':
+                    inside = False
+                    out.append('"')
+                else:
+                    nested = True
+                    out.append('\\"')
+            else:
+                out.append(char)
+        elif char == '"':
+            inside, nested = True, False
+            out.append(char)
+        elif char == ',' and text[i + 1:].lstrip()[:1] in (']', '}'):
+            pass
+        else:
+            out.append(char)
+        i += 1
+    return ''.join(out)
+
+
+def load(content):
+    """The reply's JSON object, mending what models commonly get wrong; AI_BAD_RESPONSE otherwise."""
+    if not isinstance(content, str) or '{' not in content:
+        raise AppError('AI_BAD_RESPONSE')
+    text = content[content.find('{'):content.rfind('}') + 1]
+    for attempt in (text, _repair(text)):
+        try:
+            value = json.loads(attempt, strict=False)  # strict=False: raw line breaks inside strings.
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    raise AppError('AI_BAD_RESPONSE')
+
+
 def parse(part, content):
     """Require every cell, clipping extra days, items and characters."""
-    value = _json(content)
+    value = load(content)
 
     def rows(items, minimum, limit):
         if not isinstance(items, list) or len(items) < minimum:
@@ -117,16 +167,48 @@ def parse(part, content):
         return text.strip()[:limit]
 
     days = value.get('days')
+    if days is None:  # Another key name, e.g. {"summary": [...]}: the one list or object.
+        found = [v for v in value.values() if isinstance(v, (list, dict))]
+        days = found[0] if len(found) == 1 else None
     if isinstance(days, dict):  # {"周一": …} instead of a list
-        days = [next((v for k, v in days.items() if str(k).startswith(name)), None) for name in WEEKDAYS]
-    days = rows(days, 7, 7)
+        named = [next((v for k, v in days.items() if str(k).startswith(name)), None) for name in WEEKDAYS]
+        days = named if any(v is not None for v in named) else list(days.values())  # Dates or English keys: in order.
     if part == 'summary':
-        # A day may come back as {"day": "周一", "summary": "…"}: take its longest text.
-        return {'days': [clean(max((v for v in day.values() if isinstance(v, str)), key=len, default='') if isinstance(day, dict) else day, 260)
-                         for day in days]}
+        # A day may come back as {"day": "周一", "summary": "…"}: take its longest text. A short or
+        # partly empty week keeps what was written (the user fills the rest); nothing at all fails.
+        def text(day):
+            day = max((v for v in day.values() if isinstance(v, str)), key=len, default='') if isinstance(day, dict) else day
+            return day.strip()[:260] if isinstance(day, str) else ''
+        texts = [text(day) for day in rows(days, 1, 7)]
+        if not any(texts):
+            raise AppError('AI_BAD_RESPONSE')
+        return {'days': texts + [''] * (7 - len(texts))}
+    days = rows(days, 7, 7)
     if not all(isinstance(day, dict) for day in days):
         raise AppError('AI_BAD_RESPONSE')
     return {'plan': [{s: [clean(item, 100) for item in rows(day.get(s), 1, 3)] for s in SLOTS} for day in days]}
+
+
+def shape(content):
+    """Why a reply failed, for the local log: lengths, types and counts only, never its text."""
+    if not isinstance(content, str):
+        return 'no reply'
+    tail = 'ends with }' if content.rstrip().endswith('}') else 'cut off?'
+    try:
+        value = load(content)
+    except AppError:
+        text = content[content.find('{'):content.rfind('}') + 1]
+        try:
+            json.loads(_repair(text), strict=False)
+            why = 'not an object'
+        except ValueError as error:  # json's own fixed wording and a position, no text.
+            why = f'{getattr(error, "msg", "invalid")} at {getattr(error, "pos", 0)}/{len(text)}'
+        return f'not JSON ({why}), {len(content)} chars, {tail}'
+    days = value.get('days')
+    kind = type(days).__name__ if 'days' in value else 'missing'
+    count = len(days) if isinstance(days, (list, dict)) else 0
+    empty = sum(1 for d in days if not (isinstance(d, str) and d.strip()) and not isinstance(d, dict)) if isinstance(days, list) else 0
+    return f'{len(content)} chars, {len(value)} keys, days {kind}[{count}], {empty} empty, {tail}'
 
 
 def edits(record):

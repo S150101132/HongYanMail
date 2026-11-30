@@ -36,6 +36,30 @@ class ReportTests(unittest.TestCase):
         expect = {'days': [f'BI系统：{n}' for n in names]}
         self.assertEqual(report.parse('summary', json.dumps({'days': [{'day': n, 'summary': f'BI系统：{n}'} for n in names]})), expect)
         self.assertEqual(report.parse('summary', json.dumps({'days': {f'{n}（11.16）': f'BI系统：{n}' for n in names}})), expect)
+        self.assertEqual(report.parse('summary', json.dumps({'summary': expect['days']})), expect)
+        self.assertEqual(report.parse('summary', json.dumps({'days': {f'2026-11-{23 + i}': d for i, d in enumerate(expect['days'])}})), expect)
+        # A short or partly empty week keeps what was written instead of failing as a whole.
+        self.assertEqual(report.parse('summary', json.dumps({'days': ['周一', '', None, '周四', '周五']})),
+                         {'days': ['周一', '', '', '周四', '周五', '', '']})
+
+    def test_parse_mends_almost_json(self):
+        # Seen on 真机: the week was written but did not load (unescaped quotes, line breaks, trailing comma).
+        content = '```json\n{"days": ["BI系统：调试"销售看板"，完成。", "CRM：第一行\n第二行", "周三",]}\n```'
+        self.assertEqual(report.parse('summary', content)['days'][:3], ['BI系统：调试"销售看板"，完成。', 'CRM：第一行\n第二行', '周三'])
+        self.assertEqual(report.parse('summary', '{"days": ["a \\"b\\" c"]}')['days'][0], 'a "b" c')
+        week = ['BI系统：核对"表A", "表B"字段映射。'] + [f'第{n}天' for n in range(2, 8)]
+        content = '{"days": [' + ', '.join(f'"{d}"' for d in week) + ']}'
+        self.assertEqual(report.parse('summary', content)['days'], week)  # Inner pairs never split a day.
+        plan = '{"days": [' + ', '.join(['{"morning": ["BI：核对"表A", "表B"字段"], "afternoon": ["下午"], "evening": ["晚上"]}'] * 7) + ']}'
+        self.assertEqual(report.parse('plan', plan)['plan'][0]['morning'], ['BI：核对"表A", "表B"字段'])
+
+    def test_shape_never_carries_text(self):
+        secret = '客户张三 192.0.2.1'
+        for content in (None, secret, json.dumps({'days': [secret, '', {'x': secret}]}, ensure_ascii=False), '{"days": ["' + secret):
+            with self.subTest(content=content):
+                self.assertNotIn('张三', report.shape(content))
+        self.assertRegex(report.shape('{"days": [张三]}'), r'^not JSON \(Expecting value at \d+/\d+\), ')
+        self.assertEqual(report.shape(json.dumps({'days': ['a', '']})), '19 chars, 1 keys, days list[2], 1 empty, ends with }')
 
     def test_parse_rejects_incomplete_output(self):
         for part, content in [('summary', 'garbage'), ('summary', None), ('summary', '{"days":[]}'),
@@ -171,7 +195,19 @@ class WeeklyBackendTests(unittest.TestCase):
         with self.assertRaises(AppError) as caught:
             self.backend.weekly_generate('summary')
         self.assertEqual(caught.exception.code, 'AI_BAD_RESPONSE')
+        self.assertEqual(self.ai.call_count, 2)  # Asked once more before giving up.
         self.assertEqual(self.backend.weekly_open(), old)
+        log = (self.backend.data_dir / 'weekly-errors.log').read_text(encoding='utf-8')
+        self.assertIn('summary #2: 11 chars, 1 keys, days list[0], 0 empty, ends with }', log)
+
+        self.ai.reset_mock()
+        self.ai.side_effect = [AppError('AI_BAD_RESPONSE'), (json.dumps({'days': ['重试成功'] * 7}), 0)]
+        self.assertEqual(self.backend.weekly_generate('summary')['days'], ['重试成功'] * 7)
+        self.assertIn('summary #1: call', (self.backend.data_dir / 'weekly-errors.log').read_text(encoding='utf-8'))
+        self.ai.side_effect = AppError('AI_QUOTA')
+        with self.assertRaises(AppError):
+            self.backend.weekly_generate('summary')
+        self.assertEqual(self.ai.call_count, 3)  # Other failures are not retried.
 
         def chat(*args, **kwargs):
             old['pastedPlan'] = '生成期间保存的计划'
