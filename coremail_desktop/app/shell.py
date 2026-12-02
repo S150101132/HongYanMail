@@ -119,10 +119,14 @@ FAST_METHODS = {'savedLogin', 'profile', 'prefs', 'cachedView', 'searchLocal', '
                 'aiEncrypted', 'understandStatus', 'understandPending', 'understandCards', 'understandView', 'understandRules',
                 'memoryProjects', 'memoryFacts', 'memoryRecent', 'memoryWeek', 'memoryPerson', 'followups', 'aboutMe', 'notesList',
                 'weeklyOpen', 'weeklySave'}
+# Fast methods that write: one at a time, in the order the page sent them (a later save never loses to an earlier one).
+FAST_WRITE_METHODS = {'weeklySave', 'setMcp'}
 # AI calls take up to a minute: their own thread, so mail work never waits behind them.
 AI_METHODS = {'summarize', 'aiTest', 'aiModels', 'askMailbox', 'tasksCommand', 'tasksFromMail', 'taskStoryTitles', 'tasksAutoMail', 'weeklyGenerate',
               'replyIdeas', 'draftReply', 'writeFromNote', 'styleTables', 'summarizeThread', 'understandMail', 'assistantDraftWrite',
               'memoryWeekBrief', 'aboutDraft', 'contactCompanies', 'notesBackfill'}
+# Background AI work runs in its own pool so interactive AI (问鸿雁 / 总结 / 写信) never waits behind it.
+AI_BACKGROUND_METHODS = {'understandMail', 'tasksAutoMail', 'contactCompanies', 'notesBackfill'}
 # Streamed AI text: each piece reaches the page as an aiStream event.
 STREAM_METHODS = {'draftReply', 'writeFromNote', 'assistantDraftWrite'}
 # Scanning the local archive takes minutes the first time: a thread of its own.
@@ -137,7 +141,7 @@ INTERNAL_METHODS = {'releaseSend': 'release_send'}
 POPOUT_EVENTS = {'mailChanged', 'authRequired', 'afterSend'}  # afterSend: 发后跟进 shows in the main window.
 # One-shot documents for printing, served at hongyan://app/print/<token>.html.
 _PRINT_DOCS = {}
-BACKGROUND_METHODS = {'prefetch', 'networkCheck'}
+BACKGROUND_METHODS = {'prefetch', 'networkCheck', 'understandFetch'}
 # Opening a mail has its own thread: a cached mail shows at once, never behind a sync, a
 # folder load or a move on the mail thread. Its mark-read goes to the mail thread (defer).
 READER_METHODS = {'openMessage'}
@@ -362,16 +366,19 @@ class Bridge(QObject):
         self._owns_pools = share is None
         if share is None:
             self._serial = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-mail')
-            self._fast = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-fast')
+            self._fast = ThreadPoolExecutor(max_workers=4, thread_name_prefix='hongyan-fast')
+            self._fast_write = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-fast-write')
             self._background = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-prefetch')
-            self._ai = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-ai')
+            self._ai = ThreadPoolExecutor(max_workers=3, thread_name_prefix='hongyan-ai')
+            self._ai_bg = ThreadPoolExecutor(max_workers=3, thread_name_prefix='hongyan-ai-bg')
             self._archive = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-archive')
             self._tasks = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-tasks')
             self._send = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-send')
-            self._reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hongyan-reader')
+            self._reader = ThreadPoolExecutor(max_workers=2, thread_name_prefix='hongyan-reader')
             self.backend.defer = self._later
         else:
-            self._serial, self._fast, self._background, self._ai = share._serial, share._fast, share._background, share._ai
+            self._serial, self._fast, self._background, self._ai, self._ai_bg = share._serial, share._fast, share._background, share._ai, share._ai_bg
+            self._fast_write = share._fast_write
             self._archive, self._tasks, self._send, self._reader = share._archive, share._tasks, share._send, share._reader
         self._done.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
         self._mcp = None
@@ -437,7 +444,9 @@ class Bridge(QObject):
                     self.emit_event('authRequired', {'message': login_message(code)})
                 self._done.emit(request_id, False, json.dumps({'code': code, 'message': text}, ensure_ascii=False))
         pool = (self._background if name in BACKGROUND_METHODS else self._reader if name in READER_METHODS
+                else self._fast_write if name in FAST_WRITE_METHODS
                 else self._fast if name in FAST_METHODS
+                else self._ai_bg if name in AI_BACKGROUND_METHODS
                 else self._ai if name in AI_METHODS else self._archive if name in ARCHIVE_METHODS
                 else self._tasks if name in TASK_METHODS else self._send if name in SEND_METHODS else self._serial)
 
@@ -483,8 +492,10 @@ class Bridge(QObject):
             self._mcp.stop()
         self._serial.shutdown(wait=False, cancel_futures=True)
         self._fast.shutdown(wait=False, cancel_futures=True)
+        self._fast_write.shutdown(wait=False, cancel_futures=True)
         self._background.shutdown(wait=False, cancel_futures=True)
         self._ai.shutdown(wait=False, cancel_futures=True)
+        self._ai_bg.shutdown(wait=False, cancel_futures=True)
         self._archive.shutdown(wait=False, cancel_futures=True)
         self._send.shutdown(wait=False, cancel_futures=True)
         self._reader.shutdown(wait=False, cancel_futures=True)
@@ -749,7 +760,7 @@ class AppShell(_PrintHost, QMainWindow):
         self._push_pending = False
         self._push_debounce = QTimer(self)
         self._push_debounce.setSingleShot(True)
-        self._push_debounce.setInterval(1500)  # One refresh for a burst of events.
+        self._push_debounce.setInterval(250)  # Short debounce so push events refresh immediately.
         self._push_debounce.timeout.connect(self.poll_now)
         self.push_changed.connect(self._push_event, Qt.ConnectionType.QueuedConnection)
         self.push_state.connect(self._push_state_changed, Qt.ConnectionType.QueuedConnection)
@@ -1086,7 +1097,7 @@ class AppShell(_PrintHost, QMainWindow):
     def native_startSync(self, seconds=60):
         self.start_polling(seconds)
         self.start_push()
-        QTimer.singleShot(200, self.poll_now)
+        QTimer.singleShot(0, self.poll_now)
         return True
 
     def native_syncNow(self):

@@ -44,12 +44,13 @@ class MemoryStore:
             self._pkey = hashlib.sha256(b'hongyan-memory-project' + key).digest()
             self._lock = threading.RLock()
             self._db = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None)
-            self._db.execute('PRAGMA journal_mode=WAL')
+            for pragma in ('PRAGMA journal_mode=WAL', 'PRAGMA synchronous=NORMAL', 'PRAGMA temp_store=MEMORY'):
+                self._db.execute(pragma)
             for ddl in SCHEMA:
                 self._db.execute(ddl)
         except Exception:
             raise AppError('MEMORY_UNAVAILABLE') from None
-        self.cards, self.rules, self.facts = {}, {}, {}
+        self.cards, self.rules, self.facts, self._kv_bytes = {}, {}, {}, {}
         stored = sum(self._db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in ('facts', 'cards', 'rules'))
         for fact_id, blob in self._db.execute('SELECT id, blob FROM facts ORDER BY at'):
             try:
@@ -74,10 +75,12 @@ class MemoryStore:
 
     def _seal(self, value, aad):
         nonce = os.urandom(12)
-        return nonce + self._aead.encrypt(nonce, json.dumps(value, ensure_ascii=False).encode('utf-8'), aad.encode('utf-8'))
+        data = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode('utf-8')
+        return nonce + self._aead.encrypt(nonce, data, aad.encode('utf-8'))
 
-    def _open(self, blob, aad):
-        return json.loads(self._aead.decrypt(blob[:12], blob[12:], aad.encode('utf-8')).decode('utf-8'))
+    def _open(self, blob, aad, raw=False):
+        data = self._aead.decrypt(blob[:12], blob[12:], aad.encode('utf-8'))
+        return data if raw else json.loads(data.decode('utf-8'))
 
     # Cards ---------------------------------------------------------------
     def card(self, mid):
@@ -94,9 +97,16 @@ class MemoryStore:
         cutoff = time.time() - CARD_DAYS * 86400
         with self._lock:
             old = [mid for mid, at in self._db.execute('SELECT mid, at FROM cards WHERE at < ?', (cutoff,)) if not keep(mid)]
-            for mid in old:
-                self.cards.pop(mid, None)
-                self._db.execute('DELETE FROM cards WHERE mid=?', (mid,))
+            if old:
+                self._db.execute('BEGIN')
+                try:
+                    for mid in old:
+                        self.cards.pop(mid, None)
+                        self._db.execute('DELETE FROM cards WHERE mid=?', (mid,))
+                    self._db.execute('COMMIT')
+                except Exception:
+                    self._db.execute('ROLLBACK')
+                    raise
         return len(old)
 
     # Rules ---------------------------------------------------------------
@@ -123,24 +133,34 @@ class MemoryStore:
     # Small settings --------------------------------------------------------
     def get(self, key, default=None):
         with self._lock:
+            raw = self._kv_bytes.get(key)
+            if raw is not None:
+                return json.loads(raw.decode('utf-8'))
             found = self._db.execute('SELECT blob FROM kv WHERE k=?', (key,)).fetchone()
-        if not found:
-            return default
-        try:
-            return self._open(found[0], 'kv:' + key)
-        except Exception:
-            return default
+            if not found:
+                return default
+            try:
+                raw = self._open(found[0], 'kv:' + key, raw=True)
+                value = json.loads(raw.decode('utf-8'))
+            except Exception:
+                return default
+            self._kv_bytes[key] = raw
+            return value
 
     def set(self, key, value):
+        raw = json.dumps(value, ensure_ascii=False).encode('utf-8')
         with self._lock:
-            self._db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', (key, self._seal(value, 'kv:' + key)))
+            if self._kv_bytes.get(key) == raw:
+                return
+            self._db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', (key, self._seal(raw, 'kv:' + key)))
+            self._kv_bytes[key] = raw
 
     def clear(self):
         """清除理解与记忆: every card, rule, fact and setting of this account."""
         with self._lock:
             for table in ('cards', 'rules', 'kv', 'facts'):
                 self._db.execute(f'DELETE FROM {table}')
-            self.cards, self.rules, self.facts = {}, {}, {}
+            self.cards, self.rules, self.facts, self._kv_bytes = {}, {}, {}, {}
 
     def close(self):
         with self._lock:

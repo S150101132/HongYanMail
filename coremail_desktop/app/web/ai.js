@@ -102,8 +102,12 @@ async function summarizeThread(m, opts = {}) {
     if (st.ids.length < 2) { set({ error: { code: 'AI_NOT_A_THREAD', message: '这封邮件不属于多封邮件的会话，可以用「总结这封」。' } }); return; }
     if (st.missing.length) {
       set({ loading: true, note: `正在下载 ${st.missing.length} 封邮件的正文（不会标为已读）…` });
-      for (const id of st.missing) await api('openMessage', { mid: id, mark_read: false }).catch(() => {});
+      await api('prefetch', { ids: st.missing, limit: st.missing.length }).catch(() => {});
       st = await api('threadAiStatus', { mid: m.id });
+      if (st.missing.length) {
+        await Promise.all(st.missing.map((id) => api('openMessage', { mid: id, mark_read: false }).catch(() => {})));
+        st = await api('threadAiStatus', { mid: m.id });
+      }
     }
     let allow = false;
     if (st.encrypted) {

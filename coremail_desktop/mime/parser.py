@@ -5,9 +5,17 @@ import re
 import base64
 import quopri
 from email import policy
-from email.parser import BytesParser
+from email.parser import BytesHeaderParser, BytesParser
 from coremail_desktop.models import AttachmentInfo, MessageDocument
 from .sanitizer import sanitize_html, sanitize_rich_html, html_to_text, normalize_cid
+
+_HEADER_END = re.compile(br'\r\n\r\n|\n\n|\r\r')
+
+
+def parse_headers(raw: bytes):
+    """Parse top-level RFC 5322 headers without scanning multi-MB bodies."""
+    match = _HEADER_END.search(raw)
+    return BytesHeaderParser(policy=policy.default).parsebytes(raw[:match.end()] if match else raw)
 
 # 20 MiB of legal attachments expands to about 28 MiB with MIME base64.
 MAX_RAW_BYTES = 40 * 1024 * 1024
@@ -73,7 +81,9 @@ def parse_mime(raw: bytes, message_id: str, rich: bool = False) -> MessageDocume
                           headers=headers, state='locked' if recognized else 'unsupported')
         attachments, resources, payloads, attachment_payloads = [], {}, {}, {}
         inline_cids = {}  # attachment part id -> Content-ID, for images the body may show inline
-        stack, total = [(message, '1', 0, False, raw)], 0
+        low = raw.lower()
+        has_rfc822 = b'message/rfc822' in low or b'multipart/digest' in low
+        stack, total = [(message, '1', 0, False, raw if has_rfc822 else None)], 0
         while stack:
             part, part_id, depth, hidden, original = stack.pop()
             if depth > MAX_DEPTH:

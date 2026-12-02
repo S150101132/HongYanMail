@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from coremail_desktop.errors import AppError
+from coremail_desktop.protocol.keepalive import KeepAliveHTTPSHandler
 
 DEFAULT_BASE_URL = 'https://api.deepseek.com'
 DEFAULT_MODEL = 'deepseek-chat'
@@ -97,7 +98,8 @@ class ChatClient:
         self.base_url = check_base_url(base_url)
         self.model = check_model(model)
         self._key = check_key(key)
-        self.opener = opener or build_opener(_NoRedirect)
+        self._https = KeepAliveHTTPSHandler(lambda req: True) if opener is None else None
+        self.opener = opener or build_opener(_NoRedirect, self._https)
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
         # DeepSeek thinks by default: the reasoning would use up the small max_tokens below and
         # leave no answer. Other OpenAI-compatible services may refuse this field. Gemini cannot
@@ -210,6 +212,10 @@ class ChatClient:
         except (ValueError, KeyError, TypeError, AttributeError):
             raise AppError('AI_BAD_RESPONSE') from None
         return sorted(ids)[:300]
+
+    def close(self):
+        if self._https is not None:
+            self._https.close_all()
 
     def _open(self, data, accept):
         request = Request(self.base_url + '/chat/completions', data=data, method='POST',

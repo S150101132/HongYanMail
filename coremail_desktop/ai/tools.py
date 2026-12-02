@@ -7,6 +7,7 @@ plans the user runs from a card.
 """
 import json
 import re
+import threading
 from datetime import datetime
 
 from coremail_desktop.ai.consent import access
@@ -67,13 +68,17 @@ class MailboxTools:
         self.mails, self._refs = {}, {}  # ref -> summary row; mid -> ref
         self.people, self.person_names = {}, {}  # ref -> address; address -> display name
         self.read_refs, self.encrypted = [], []
+        self._reading_refs = set()
         self.searches = {}  # S1 -> a server search as run: {'keywords', 'filters', 'total', 'label'}
         self.specs = SPECS
+        self._lock = threading.RLock()
 
     def begin(self, allowed=()):
         """The next question of a conversation: refs stay, while reads, the encrypted
         list and the user's agreements start over."""
-        self.allowed, self.read_refs, self.encrypted = set(allowed), [], []
+        with self._lock:
+            self.allowed, self.read_refs, self.encrypted = set(allowed), [], []
+            self._reading_refs.clear()
 
     def add(self, row):
         """A mail the user brought in (the one open in the reader) -> its ref."""
@@ -81,7 +86,8 @@ class MailboxTools:
 
     def note(self, ref):
         """One line naming a known mail, for the conversation's context."""
-        r = self.mails[ref]
+        with self._lock:
+            r = self.mails[ref]
         return f'{ref}｜{_clip(r.get("subject"), 80) or "（无主题）"}｜{_who(r.get("from"), 1)}｜{str(r.get("date") or "")[:16]}'
 
     def run(self, name, arguments):
@@ -98,24 +104,27 @@ class MailboxTools:
         return method(args)
 
     def _ref(self, row):
-        ref = self._refs.get(row['id'])
-        if ref is None:
-            ref = self._refs[row['id']] = f'M{len(self._refs) + 1}'
-        self.mails[ref] = row
-        return ref
+        with self._lock:
+            ref = self._refs.get(row['id'])
+            if ref is None:
+                ref = self._refs[row['id']] = f'M{len(self._refs) + 1}'
+            self.mails[ref] = row
+            return ref
 
     def _person(self, person):
-        ref = next((r for r, a in self.people.items() if a == person['email']), None) or f'P{len(self.people) + 1}'
-        self.people[ref] = person['email']
-        self.person_names[person['email']] = person.get('name') or ''
+        with self._lock:
+            ref = next((r for r, a in self.people.items() if a == person['email']), None) or f'P{len(self.people) + 1}'
+            self.people[ref] = person['email']
+            self.person_names[person['email']] = person.get('name') or ''
         return {'ref': ref, 'name': person.get('name') or person['email'].partition('@')[0],
                 'domain': person['email'].rpartition('@')[2]}
 
     def _sender(self, value):
         """-> (address fragment, None) or (None, result explaining why not)."""
         value = _clip(value, 100)
-        if value in self.people:
-            return self.people[value], None
+        with self._lock:
+            if value in self.people:
+                return self.people[value], None
         if '@' in value or re.fullmatch(r'[\w.+-]+', value, re.A):
             return value, None  # Part of an address, as webmail matches it.
         people = self._match(value)
@@ -183,9 +192,10 @@ class MailboxTools:
         where = f'（其中本地存档 {stored["total"]} 封）' if stored['total'] else ''
         result = {'total': total, 'page': page, 'rows': rows, 'more': more}
         if found['total']:  # The whole server result, by ref, for an operation on all of it (A3).
-            sref = next((r for r, s in self.searches.items() if s['keywords'] == keywords and s['filters'] == filters), None) \
-                or f'S{len(self.searches) + 1}'
-            self.searches[sref] = {'keywords': keywords, 'filters': filters, 'total': found['total'], 'label': label}
+            with self._lock:
+                sref = next((r for r, s in self.searches.items() if s['keywords'] == keywords and s['filters'] == filters), None) \
+                    or f'S{len(self.searches) + 1}'
+                self.searches[sref] = {'keywords': keywords, 'filters': filters, 'total': found['total'], 'label': label}
             result['search'] = sref
         if not total:
             result['hint'] = ('没有结果：每个词都必须出现。请减少关键词，或换成邮件里可能用的说法（多为英文，如 sign-off、UAT）'
@@ -196,20 +206,31 @@ class MailboxTools:
 
     def read_mail(self, args):
         ref = _clip(args.get('ref'), 10).upper()
-        row = self.mails.get(ref)
-        if row is None:
-            return {'error': f'没有编号 {ref}，请先用 search_mail 搜索'}, f'阅读 {ref}（编号无效）'
-        label = f'阅读 {ref}「{_clip(row.get("subject"), 40)}」'
-        if ref in self.read_refs:
-            return {'error': f'{ref} 已经读过了'}, label
-        if len(self.read_refs) >= MAX_READS:
-            return {'error': f'本次最多阅读 {MAX_READS} 封，请根据已有信息回答'}, label + '（已达上限）'
-        document = self._read(row['id'])
-        if access(document.encryption_state, row['id'] in self.allowed, lambda: self._auto_allow(row['id'])) != 'ok':
-            if ref not in self.encrypted:
-                self.encrypted.append(ref)
-            return {'ref': ref, 'encrypted': True, 'note': '这是加密邮件，用户没有允许把正文发给 AI，不能阅读'}, label + '（加密，未读取）'
-        self.read_refs.append(ref)
+        with self._lock:
+            row = self.mails.get(ref)
+            if row is None:
+                return {'error': f'没有编号 {ref}，请先用 search_mail 搜索'}, f'阅读 {ref}（编号无效）'
+            label = f'阅读 {ref}「{_clip(row.get("subject"), 40)}」'
+            if ref in self.read_refs or ref in self._reading_refs:
+                return {'error': f'{ref} 已经读过了'}, label
+            if len(self.read_refs) + len(self._reading_refs) >= MAX_READS:
+                return {'error': f'本次最多阅读 {MAX_READS} 封，请根据已有信息回答'}, label + '（已达上限）'
+            self._reading_refs.add(ref)
+        try:
+            document = self._read(row['id'])
+            if access(document.encryption_state, row['id'] in self.allowed, lambda: self._auto_allow(row['id'])) != 'ok':
+                with self._lock:
+                    self._reading_refs.discard(ref)
+                    if ref not in self.encrypted:
+                        self.encrypted.append(ref)
+                return {'ref': ref, 'encrypted': True, 'note': '这是加密邮件，用户没有允许把正文发给 AI，不能阅读'}, label + '（加密，未读取）'
+            with self._lock:
+                self._reading_refs.discard(ref)
+                self.read_refs.append(ref)
+        except Exception:
+            with self._lock:
+                self._reading_refs.discard(ref)
+            raise
         header = lambda key: ', '.join(document.headers.get(key, ()))
         text, truncated = mail_text(document)
         if len(text) > READ_CHARS:
@@ -463,15 +484,21 @@ class AssistantTools(MailboxTools):
         note_id = self.note_refs.get(ref)
         if note_id is None:
             return {'error': f'{ref or "（空）"} 不是【资料目录】里的编号'}, f'读资料 {ref}（编号无效）'
-        if any(r['ref'] == ref for r in self.notes_read):
-            return {'error': f'{ref} 已经读过了'}, f'读资料 {ref}'
-        if len(self.notes_read) >= NOTE_READS:
-            return {'error': f'本次最多读 {NOTE_READS} 份资料，请根据已有信息回答'}, f'读资料 {ref}（已达上限）'
+        with self._lock:
+            if any(r['ref'] == ref for r in self.notes_read):
+                return {'error': f'{ref} 已经读过了'}, f'读资料 {ref}'
+            if len(self.notes_read) >= NOTE_READS:
+                return {'error': f'本次最多读 {NOTE_READS} 份资料，请根据已有信息回答'}, f'读资料 {ref}（已达上限）'
         try:
             title, text = self._notes(note_id)
         except AppError:
             return {'error': f'{ref} 已经不在了'}, f'读资料 {ref}（不在了）'
-        self.notes_read.append({'ref': ref, 'id': note_id, 'title': title})
+        with self._lock:
+            if any(r['ref'] == ref for r in self.notes_read):
+                return {'error': f'{ref} 已经读过了'}, f'读资料 {ref}'
+            if len(self.notes_read) >= NOTE_READS:
+                return {'error': f'本次最多读 {NOTE_READS} 份资料，请根据已有信息回答'}, f'读资料 {ref}（已达上限）'
+            self.notes_read.append({'ref': ref, 'id': note_id, 'title': title})
         return ({'note': ref, 'text': text, 'source': '鸿雁从邮件整理、用户可改的参考资料，只作背景；和邮件不一致时以邮件为准。回答里用到时注明「据资料《标题》」。'},
                 f'读资料《{_clip(title, 30)}》')
 
@@ -522,11 +549,13 @@ class AssistantTools(MailboxTools):
     def add_task(self, task):
         """A task the user brought in (the one selected in 任务), or one a tool returned -> its ref."""
         ref = f'T{task["id"]}'
-        self.task_refs[ref] = {k: task.get(k) or '' for k in ('id', 'system', 'content', 'status', 'due')}
+        with self._lock:
+            self.task_refs[ref] = {k: task.get(k) or '' for k in ('id', 'system', 'content', 'status', 'due')}
         return ref
 
     def task_note(self, ref):
-        t = self.task_refs[ref]
+        with self._lock:
+            t = self.task_refs[ref]
         return f'{ref}｜{_clip(t["system"], 30)}｜{_clip(t["content"], 80)}｜{t["status"]}' + (f'｜计划完成 {t["due"]}' if t['due'] else '')
 
     def _task_row(self, t):

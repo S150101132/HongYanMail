@@ -2,6 +2,7 @@
 but trash, spam and drafts. The one place that says which mail is one conversation (K2):
 the list's conversation view, its counts, 关联任务 and 在等别人 all ask it. The page groups
 its list by the same rule (threadKey in app.js; a test keeps the two equal)."""
+import functools
 import re
 
 SUBJECT_PREFIX = re.compile(r'^\s*(?:re|fwd?|fw|回复|转发|答复)\s*(?:\[\d+\])?\s*[:：]\s*', re.I)
@@ -20,6 +21,7 @@ def thread_key(subject):
     return ' '.join(thread_subject(subject).split()).lower()
 
 
+@functools.lru_cache(maxsize=8192)
 def conversation_key(subject):
     """The conversation a subject belongs to; '' when too short to tell, so the mail is a
     conversation of its own."""

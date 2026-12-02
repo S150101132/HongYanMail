@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import ssl
+import threading
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, HTTPRedirectHandler, HTTPCookieProcessor, build_opener
@@ -17,6 +18,7 @@ from coremail_desktop.protocol.mailtime import account_zone  # noqa: F401 (calle
 from coremail_desktop.models import Folder, MessagePage, MessageSummary
 from coremail_desktop.errors import AppError
 from coremail_desktop.compose.recipients import normalize_recipients
+from coremail_desktop.mime.parser import parse_headers
 
 NETWORK_LOG = logging.getLogger('hongyan.network')
 
@@ -46,7 +48,10 @@ class DesktopSession(CoremailSession):
         self._opener=build_opener(SameOriginRedirectHandler(base_url),HTTPCookieProcessor(self._cookies),self._https)
     def _repeatable(self,request):
         parts=urlsplit(request.full_url)
-        return not parts.path.endswith('/compose.jsp') and not set(parse_qs(parts.query).get('func',()))&self.ONCE_ONLY
+        if set(parse_qs(parts.query).get('func',()))&self.ONCE_ONLY:
+            return False
+        # compose.jsp is never sent twice: even 'continue' opens a new compose session on the server.
+        return not parts.path.endswith('/compose.jsp')
     def close(self):
         super().close()
         if getattr(self,'_https',None) is not None: self._https.close_all()
@@ -270,6 +275,9 @@ class CoremailAdapter:
         self._identities = set()
         self._compose_attachments = {}
         self._zone = None
+        self._folder_ids = {}
+        self._folder_lock = threading.RLock()
+        self._cached_raw = None
     def login(self, account, password):
         self.close()
         self._session = self._session_factory(account.origin)
@@ -313,6 +321,8 @@ class CoremailAdapter:
             children = item.get('children')
             if isinstance(children,list):
                 stack.extend((child, str(item['id']), depth + 1) for child in reversed(children))
+        with self._folder_lock:
+            self._folder_ids[mboxa] = {f.remote_id for f in result}
         return result
     def list_messages(self, folder_id, offset, limit=50, mboxa=''):
         if offset < 0 or limit < 1 or limit > 100: raise AppError('INVALID_PAGE')
@@ -342,7 +352,8 @@ class CoremailAdapter:
             except (CoremailError,AppError) as error:
                 if error.code in ('TRANSPORT_ERROR','NETWORK_ERROR','TLS_ERROR') and attempt < 2: continue
                 raise AppError(error.code) from None
-        message = BytesParser(policy=policy.default).parsebytes(raw)
+        from coremail_desktop.mime.parser import parse_headers
+        message = parse_headers(raw)
         if not message.get('From') or not any(message.get(k) for k in ('To','Subject','Message-ID','Date')): raise AppError('MESSAGE_UNAVAILABLE')
         return raw
     # A mail too large to download whole is read part by part, as webmail does: verified
@@ -418,9 +429,15 @@ class CoremailAdapter:
             value=self._call('user:getAttrs',{'optionalAttrIds':['time_zone']},True).get('var')
             self._zone=account_zone(value.get('time_zone') if isinstance(value,dict) else None)
         return self._zone
+    def _has_folder(self,folder_id,mboxa=''):
+        with self._folder_lock:
+            known=self._folder_ids.get(mboxa)
+        if known is not None and folder_id in known:
+            return True
+        return folder_id in {folder.remote_id for folder in self.list_folders(mboxa)}
     def move_message(self,message_id,folder_id,mboxa=''):
         if not isinstance(message_id,str) or not message_id or not isinstance(folder_id,str) or not folder_id: raise AppError('INVALID_MAIL_ACTION')
-        if folder_id not in {folder.remote_id for folder in self.list_folders(mboxa)}: raise AppError('INVALID_MAIL_ACTION')
+        if not self._has_folder(folder_id,mboxa): raise AppError('INVALID_MAIL_ACTION')
         response=self._call('mbox:updateMessageInfos',{'ids':[message_id],'attrs':{'fid':int(folder_id) if folder_id.isdigit() else folder_id},'returnOriginalMsgInfos':True,**_box(mboxa)})
         affected=response.get('originalMsgInfos')
         if not isinstance(affected,list) or not any(isinstance(item,dict) and item.get('id')==message_id for item in affected): raise AppError('MAIL_UPDATE_UNCONFIRMED')
@@ -450,7 +467,7 @@ class CoremailAdapter:
             raise AppError('INVALID_MAIL_ACTION')
         return self._update_many(message_ids,{'flags':dict(flags)},mboxa)
     def move_many(self,message_ids,folder_id,mboxa=''):
-        if not isinstance(folder_id,str) or folder_id not in {folder.remote_id for folder in self.list_folders(mboxa)}: raise AppError('INVALID_MAIL_ACTION')
+        if not isinstance(folder_id,str) or not self._has_folder(folder_id,mboxa): raise AppError('INVALID_MAIL_ACTION')
         return self._update_many(message_ids,{'fid':int(folder_id) if folder_id.isdigit() else folder_id},mboxa)
     # Folder management, as webmail does it (X.03931.js module 88812, S.03931.js
     # folder settings): mbox:createUserFolders {items:[{name, parent}]},
@@ -480,6 +497,7 @@ class CoremailAdapter:
         parent_id=self._fid(parent) if parent is not None else 0
         before={f.remote_id for f in self.list_folders(mboxa)}
         response=self._call('mbox:createUserFolders',{'items':[{'name':name,'parent':parent_id}],**_box(mboxa)})
+        with self._folder_lock: self._folder_ids.pop(mboxa,None)
         made=[f for f in self.list_folders(mboxa) if f.remote_id not in before and f.name==name]
         value=response.get('var')
         ids=[str(v) for v in (value if isinstance(value,list) else [value]) if type(v) in (int,str)]
@@ -496,6 +514,7 @@ class CoremailAdapter:
         folder=self._user_folder(folder_id,mboxa)
         if dict(folder.counts).get('messageCount'): raise AppError('FOLDER_NOT_EMPTY')
         self._call('mbox:deleteFolders',{'ids':[self._fid(folder.remote_id)],**_box(mboxa)})
+        with self._folder_lock: self._folder_ids.pop(mboxa,None)
         return True
     # Permanent deletion (webmail "彻底删除" realDeleteMails, offered when X.M.enableRealDelete,
     # which index.jsp sets on this deployment): mbox:deleteMessages {ids} and
@@ -586,6 +605,7 @@ class CoremailAdapter:
         template,images=extract_inline(draft.body) if getattr(draft,'is_html',False) else (draft.body,[])
         compose_id=self._compose_session(draft)
         if draft.attachments or images:
+            # One at a time: uploads into one compose session are verified only in sequence.
             attachments=[self._session.upload_attachment(compose_id,attachment) for attachment in draft.attachments]
             inline=[self._session.upload_attachment(compose_id,image,inlined=True) for image in images]
             content=fill_inline(template,[self._session.compose_data_url(compose_id,item['id']) for item in inline])
@@ -607,9 +627,12 @@ class CoremailAdapter:
         if draft.mode in ('reply','reply_all'):
             # Restoring a draft under another session must not bind its reply to
             # an unrelated remote message. The parent Message-ID is the contract.
-            from email.parser import BytesHeaderParser
             mboxa=getattr(draft,'reply_mailbox','')
-            original=BytesHeaderParser(policy=policy.default).parsebytes(self.fetch_mime(draft.reply_source_id,mboxa))
+            cache_key=f'{draft.reply_source_id}@{mboxa[1:]}' if mboxa else draft.reply_source_id
+            raw=self._cached_raw(cache_key) if self._cached_raw is not None else None
+            if raw is None:
+                raw=self.fetch_mime(draft.reply_source_id,mboxa)
+            original=parse_headers(raw)
             expected=' '.join(str(item) for item in original.get_all('Message-ID',[]))
             if not expected or expected!=draft.reference_headers.get('In-Reply-To',''): raise AppError('REPLY_SOURCE_MISMATCH')
             value=self._session.prepare_reply(draft.reply_source_id,draft.mode=='reply_all',**({'is_html':True} if getattr(draft,'is_html',False) else {}),**_box(mboxa))
@@ -961,3 +984,5 @@ class CoremailAdapter:
         self._identities.clear()
         self._compose_attachments.clear()
         self._root_name=None
+        with self._folder_lock: self._folder_ids.clear()
+        self._cached_raw = None

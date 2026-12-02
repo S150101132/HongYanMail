@@ -220,9 +220,16 @@ async function ucRound() {
     left = pending.left;
     if (!pending.ids.length) return;
     if (pending.missing.length) await api('understandFetch', { ids: pending.missing }).catch(() => {});
-    for (const id of pending.ids) {
-      try { UC.cards.set(id, await api('understandMail', { mid: id })); done++; } catch (err) { if (!UC_SKIP.includes(err.code)) break; }
-    }
+    let stop = false;
+    const queue = [...pending.ids];
+    const worker = async () => {
+      while (!stop && queue.length) {
+        const id = queue.shift();
+        try { UC.cards.set(id, await api('understandMail', { mid: id })); done++; }
+        catch (err) { if (!UC_SKIP.includes(err.code)) stop = true; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
   } catch (e) { /* the next round tries again */ } finally { UC.busy = false; }
   if (!done) return;
   if (ucLocal()) showUnderstand(S.local.slice(2), true);

@@ -678,8 +678,11 @@ async function loadThreadCounts() {
   }
   try {
     const counts = await api('threadCounts', { ids: S.items.map((it) => it.id) });
-    Object.entries(counts).forEach(([id, n]) => S.counts.set(id, n));
-    renderList();
+    let changed = false;
+    Object.entries(counts).forEach(([id, n]) => {
+      if (S.counts.get(id) !== n) { S.counts.set(id, n); changed = true; }
+    });
+    if (changed) renderList();
   } catch { /* The triangle then shows only for conversations of the loaded rows. */ }
 }
 function itemOf(id) { return S.items.find((it) => it.ids.includes(id)) || { id, ids: [id], rows: S.rows.filter((r) => r.id === id) }; }
@@ -688,6 +691,9 @@ function participants(item) {
   return names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 人` : '');
 }
 
+function iconHtml(name, cls = '') {
+  return `<i${cls ? ` class="${cls}"` : ''} data-icon="${name}">${typeof iconSvg === 'function' ? iconSvg(name) : ''}</i>`;
+}
 function rowHtml(r, item = { ids: [r.id], rows: [r] }) {
   const d = parseTs(r);
   const size = threadSize(item), thread = size > 1, open = thread && S.open.has(item.key);
@@ -696,8 +702,8 @@ function rowHtml(r, item = { ids: [r.id], rows: [r] }) {
   const folderTag = r.archived && S.local !== 'archive' ? '<span class="tag">本地存档</span>'
     : S.search && folderById(r.fid) && r.fid !== S.folderId ? `<span class="tag">${esc(folderById(r.fid).name)}</span>` : '';
   const any = (flag) => item.rows.some((x) => x.flags[flag]);
-  const marks = (any('attached') ? '<i data-icon="clip"></i>' : '') + (any('flagged') ? '<i class="star" data-icon="star"></i>' : '') +
-    (r.flags.encrypted ? '<i data-icon="lock"></i>' : '') + (r.flags.replied ? '<i data-icon="reply"></i>' : '');
+  const marks = (any('attached') ? iconHtml('clip') : '') + (any('flagged') ? iconHtml('star', 'star') : '') +
+    (r.flags.encrypted ? iconHtml('lock') : '') + (r.flags.replied ? iconHtml('reply') : '');
   const role = (folderById(r.fid) || {}).role;
   const badge = r.flags.scheduleDelivery ? `<span class="row-badge" title="定时发送">${r.scheduleAt ? '定时 ' + esc(scheduleText(r.scheduleAt)) : '定时'}</span>`
     : role === 'sent' && r.flags.rcptRead ? '<span class="row-badge" title="收件人已阅读（服务器投递记录）">已读</span>' : '';
@@ -705,7 +711,7 @@ function rowHtml(r, item = { ids: [r.id], rows: [r] }) {
   const uc = (window.UC && UC.row(r)) || {};  // 理解层 (understand.js): the 要点, a mark, a due date.
   const msel = S.multi.size && item.ids.every((id) => S.multi.has(id));
   const twisty = item.key ? `<button class="twisty${open ? ' open' : ''}${thread ? '' : ' none'}" data-twisty="${esc(item.id)}" tabindex="-1"
-    title="${open ? '收起会话 (←)' : '展开会话：收到和发出的往来邮件 (→)'}"><i data-icon="chevron"></i></button>` : '';
+    title="${open ? '收起会话 (←)' : '展开会话：收到和发出的往来邮件 (→)'}">${iconHtml('chevron')}</button>` : '';
   return `<div class="row${item.key ? ' conv' : ''}${open ? ' open' : ''}${unread ? ' unread' : ''}${!open && item.ids.includes(S.selected) ? ' sel' : ''}${msel ? ' msel' : ''}${uc.cls || ''}" data-id="${esc(r.id)}" draggable="true" role="option">
     ${twisty}${avatarHtml(r.fromName, sentLike ? r.to : r.fromEmail)}
     <div class="main">
@@ -720,8 +726,8 @@ function childHtml(r) {
   const role = (folderById(r.fid) || {}).role;
   const who = role === 'sent' ? '我 → ' + (parseAddressList(r.to).map((p) => p.name || p.email).join('、') || '（无收件人）') : (r.fromName || r.fromEmail || '（未知发件人）');
   const where = r.fid !== S.folderId && folderById(r.fid) ? `<span class="tag">${esc(folderById(r.fid).name)}</span>` : '';
-  const marks = (r.flags.attached ? '<i data-icon="clip"></i>' : '') + (r.flags.flagged ? '<i class="star" data-icon="star"></i>' : '') +
-    (r.flags.encrypted ? '<i data-icon="lock"></i>' : '');
+  const marks = (r.flags.attached ? iconHtml('clip') : '') + (r.flags.flagged ? iconHtml('star', 'star') : '') +
+    (r.flags.encrypted ? iconHtml('lock') : '');
   return `<div class="row child${role === 'sent' ? ' mine' : ''}${r.flags.read ? '' : ' unread'}${S.selected === r.id ? ' sel' : ''}${S.multi.has(r.id) ? ' msel' : ''}" data-id="${esc(r.id)}" data-child="1" draggable="true" role="option">
     <div class="main"><div class="line1"><span class="who">${esc(who)}</span>${where}<span class="marks">${marks}</span><span class="when">${esc(shortDate(parseTs(r)))}</span></div>
       ${r.preview ? `<div class="prev">${esc(r.preview)}</div>` : ''}</div></div>`;
@@ -2298,18 +2304,30 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#menu') && $(
 document.addEventListener('contextmenu', (e) => { if (!isTyping(e.target) && !e.target.closest('.reader-scroll')) e.preventDefault(); });
 
 // ---------------------------------------------------------------- push events from Python
+function rowsSame(a, b) {
+  if (a.length !== b.length) return false;
+  // Every field: rowHtml shows many (sender, folder, flags, schedule), so a partial list misses changes.
+  return a.every((x, i) => x === b[i] || JSON.stringify(x) === JSON.stringify(b[i]));
+}
 on('synced', (v) => {
-  if (v.shared) S.shared = v.shared;
-  S.folders = v.folders; renderFolders();
+  const sharedChanged = v.shared && JSON.stringify(v.shared) !== JSON.stringify(S.shared);
+  const foldersChanged = JSON.stringify(v.folders) !== JSON.stringify(S.folders);
+  if (sharedChanged) S.shared = v.shared;
+  if (foldersChanged) S.folders = v.folders;
+  if (sharedChanged || foldersChanged) renderFolders();
   if (!S.local && !S.search && S.folderId === v.inbox && !S.loading) {
+    const prevRows = S.rows, prevTotal = S.total;
     const known = new Set(S.rows.map((r) => r.id));
     const fresh = v.rows.filter((r) => !known.has(r.id));
     // Merge without losing pages the user already scrolled to.
     const byId = new Map(v.rows.map((r) => [r.id, r]));
-    S.rows = S.rows.map((r) => byId.get(r.id) || r);
-    if (fresh.length) S.rows = dedupe(fresh.concat(S.rows)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    if (v.total != null) S.total = v.total;
-    renderList();
+    let next = S.rows.map((r) => byId.get(r.id) || r);
+    if (fresh.length) next = dedupe(fresh.concat(next)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const nextTotal = v.total != null ? v.total : prevTotal;
+    const changed = nextTotal !== prevTotal || !rowsSame(prevRows, next);
+    S.rows = next;
+    S.total = nextTotal;
+    if (changed) renderList();
   }
   hideOffline();
 });

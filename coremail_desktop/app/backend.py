@@ -4,6 +4,8 @@ Every public method takes and returns JSON-compatible values so the web UI can
 call it through the bridge. Calls are made from one worker thread, in order.
 """
 import base64
+import copy
+from concurrent.futures import ThreadPoolExecutor
 import functools
 import hashlib
 import html
@@ -28,7 +30,7 @@ from coremail_desktop.compose.inline import extract_inline
 from coremail_desktop.compose.service import build_reply
 from coremail_desktop.errors import AppError
 from coremail_desktop.models import AccountConfig, DraftAttachment, DraftDocument
-from coremail_desktop.mime.parser import parse_mime
+from coremail_desktop.mime.parser import parse_headers, parse_mime
 
 DEFAULT_PREFS = {'theme': 'system', 'signature': '', 'pollSeconds': 60, 'notify': True,
                  'density': 'comfortable', 'markReadOnOpen': True, 'readingPane': 'right', 'threads': False,
@@ -365,16 +367,22 @@ class MailBackend:
         self._password = None  # Kept in memory only when the user chose to stay signed in.
         self._signed_in = False
         self._connect_lock = threading.Lock()  # One sign-in at a time, whichever thread needs the server first.
+        self._session_gen = 0  # Counts sign-ins: a thread retrying after an expired session signs in only if no one else did.
         self._identity_fresh = False  # Identities and name re-read from the server this session.
         self._folders = []
         self._shared = {}  # Shared mailbox id -> {id, email, name, send, rw, folders, unread}
         self._contact_index = None
         self._contact_index_size = -1
         self._docs = {}  # Parsed mail, newest first, within DOC_KEEP / DOC_BUDGET.
+        self._docs_lock = threading.RLock()
+        self._docs_gen = 0  # Counts clears (sign-out, certificate lock/unlock): older parses are not kept.
         self._invites = {}  # Mail id -> its meeting invitation (or None), newest first.
         self._body_locks = [threading.Lock() for _ in range(16)]  # One download per mail, whichever thread asks first.
+        self._io = ThreadPoolExecutor(max_workers=6, thread_name_prefix='hongyan-io')
         self.defer = None  # Set by the app: server work run later on the mail thread, so opening never waits for it.
         self._signer_directory = None  # 'sender|fingerprint' -> [matches the company directory, checked at]; kept in the cache.
+        self._cert_cache = {}  # ((adapter_id, fn), email) -> (der_or_none, expires_at)
+        self._cert_lock = threading.Lock()
         self._rules = {}  # Rule id -> the rule as the server last listed it.
         self._rule_undo = None  # Mail id -> (folder, read, flagged) before the last 对已有邮件执行.
         self.autostart = None  # Set by the app (not in demo mode): reads and writes the Windows Run key.
@@ -400,7 +408,12 @@ class MailBackend:
         self.sentence_get = None  # 每日一句: the same for its feed.
         self._sentence_tried = 0
         self.net_probe = None  # 网络检测: demo and tests pass a stand-in for the network primitives.
-        self._ai_lock = threading.Lock()
+        self._ai_lock = threading.RLock()  # ai.bin read-modify-write, and the cached client.
+        self._ai_rec_cache = None  # (mtime_ns, size, record)
+        self._ai_cached = None     # ((base_url, model, key), ChatClient)
+        self._chat_temp_cache = {} # client_type -> bool
+        self._style_cache = {}     # external -> (latest_sent_id, len_sent_cached, samples)
+        self._understand_write = threading.Lock()  # 理解层: one mail's memory writes at a time.
         self._ask_cancel = threading.Event()  # 问邮箱: set by the page's 取消, checked between steps.
         self._chats = {}  # 问邮箱 conversations, in memory only: id -> {'tools', 'turns', 'shown'}.
         self._plans = {}  # 助理 plans waiting for 执行, in memory only: id -> {'kind', 'actions', 'chat', ...}.
@@ -428,7 +441,9 @@ class MailBackend:
         username = (username or '').strip()
         if not username or not password:
             raise AppError('AUTH_REJECTED')
-        self.adapter.login(AccountConfig('primary', server, username), password)
+        with self._connect_lock:
+            self.adapter.login(AccountConfig('primary', server, username), password)
+            self._session_gen += 1
         self._signed_in = True
         self._password = (server, username, password) if remember else None
         self._save_login(server, username, password, remember)
@@ -469,6 +484,19 @@ class MailBackend:
         self._shared = {}
         self._chats.clear()
         self._plans.clear()
+        if hasattr(self.adapter, '_cached_raw'):
+            self.adapter._cached_raw = None
+        with self._cert_lock:
+            self._cert_cache.clear()
+        self._clear_docs()
+        self._style_cache.clear()
+        with self._ai_lock:
+            if self._ai_cached is not None:
+                try:
+                    self._ai_cached[1].close()
+                except Exception:
+                    pass
+                self._ai_cached = None
         return True
 
     def _open_account(self, server, username, online=True):
@@ -492,6 +520,8 @@ class MailBackend:
                 self._memory_error = error.code
             self._understand_failed = {}
         self.account = username
+        if hasattr(self.adapter, '_cached_raw'):
+            self.adapter._cached_raw = self.cache.get_body
         self.services = self._services_factory(self.adapter, self.data_dir, prepare_encrypted=self._prepare_encrypted)
         self._auto_unlock_certificate()
         identity = self.cache.get('identity', {})
@@ -505,14 +535,17 @@ class MailBackend:
     def _refresh_identity(self):
         """Sending identities and display name from the server (kept in the cache for the next start)."""
         username = self.account
+        f_id = self._io.submit(self.adapter.get_account_identities)
+        f_name = self._io.submit(self.adapter.display_name) if hasattr(self.adapter, 'display_name') else None
         try:
-            self.identities = sorted(self.adapter.get_account_identities()) or [username]
+            self.identities = sorted(f_id.result()) or [username]
         except AppError:
             pass
-        try:
-            self.display_name = self.adapter.display_name() if hasattr(self.adapter, 'display_name') else ''
-        except AppError:
-            pass
+        if f_name is not None:
+            try:
+                self.display_name = f_name.result()
+            except AppError:
+                pass
         self._identity_fresh = True
         self.cache.set('identity', {'identities': self.identities, 'name': self.display_name})
         if username not in self.identities and '@' in username:
@@ -538,13 +571,24 @@ class MailBackend:
             raise AppError('NOT_AUTHENTICATED')
         if not self._signed_in and self._password:
             self._connect()
+        session = self._session_gen
         try:
             return operation(*args, **kwargs)
         except AppError as error:
             if error.code not in REAUTH_CODES or not self._password:
                 raise
-        server, username, password = self._password
-        self.adapter.login(AccountConfig('primary', server, username), password)
+        # Several threads may find the session expired at once: one signs in again, the
+        # others wait and retry on its session (a second login would close the first).
+        with self._connect_lock:
+            if self._session_gen == session and self._password:
+                server, username, password = self._password
+                try:
+                    self.adapter.login(AccountConfig('primary', server, username), password)
+                except AppError as error:
+                    if error.code in ('AUTH_REJECTED', 'AUTH_CHALLENGE'):
+                        self._password = None  # As in _connect: a rejected password is not tried again and again.
+                    raise
+                self._session_gen += 1
         return operation(*args, **kwargs)
 
     def _connect(self):
@@ -561,6 +605,7 @@ class MailBackend:
                     self._password = None  # A rejected saved password is not tried again and again.
                 raise
             self._signed_in = True
+            self._session_gen += 1
 
     # Preferences -----------------------------------------------------------
     def prefs(self):
@@ -723,12 +768,10 @@ class MailBackend:
 
     # Reading ---------------------------------------------------------------
     def _parse(self, raw, mid):
-        from email import policy
-        from email.parser import BytesHeaderParser
         from coremail_desktop.crypto.formats import detect_envelope_format
         from coremail_desktop.crypto.models import CryptoError
         from coremail_desktop.crypto.signature import unwrap_signed
-        outer = BytesHeaderParser(policy=policy.default).parsebytes(raw)
+        outer = parse_headers(raw)
         sender = parseaddr(str(outer.get('from', '')))[1]
 
         def inner(content, **changes):
@@ -767,7 +810,7 @@ class MailBackend:
             known = self._signer_directory.get(key)
             if not known or time.time() - known[1] > SIGNER_DAYS * 86400:
                 try:
-                    found = self._online(self.adapter.public_certificates, [sender])
+                    found = self._public_certificates([sender])
                     known = [found.get(sender) == report.certificate_der, time.time()]
                     kept = sorted(self._signer_directory.items(), key=lambda item: item[1][1])[-499:]
                     self._signer_directory = {**dict(kept), key: known}
@@ -796,24 +839,49 @@ class MailBackend:
                 self.cache.put_body(mid, raw)
             return raw
 
-    def _keep_doc(self, mid, document):
-        """Newest first; the oldest go once over DOC_KEEP mail or DOC_BUDGET bytes."""
+    def _clear_docs(self):
+        with self._docs_lock:
+            self._docs.clear(); self._invites.clear()
+            self._docs_gen += 1
+
+    def _keep_doc(self, mid, document, gen=None):
+        """Newest first; the oldest go once over DOC_KEEP mail or DOC_BUDGET bytes. gen: the
+        _docs_gen the parse started under; after a clear the document is not kept."""
         size = lambda d: len(d.html or '') + len(d.text or '') + sum(len(v) for v in d.attachment_payloads.values())
-        kept, total = {mid: document}, size(document)
-        for other, doc in list(self._docs.items()):
-            if other == mid:
-                continue
-            total += size(doc)
-            if len(kept) >= DOC_KEEP or total > DOC_BUDGET:
-                break
-            kept[other] = doc
-        self._docs = kept
+        with self._docs_lock:
+            if gen is not None and gen != self._docs_gen:
+                return
+            kept, total = {mid: document}, size(document)
+            for other, doc in list(self._docs.items()):
+                if other == mid:
+                    continue
+                total += size(doc)
+                if len(kept) >= DOC_KEEP or total > DOC_BUDGET:
+                    break
+                kept[other] = doc
+            self._docs = kept
+
+    def _warm_doc(self, mid, document, gen):
+        """A mail parsed ahead of time goes in as the oldest, and only while there is room:
+        it never pushes out mail the user opened. -> False when full or cleared since gen."""
+        size = lambda d: len(d.html or '') + len(d.text or '') + sum(len(v) for v in d.attachment_payloads.values())
+        with self._docs_lock:
+            if gen != self._docs_gen:
+                return False
+            if mid in self._docs:
+                return True
+            if len(self._docs) >= DOC_KEEP or sum(map(size, self._docs.values())) + size(document) > DOC_BUDGET:
+                return False
+            self._docs[mid] = document
+            return True
 
     def _document(self, mid):
-        if mid in self._docs:
-            document = self._docs[mid]
-            self._keep_doc(mid, document)
-            return document
+        with self._docs_lock:
+            document = self._docs.get(mid)
+            if document is not None:
+                self._keep_doc(mid, document)
+                return document
+            gen = self._docs_gen
         large = not self._local_only(mid) and ((self.cache.summary(mid) or {}).get('size') or 0) > RAW_LIMIT
         if large and not self.cache.has_body(mid):
             document = self._parted_document(mid)
@@ -825,7 +893,7 @@ class MailBackend:
                     raise
                 document = self._parted_document(mid)
         if document.encryption_state != 'locked':
-            self._keep_doc(mid, document)
+            self._keep_doc(mid, document, gen)
         return document
 
     def _parted_document(self, mid):
@@ -839,12 +907,16 @@ class MailBackend:
         args = self._box_args(box)
         var = self._online(self.adapter.read_structure, remote, **args)
         fetch = lambda part: self._online(self.adapter.fetch_part, remote, str(part), **args)
-        body = lambda info: _decode_body(fetch(info['id'])) if isinstance(info, dict) and info.get('id') is not None else ''
-        source, text = body(var.get('html')), body(var.get('text'))
+        html_info, text_info = var.get('html'), var.get('text')
+        f_html = self._io.submit(fetch, html_info['id']) if isinstance(html_info, dict) and html_info.get('id') is not None else None
+        f_text = self._io.submit(fetch, text_info['id']) if isinstance(text_info, dict) and text_info.get('id') is not None else None
+        source = _decode_body(f_html.result()) if f_html is not None else ''
+        text = _decode_body(f_text.result()) if f_text is not None else ''
         if not source and not text:
             raise AppError('RESPONSE_TOO_LARGE')
         shown = {normalize_cid(ref) for ref in re.findall(r'''cid:([^"'\s>)]+)''', source)}
         resources, attachments = {}, []
+        inline_items = []
         for item in var.get('attachments') or []:
             if not isinstance(item, dict) or item.get('id') is None:
                 continue
@@ -852,12 +924,22 @@ class MailBackend:
             size = item.get('estimateSize') if type(item.get('estimateSize')) is int else None
             cid = normalize_cid(str(item.get('contentId') or ''))
             if cid and cid in shown and kind in IMAGE_TYPES and (size or 0) <= INLINE_LIMIT:
+                inline_items.append((cid, kind, size, item))
+            else:
+                attachments.append(AttachmentInfo(str(item['id']), str(item.get('filename') or '未命名附件'), kind, size))
+        if len(inline_items) == 1:
+            cid, kind, size, item = inline_items[0]
+            try:
+                resources[cid] = (kind, fetch(item['id']))
+            except AppError:
+                attachments.append(AttachmentInfo(str(item['id']), str(item.get('filename') or '未命名附件'), kind, size))
+        elif inline_items:
+            futures = [(cid, kind, size, item, self._io.submit(fetch, item['id'])) for cid, kind, size, item in inline_items]
+            for cid, kind, size, item, fut in futures:
                 try:
-                    resources[cid] = (kind, fetch(item['id']))
-                    continue
+                    resources[cid] = (kind, fut.result())
                 except AppError:
-                    pass  # The picture stays listed; the body shows without it.
-            attachments.append(AttachmentInfo(str(item['id']), str(item.get('filename') or '未命名附件'), kind, size))
+                    attachments.append(AttachmentInfo(str(item['id']), str(item.get('filename') or '未命名附件'), kind, size))
         names = lambda key: tuple(str(v) for v in (var.get(key) or []) if v)
         headers = {key: names(key) for key in ('from', 'to', 'cc') if names(key)}
         if var.get('subject'):
@@ -929,16 +1011,61 @@ class MailBackend:
         """Download bodies ahead of time so opening is instant. Runs on a background
         thread beside user actions, so it never signs in and swallows every failure.
         limit counts downloads; mail already cached costs one lookup and is skipped."""
+        if self.cache is None or not self._signed_in or limit <= 0:
+            return 0
+        unique = list(dict.fromkeys(ids))
+        missing = []
+        for mid in unique:
+            if len(missing) >= limit:
+                break
+            if not self.cache.has_body(mid):
+                missing.append(mid)
+        if not missing:
+            return 0
+        op = lambda operation, *args, **kwargs: operation(*args, **kwargs)
         fetched = 0
-        for mid in dict.fromkeys(ids):
-            if self.cache is None or not self._signed_in or fetched >= limit:
+        if len(missing) == 1:
+            try:
+                self._download(missing[0], op)
+                fetched = 1
+            except Exception:
+                pass
+        else:
+            def _one(mid):
+                if self.cache is None or not self._signed_in:
+                    return False
+                self._download(mid, op)
+                return True
+            with ThreadPoolExecutor(max_workers=min(4, len(missing)), thread_name_prefix='hongyan-pre') as pool:
+                futures = [pool.submit(_one, mid) for mid in missing]
+                for fut in futures:
+                    try:
+                        if fut.result():
+                            fetched += 1
+                    except Exception:
+                        continue
+        # Warm parsed documents for the newest few mails so clicking them opens instantly.
+        with self._docs_lock:
+            gen = self._docs_gen  # Sign-out or a certificate change after this: nothing is kept.
+        for mid in unique[:6]:
+            cache = self.cache
+            if cache is None or not self._signed_in:
                 break
             try:
-                if not self.cache.has_body(mid):
-                    self._download(mid, lambda operation, *args, **kwargs: operation(*args, **kwargs))
-                    fetched += 1
+                with self._docs_lock:
+                    already = mid in self._docs
+                if already or self._local_only(mid):
+                    continue
+                if ((cache.summary(mid) or {}).get('size') or 0) > 5 * 1024 * 1024:
+                    continue
+                raw = cache.get_body(mid)
+                if not raw or len(raw) > 5 * 1024 * 1024:
+                    continue
+                doc = self._parse(raw, mid)
             except Exception:
-                continue
+                continue  # Background work: a closed cache or a bad mail is skipped.
+            if doc.encryption_state != 'locked' and not self._warm_doc(mid, doc, gen):
+                break
         return fetched
 
     def attachment(self, mid, part):
@@ -1028,7 +1155,7 @@ class MailBackend:
         if self.crypto is None:
             raise AppError('OPERATION_NOT_ALLOWED')
         self.crypto.unlock(path, password)
-        self._docs.clear(); self._invites.clear()
+        self._clear_docs()
         if remember:
             record = json.dumps({'path': str(path), 'password': password}).encode('utf-8')
             self._certificate_path().write_bytes(self.protector.protect(record))
@@ -1049,7 +1176,7 @@ class MailBackend:
         self._certificate_path().unlink(missing_ok=True)
         if self.crypto is not None:
             self.crypto.lock()
-        self._docs.clear(); self._invites.clear()
+        self._clear_docs()
         return self.certificate_status()
 
     def certificate_status(self):
@@ -2146,8 +2273,12 @@ class MailBackend:
             # Never send unsigned when a signature was asked for: unlock, or turn signing off.
             return {'state': 'NeedsSigningKey', 'localId': draft.local_id, 'revision': draft.revision}
         if draft.encryption_required:
+            from coremail_desktop.compose.recipients import normalize_recipients
             try:
-                missing = self.encryption_check(list(draft.to + draft.cc + draft.bcc))['missing']
+                recipients = list(normalize_recipients(draft.to + draft.cc + draft.bcc))
+                sender_addr = list(normalize_recipients((draft.from_identity or '',)))  # Empty: checked when the mail is built.
+                found = self._public_certificates(recipients + sender_addr)
+                missing = [a for a in recipients if a.casefold() not in found]
             except AppError as error:
                 if error.code not in NETWORK_CODES:
                     raise
@@ -2287,11 +2418,46 @@ class MailBackend:
                 break
         return {'results': results, 'queued': len(self.cache.get('outbox') or [])}
 
+    def _public_certificates(self, emails):
+        from coremail_desktop.compose.recipients import normalize_recipients
+        addresses = list(normalize_recipients(tuple(emails)))
+        if not addresses:
+            return {}
+        fn = getattr(self.adapter.public_certificates, '__func__', self.adapter.public_certificates)
+        scope = (id(self.adapter), fn)
+        now = time.monotonic()
+        found, missing = {}, []
+        with self._cert_lock:
+            for addr in addresses:
+                key = addr.casefold()
+                entry = self._cert_cache.get((scope, key))
+                if entry is not None and entry[1] > now:
+                    if entry[0] is not None:
+                        found[key] = entry[0]
+                else:
+                    missing.append(addr)
+        if missing:
+            fetched = self._online(self.adapter.public_certificates, missing)
+            exp_hit, exp_miss = now + 600.0, now + 60.0
+            with self._cert_lock:
+                for addr in missing:
+                    key = addr.casefold()
+                    der = fetched.get(key)
+                    if der is not None:
+                        found[key] = der
+                        self._cert_cache[(scope, key)] = (der, exp_hit)
+                    else:
+                        self._cert_cache[(scope, key)] = (None, exp_miss)
+                if len(self._cert_cache) > 500:
+                    for old_key in list(self._cert_cache.keys())[:len(self._cert_cache) - 500]:
+                        self._cert_cache.pop(old_key, None)
+        return found
+
     def encryption_check(self, recipients):
         """Which recipients have a company certificate. Bare addresses only."""
         from coremail_desktop.compose.recipients import normalize_recipients
         addresses = list(normalize_recipients(tuple(recipients)))
-        found = self._online(self.adapter.public_certificates, addresses) if addresses else {}
+        found = self._public_certificates(addresses) if addresses else {}
         return {'missing': [a for a in addresses if a.casefold() not in found],
                 'covered': [a for a in addresses if a.casefold() in found]}
 
@@ -2306,7 +2472,7 @@ class MailBackend:
         except CryptoError as error:
             raise AppError(error.code) from None
         emails = self.crypto.certificate_info.emails
-        if emails and normalize_recipients((draft.from_identity,))[0].casefold() not in emails:
+        if emails and (normalize_recipients((draft.from_identity or '',)) or ('',))[0].casefold() not in emails:
             raise AppError('SIGN_CERT_ADDRESS_MISMATCH')
         return signer
 
@@ -2321,8 +2487,10 @@ class MailBackend:
         if not draft.encryption_required:
             return build_signed_message(draft, signer, self.display_name)
         recipients = list(normalize_recipients(draft.to + draft.cc + draft.bcc))
-        sender = normalize_recipients((draft.from_identity,))[0]
-        found = self.adapter.public_certificates(recipients + [sender])
+        sender = next(iter(normalize_recipients((draft.from_identity or '',))), None)
+        if sender is None:
+            raise AppError('INVALID_RECIPIENT')  # No sending identity: a fixed code, never an IndexError.
+        found = self._public_certificates(recipients + [sender])
         if any(a.casefold() not in found for a in recipients):
             raise AppError('RECIPIENT_CERT_MISSING')
         if sender.casefold() not in found:
@@ -2659,14 +2827,43 @@ class MailBackend:
         return self.data_dir / 'ai.bin'
 
     def _ai_record(self):
-        try:
-            value = json.loads(self.protector.unprotect(self._ai_path().read_bytes()).decode('utf-8'))
-        except Exception:
-            value = {}
-        return value if isinstance(value, dict) else {}
+        # Under the lock: never read ai.bin while _save_ai replaces it. A read that fails is
+        # not cached, so a passing problem cannot turn into an empty record that a later
+        # save writes back (losing the keys).
+        with self._ai_lock:
+            path = self._ai_path()
+            try:
+                st = path.stat()
+                sig = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                self._ai_rec_cache = None
+                return {}
+            cached = self._ai_rec_cache
+            if cached is not None and cached[0] == sig:
+                return copy.deepcopy(cached[1])  # Callers edit nested dicts (keys, usage): never the cached one.
+            try:
+                value = json.loads(self.protector.unprotect(path.read_bytes()).decode('utf-8'))
+            except Exception:
+                self._ai_rec_cache = None
+                return {}
+            value = value if isinstance(value, dict) else {}
+            self._ai_rec_cache = (sig, value)
+            return copy.deepcopy(value)
 
     def _save_ai(self, record):
-        self._ai_path().write_bytes(self.protector.protect(json.dumps(record).encode('utf-8')))
+        with self._ai_lock:
+            path = self._ai_path()
+            temporary = path.with_suffix('.' + uuid.uuid4().hex + '.tmp')
+            try:
+                temporary.write_bytes(self.protector.protect(json.dumps(record).encode('utf-8')))
+                temporary.replace(path)  # Whole file or the old one: a reader never sees half.
+            finally:
+                temporary.unlink(missing_ok=True)
+            try:
+                st = path.stat()
+                self._ai_rec_cache = ((st.st_mtime_ns, st.st_size), copy.deepcopy(record))
+            except OSError:
+                self._ai_rec_cache = None
 
     def ai_settings(self):
         from coremail_desktop.ai.client import DEFAULT_BASE_URL, DEFAULT_MODEL
@@ -2709,13 +2906,32 @@ class MailBackend:
         record = self._ai_record()
         if not record.get('key'):
             raise AppError('AI_NOT_CONFIGURED')
-        return ChatClient(record.get('baseUrl') or DEFAULT_BASE_URL, record.get('model') or DEFAULT_MODEL, record['key'])
+        key = (record.get('baseUrl') or DEFAULT_BASE_URL, record.get('model') or DEFAULT_MODEL, record['key'])
+        with self._ai_lock:
+            if self._ai_cached is not None and self._ai_cached[0] == key:
+                return self._ai_cached[1]
+            if self._ai_cached is not None:
+                try:
+                    self._ai_cached[1].close()
+                except Exception:
+                    pass
+                self._ai_cached = None
+        client = ChatClient(*key)
+        with self._ai_lock:
+            self._ai_cached = (key, client)
+        return client
 
     def _ai_call(self, messages, **kwargs):
         """One chat call, counted per month (tokens and calls only, never content)."""
         client, tokens = self._ai(), 0
-        if 'temperature' in kwargs and 'temperature' not in inspect.signature(client.chat).parameters:
-            kwargs.pop('temperature')  # A stand-in client without it.
+        if 'temperature' in kwargs:
+            kind = type(client)
+            accepts = self._chat_temp_cache.get(kind)
+            if accepts is None:
+                accepts = 'temperature' in inspect.signature(client.chat).parameters
+                self._chat_temp_cache[kind] = accepts
+            if not accepts:
+                kwargs.pop('temperature')  # A stand-in client without it.
         try:
             content, tokens = client.chat(messages, **kwargs)
             return content, tokens
@@ -2854,7 +3070,7 @@ class MailBackend:
 
         def delta(text):
             buffer.append(text)
-            if time.monotonic() - last[0] >= 0.08:
+            if time.monotonic() - last[0] >= 0.03:
                 flush()
         try:
             if not hasattr(client, 'stream'):  # A stand-in without streaming: one piece.
@@ -2944,11 +3160,17 @@ class MailBackend:
         sent = next((f['id'] for f in self._folders if f['role'] == 'sent'), '3')
         if self.cache is None:
             return []
-        inside, signature = set(self.internal_domains()), visible_text(self.prefs().get('signature') or '')
+        sent_rows = self.cache.summaries(str(sent), 0, 40)[0]
+        sig_text = self.prefs().get('signature') or ''
+        cache_key = (sent_rows[0]['id'] if sent_rows else None, len(sent_rows), sig_text)
+        cached = self._style_cache.get(external)
+        if cached is not None and cached[0] == cache_key:
+            return list(cached[1])
+        inside, signature = set(self.internal_domains()), visible_text(sig_text)
         samples = []
-        for row in self.cache.summaries(str(sent), 0, 40)[0]:
+        for row in sent_rows:
             domains = {p['email'].rpartition('@')[2].casefold() for p in _people(row.get('to') or '') if p['email']}
-            if not domains or bool(domains - inside) != external or self.cache.get_body(row['id']) is None:
+            if not domains or bool(domains - inside) != external or not self.cache.has_body(row['id']):
                 continue
             try:
                 document = self._document(row['id'])
@@ -2959,6 +3181,7 @@ class MailBackend:
                 samples.append(text)
             if len(samples) >= SAMPLES:
                 break
+        self._style_cache[external] = (cache_key, list(samples))
         return samples
 
     def style_tables(self, tables, again=False):
@@ -4185,21 +4408,35 @@ class MailBackend:
             return self._ai_access(row['id'], 'decrypted' if row['flags'].get('encrypted') else 'none') == 'ok'
         rows = sorted((r for r in self._understand_rows() if todo(r)), key=lambda r: r.get('ts') or 0, reverse=True)
         ids = [r['id'] for r in rows[:UNDERSTAND_ROUND]]
-        return {'ids': ids, 'missing': [m for m in ids if self.cache.get_body(m) is None], 'left': len(rows)}
+        return {'ids': ids, 'missing': [m for m in ids if not self.cache.has_body(m)], 'left': len(rows)}
 
     def understand_fetch(self, ids):
         """Download the bodies of a round (mail thread; never marks read). -> how many failed."""
         if not isinstance(ids, list) or len(ids) > UNDERSTAND_ROUND:
             raise AppError('UNDERSTAND_INVALID')
+        if not ids:
+            return 0
         failed = 0
-        for mid in ids:
+        if len(ids) == 1:
+            mid = str(ids[0])
             try:
-                self._raw(str(mid))
+                self._raw(mid)
             except AppError as error:
                 if error.code in REAUTH_CODES + NETWORK_CODES:
                     raise
-                self._understand_failed[str(mid)] = error.code
+                self._understand_failed[mid] = error.code
                 failed += 1
+            return failed
+        with ThreadPoolExecutor(max_workers=min(4, len(ids)), thread_name_prefix='hongyan-uc') as pool:
+            futures = [(str(mid), pool.submit(self._raw, str(mid))) for mid in ids]
+            for mid, fut in futures:
+                try:
+                    fut.result()
+                except AppError as error:
+                    if error.code in REAUTH_CODES + NETWORK_CODES:
+                        raise
+                    self._understand_failed[mid] = error.code
+                    failed += 1
         return failed
 
     def _open_tasks(self):
@@ -4241,7 +4478,9 @@ class MailBackend:
                 raise
             projects, tasks = self._projects(), self._open_tasks()
             keep = self.prefs()['memoryFacts']  # R3c: off, the card only sorts the mail; no project facts.
-            refs = merge.prompt_facts(memory.facts, projects) if keep else {}
+            with memory._lock:
+                facts = dict(memory.facts)  # A snapshot: other mails' facts may land meanwhile.
+            refs = merge.prompt_facts(facts, projects) if keep else {}
             brief = [(t['id'], ' '.join(filter(None, (t.get('system'), t.get('content'))))) for t in sorted(tasks, key=lambda t: t['id'])][-understand.TASKS:]
             learn = self.prefs()['notesFromMail']  # Me4: 资料 kept from mail too.
             messages = understand.build_messages(document, self.display_name, [self.account or '', *self.identities], projects,
@@ -4256,20 +4495,25 @@ class MailBackend:
                 self._understand_failed[mid] = 'AI_BAD_RESPONSE'  # Not asked again this session.
                 raise
             card['model'] = getattr(client, 'model', '')
+        with self._docs_lock:
+            doc_cached = self._docs.get(mid)
         card.update(v=understand.CARD_VERSION, at=datetime.now().strftime('%Y-%m-%d %H:%M'), actor='ai',
-                    messageId=(self._docs[mid].headers.get('message-id', ('',))[0].strip('<> ') if mid in self._docs else ''))
+                    messageId=(doc_cached.headers.get('message-id', ('',))[0].strip('<> ') if doc_cached else ''))
         ideas, changes = card.pop('me', None), card.pop('notes', None)
-        memory.put_card(mid, card)
         sender = row.get('fromEmail') or parseaddr(row.get('from') or '')[1]
-        if ideas and card['kind'] != 'ignore':
-            self._about_propose(mid, ideas, self._internal(sender), me_refs)
-        if changes and card['kind'] != 'ignore':
-            self._notes_learn(mid, changes, sender, self._internal(sender), note_refs)
-        if card.get('facts') and card['kind'] != 'ignore' and self.prefs()['memoryFacts']:
-            self._remember(mid, card, row, refs)
-        month = datetime.now().strftime('%Y-%m')
-        usage = memory.get('usage') or {}
-        memory.set('usage', {'month': month, 'mails': (usage.get('mails', 0) if usage.get('month') == month else 0) + 1})
+        # Up to three mails are understood at once (AI background pool): the AI calls overlap,
+        # the writes to memory (card, 关于我, 资料, facts, usage) go one mail at a time.
+        with self._understand_write:
+            memory.put_card(mid, card)
+            if ideas and card['kind'] != 'ignore':
+                self._about_propose(mid, ideas, self._internal(sender), me_refs)
+            if changes and card['kind'] != 'ignore':
+                self._notes_learn(mid, changes, sender, self._internal(sender), note_refs)
+            if card.get('facts') and card['kind'] != 'ignore' and self.prefs()['memoryFacts']:
+                self._remember(mid, card, row, refs)
+            month = datetime.now().strftime('%Y-%m')
+            usage = memory.get('usage') or {}
+            memory.set('usage', {'month': month, 'mails': (usage.get('mails', 0) if usage.get('month') == month else 0) + 1})
         return _card_view(card)
 
     def _internal(self, address):
@@ -4283,7 +4527,9 @@ class MailBackend:
         source = {'mid': mid, 'messageId': card.get('messageId', ''), 'subject': (row.get('subject') or '')[:120],
                   'date': datetime.fromtimestamp(row['ts']).strftime('%Y-%m-%d') if row.get('ts') else '',
                   'from': (row.get('fromName') or '')[:60], 'internal': self._internal(row.get('fromEmail') or '')}
-        for fact in merge.merge(self.memory.facts, card['facts'], source, refs, self._projects()):
+        with self.memory._lock:
+            facts = dict(self.memory.facts)  # Never iterate the live dict while another thread writes it.
+        for fact in merge.merge(facts, card['facts'], source, refs, self._projects()):
             self.memory.put_fact(fact)
 
     def understand_cards(self, ids):
@@ -5193,19 +5439,26 @@ class MailBackend:
 
     def poll(self):
         """Refresh folder counts and the newest inbox page; report new unread mail."""
+        if self.cache is None:
+            raise AppError('NOT_AUTHENTICATED')
+        if not self._signed_in and self._password:
+            self._connect()
         inbox = next((f['id'] for f in self._folders if f['role'] == 'inbox'), '1')
         known = self.cache.known_ids(inbox)
         first_sync = not known and not self.cache.get('inboxSynced')
-        page = self.messages(inbox, 0, 50)
+        f_page = self._io.submit(self.messages, inbox, 0, 50)
+        f_folders = self._io.submit(self.folders, True)
+        f_shared = self._io.submit(self.shared_mailboxes, True) if self._shared else None
+        page = f_page.result()
+        folders = f_folders.result()
         self.cache.set('inboxSynced', True)
         fresh = [] if first_sync else [r for r in page['rows'] if r['id'] not in known and not r['flags'].get('read')]
-        folders = self.folders(refresh=True)
         if not self._identity_fresh:  # Fast start used the cached identities: refresh them once.
             self._refresh_identity()
         result = {'folders': folders, 'inbox': inbox, 'rows': page['rows'], 'total': page['total'], 'new': fresh}
-        if self._shared:
+        if f_shared is not None:
             try:
-                result['shared'] = self.shared_mailboxes(refresh=True)  # Counts only; no notifications.
+                result['shared'] = f_shared.result()  # Counts only; no notifications.
             except AppError as error:
                 if error.code in REAUTH_CODES:
                     raise

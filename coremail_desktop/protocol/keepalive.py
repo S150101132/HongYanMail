@@ -10,15 +10,17 @@ is sent once more on a fresh one, unless it may not be repeated (sending mail)."
 import http.client
 import io
 import select
+import socket
 import ssl
 import threading
 import time
+import zlib
 from urllib.error import URLError
 from urllib.request import HTTPSHandler
 from urllib.response import addinfourl
 
 IDLE_SECONDS = 50   # Keep under the server's own keep-alive timeout.
-POOL_SIZE = 4       # Idle connections kept per host (one per worker thread is plenty).
+POOL_SIZE = 8       # Idle connections kept per host for concurrent mail, prefetch and AI traffic.
 CONNECT_TRIES = 3
 MAX_BODY = 64 * 1024 * 1024 + 1  # Callers refuse anything larger; one byte over shows it.
 _STALE = (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError,
@@ -34,6 +36,69 @@ def _dropped(conn):
         return bool(select.select([sock], [], [], 0)[0])
     except (OSError, ValueError):
         return True
+
+
+def _decompress_gzip(body):
+    """Every gzip member in turn (RFC 1952 allows several), up to MAX_BODY bytes. A stream
+    cut short is an error: half a mail must not pass for a whole one."""
+    out = b''
+    try:
+        while body:
+            dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            out += dec.decompress(body, MAX_BODY - len(out))
+            if dec.unconsumed_tail or len(out) >= MAX_BODY:
+                return out[:MAX_BODY]  # Over the cap: callers see MAX_BODY bytes and refuse it.
+            out += dec.flush()
+            if not dec.eof:
+                raise URLError('truncated gzip body')
+            body = dec.unused_data if dec.unused_data[:2] == b'\x1f\x8b' else b''  # Padding after the last member is ignored.
+        return out
+    except zlib.error as error:
+        raise URLError(error) from None
+
+
+class _PooledStream:
+    """Live response stream for SSE that returns a clean keep-alive connection to the pool on close."""
+
+    def __init__(self, conn, response, host, handler):
+        self._conn = conn
+        self._response = response
+        self._host = host
+        self._handler = handler
+        self._closed = False
+
+    def read(self, amt=None):
+        return self._response.read(amt)
+
+    def readline(self, size=-1):
+        return self._response.readline(size)
+
+    def readable(self):
+        return True
+
+    @property
+    def closed(self):
+        return self._closed
+
+    def flush(self):
+        pass
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        conn, response = self._conn, self._response
+        self._conn = self._response = None
+        if not response.will_close and response.isclosed():
+            self._handler._give(self._host, conn)
+        else:
+            conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 class KeepAliveHTTPSHandler(HTTPSHandler):
@@ -52,6 +117,9 @@ class KeepAliveHTTPSHandler(HTTPSHandler):
         headers.update({k: v for k, v in req.headers.items() if k not in headers})
         headers['Connection'] = 'keep-alive'
         headers = {name.title(): value for name, value in headers.items()}
+        is_stream = headers.get('Accept') == 'text/event-stream'
+        if not is_stream and 'Accept-Encoding' not in headers:
+            headers['Accept-Encoding'] = 'gzip'
         reuse = self._repeatable(req)
         while True:
             conn = self._take(req.host) if reuse else None
@@ -63,6 +131,11 @@ class KeepAliveHTTPSHandler(HTTPSHandler):
             try:
                 conn.request(req.get_method(), req.selector, req.data, headers)
                 response = conn.getresponse()
+                if is_stream and response.status == 200:
+                    stream = _PooledStream(conn, response, req.host, self)
+                    result = addinfourl(stream, response.msg, req.get_full_url(), response.status)
+                    result.msg = response.reason
+                    return result
                 body = response.read(MAX_BODY)
             except _STALE as error:
                 conn.close()
@@ -76,6 +149,10 @@ class KeepAliveHTTPSHandler(HTTPSHandler):
                 conn.close()  # Server ends it, or the body was over the cap.
             else:
                 self._give(req.host, conn)
+            encoding = (response.msg.get('Content-Encoding') or '').lower() if response.msg else ''
+            if body and 'gzip' in encoding:
+                body = _decompress_gzip(body)
+                del response.msg['Content-Encoding']
             result = addinfourl(io.BytesIO(body), response.msg, req.get_full_url(), response.status)
             result.msg = response.reason
             return result
@@ -85,6 +162,10 @@ class KeepAliveHTTPSHandler(HTTPSHandler):
             conn = http.client.HTTPSConnection(host, timeout=timeout, context=self._tls)
             try:
                 conn.connect()
+                try:
+                    conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except (OSError, AttributeError):
+                    pass
                 return conn
             except OSError as error:  # Refused, reset or a failed handshake: nothing was sent.
                 conn.close()

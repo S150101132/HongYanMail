@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
+from coremail_desktop.mime.parser import parse_headers
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -314,6 +315,12 @@ def unwrap_signed(raw: bytes, sender: str = ''):
     """
     if len(raw) > MAX_SIGNED:
         raise CryptoError('MESSAGE_TOO_LARGE')
+    head = parse_headers(raw)
+    head_kind = head.get_content_type()
+    if head_kind != 'multipart/signed' and head_kind not in SIGNED_MIME_TYPES:
+        return None
+    if head_kind in SIGNED_MIME_TYPES and str(head.get_param('smime-type', '')).lower() not in ('signed-data', ''):
+        return None
     message = BytesParser(policy=policy.default).parsebytes(raw)
     kind = message.get_content_type()
     if kind == 'multipart/signed':

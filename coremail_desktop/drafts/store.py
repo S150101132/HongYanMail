@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from coremail_desktop.errors import AppError
 from coremail_desktop.models import DraftDocument,DraftAttachment
@@ -48,6 +49,10 @@ class ProtectedRecords:
         return sorted(path.stem for path in self.directory.glob('*.bin'))
 
 class DraftStore(ProtectedRecords):
+    def __init__(self, directory, protector=None):
+        super().__init__(directory, protector)
+        self._cache = {}
+
     def list_summaries(self):
         """Build the picker in memory; never write a plaintext subject index."""
         from datetime import datetime
@@ -68,8 +73,26 @@ class DraftStore(ProtectedRecords):
                 if current.revision > draft.revision or (current.revision == draft.revision and current != draft):
                     raise AppError('STALE_REVISION')
             self._write(draft.local_id, draft_dict(draft))
+            try:
+                st = path.stat()
+                unprot = getattr(self.protector.unprotect, '__func__', self.protector.unprotect)
+                self._cache[draft.local_id] = (st.st_mtime_ns, st.st_size, id(self.protector), unprot,
+                                                replace(draft, reference_headers=dict(draft.reference_headers)))
+            except OSError:
+                self._cache.pop(draft.local_id, None)
             return draft.revision
     def load(self, local_id):
-        with self._lock: return decode_draft(self._read(local_id))
+        with self._lock:
+            path = self._path(local_id)
+            st = path.stat()
+            unprot = getattr(self.protector.unprotect, '__func__', self.protector.unprotect)
+            cached = self._cache.get(local_id)
+            if cached is not None and cached[:4] == (st.st_mtime_ns, st.st_size, id(self.protector), unprot):
+                return replace(cached[4], reference_headers=dict(cached[4].reference_headers))
+            draft = decode_draft(self._read(local_id))
+            self._cache[local_id] = (st.st_mtime_ns, st.st_size, id(self.protector), unprot, draft)
+            return replace(draft, reference_headers=dict(draft.reference_headers))
     def delete(self, local_id):
-        with self._lock: self._path(local_id).unlink(missing_ok=True)
+        with self._lock:
+            self._cache.pop(local_id, None)
+            self._path(local_id).unlink(missing_ok=True)

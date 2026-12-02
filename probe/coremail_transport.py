@@ -43,38 +43,21 @@ class SameOriginRedirectHandler(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+_EXT_JSON_RE = re.compile(r'"(?:\\.|[^"\\])*"|!!date\s+\'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\'|!!date')
+
+
 def decode_extended_json(source):
     """Decode JSON plus Coremail !!date tokens, never interpreting code."""
-    output = []
-    index = 0
-    in_string = False
-    escaped = False
-    while index < len(source):
-        char = source[index]
-        if in_string:
-            output.append(char)
-            if escaped:
-                escaped = False
-            elif char == '\\':
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-        elif char == '"':
-            in_string = True
-            output.append(char)
-            index += 1
-        elif source.startswith('!!date', index):
-            match = re.match(r"!!date\s+'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'", source[index:])
-            if not match:
+    if '!!date' in source:
+        def _replace(match):
+            if match.group(0)[0] == '"':
+                return match.group(0)
+            if match.group(1) is None:
                 raise CoremailError('INVALID_RESPONSE')
-            output.append(json.dumps(match.group(1)))
-            index += match.end()
-        else:
-            output.append(char)
-            index += 1
+            return json.dumps(match.group(1))
+        source = _EXT_JSON_RE.sub(_replace, source)
     try:
-        return json.loads(''.join(output))
+        return json.loads(source)
     except (ValueError, TypeError):
         raise CoremailError('INVALID_RESPONSE') from None
 

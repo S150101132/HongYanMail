@@ -4,6 +4,7 @@ then answers with [M3]-style citations that become source cards.
 Limits keep a question bounded: rounds of tool calls, calls per round, mails read
 (MailboxTools) and total time. When one runs out the model answers from what it has.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import time
@@ -17,6 +18,8 @@ TIME_LIMIT = 120  # Seconds before the model is told to answer with what it has.
 ANSWER_TOKENS = 1200
 ANSWER_CHARS = 4000
 CITE = re.compile(r'\[\s*([MT]\d+(?:\s*[,，、]\s*[MT]\d+)*)\s*\]')
+CONCURRENT_TOOLS = frozenset({'search_mail', 'read_mail', 'find_contact', 'list_tasks', 'read_task', 'pending_mail',
+                              'memory_search', 'followups', 'list_groups', 'read_note', 'about_me'})
 
 SYSTEM_PROMPT = '''你是用户工作邮箱的检索助手。今天是 {today}。用户用自然语言提问，你用工具在邮箱里搜索、阅读邮件，然后回答。
 1. 先用 search_mail 搜索再回答，不要凭猜测回答。
@@ -129,16 +132,31 @@ def ask(question, call, tools, progress=lambda step: None, cancelled=lambda: Fal
         messages.append({'role': 'assistant', 'content': message['content'],
                          'tool_calls': [{'id': c['id'], 'type': 'function', 'function': {'name': c['name'], 'arguments': c['arguments']},
                                          **({'extra_content': c['extra']} if c.get('extra') else {})} for c in calls]})
-        for index, c in enumerate(calls):
-            if cancelled():
-                raise AppError('AI_CANCELLED')
-            if index >= CALLS_PER_ROUND:
-                result = {'error': f'每轮最多调用 {CALLS_PER_ROUND} 次工具'}
-            else:
-                result, step = tools.run(c['name'], c['arguments'])
+        active = calls[:CALLS_PER_ROUND]
+        if len(active) > 1 and all(c['name'] in CONCURRENT_TOOLS for c in active):
+            with ThreadPoolExecutor(max_workers=len(active), thread_name_prefix='hongyan-tool') as pool:
+                futures = [pool.submit(tools.run, c['name'], c['arguments']) for c in active]
+                outcomes = [fut.result() for fut in futures]
+            for c, (result, step) in zip(active, outcomes):
+                if cancelled():
+                    raise AppError('AI_CANCELLED')
                 steps.append(step)
                 progress({'step': step, 'count': len(steps)})
-            messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': json.dumps(result, ensure_ascii=False)})
+                messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': json.dumps(result, ensure_ascii=False)})
+            for c in calls[CALLS_PER_ROUND:]:
+                messages.append({'role': 'tool', 'tool_call_id': c['id'],
+                                 'content': json.dumps({'error': f'每轮最多调用 {CALLS_PER_ROUND} 次工具'}, ensure_ascii=False)})
+        else:
+            for index, c in enumerate(calls):
+                if cancelled():
+                    raise AppError('AI_CANCELLED')
+                if index >= CALLS_PER_ROUND:
+                    result = {'error': f'每轮最多调用 {CALLS_PER_ROUND} 次工具'}
+                else:
+                    result, step = tools.run(c['name'], c['arguments'])
+                    steps.append(step)
+                    progress({'step': step, 'count': len(steps)})
+                messages.append({'role': 'tool', 'tool_call_id': c['id'], 'content': json.dumps(result, ensure_ascii=False)})
     answer = message['content'].strip()
     if not answer:
         raise AppError('AI_BAD_RESPONSE')

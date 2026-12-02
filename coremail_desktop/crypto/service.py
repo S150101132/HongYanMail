@@ -2,6 +2,7 @@ from pathlib import Path
 from threading import RLock
 from email import policy
 from email.parser import BytesParser
+from coremail_desktop.mime.parser import parse_headers
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from .models import CertificateInfo, DecryptionResult, CryptoError
@@ -73,8 +74,9 @@ class CryptoService:
                 if not plain:
                     # Detached signature with no content to show.
                     raise CryptoError('NESTED_CRYPTO_UNSUPPORTED')
-            message = BytesParser(policy=policy.default).parsebytes(plain)
-            if message.get_content_type() in {'application/pkcs7-mime', 'application/x-pkcs7-mime'}:
+            head = parse_headers(plain)
+            if head.get_content_type() in {'application/pkcs7-mime', 'application/x-pkcs7-mime'}:
+                message = BytesParser(policy=policy.default).parsebytes(plain)
                 inner_der = message.get_payload(decode=True) or b''
                 if cms.looks_like_enveloped_data(inner_der) or cms.looks_like_signed_data(inner_der):
                     # Encryption inside encryption is not a supported shape yet.

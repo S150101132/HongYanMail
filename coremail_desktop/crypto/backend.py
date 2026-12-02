@@ -6,6 +6,7 @@ No subprocess receives a private key, and nothing writes plaintext key material.
 from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
+import functools
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
@@ -16,6 +17,11 @@ from .models import CertificateInfo, CryptoError
 
 MAX_ENVELOPE = 25 * 1024 * 1024
 MAX_PLAINTEXT = 64 * 1024 * 1024
+
+
+@functools.lru_cache(maxsize=256)
+def _load_der_cert(der: bytes) -> x509.Certificate:
+    return x509.load_der_x509_certificate(der)
 
 
 def describe(cert: x509.Certificate, trust_status='untrusted') -> CertificateInfo:
@@ -46,13 +52,15 @@ def validate_recipient(info: CertificateInfo):
     now = datetime.now(timezone.utc)
     if not info.not_before <= now <= info.not_after:
         raise CryptoError('RECIPIENT_CERT_EXPIRED')
-    fresh = describe(x509.load_der_x509_certificate(info.certificate_der), info.trust_status)
+    cert = _load_der_cert(info.certificate_der)
+    fresh = describe(cert, info.trust_status)
     if not fresh.can_encrypt:
         raise CryptoError('RECIPIENT_CERT_USAGE')
     # 'directory': fetched from the company server over the authenticated
     # same-origin session (cert:listPublicKey) and matched to the address.
     if info.trust_status not in {'explicit_pin', 'own_key', 'directory'}:
         raise CryptoError('RECIPIENT_CERT_UNTRUSTED')
+    return cert
 
 
 def decrypt_smime(data: bytes, cert, private_key) -> bytes:
@@ -123,9 +131,9 @@ def encrypt_smime(data: bytes, recipients: tuple[CertificateInfo, ...]) -> bytes
     builder = pkcs7.PKCS7EnvelopeBuilder().set_data(data)
     seen = set()
     for info in recipients:
-        validate_recipient(info)
+        cert = validate_recipient(info)
         if info.fingerprint not in seen:
-            builder = builder.add_recipient(x509.load_der_x509_certificate(info.certificate_der))
+            builder = builder.add_recipient(cert)
             seen.add(info.fingerprint)
     try:
         return builder.encrypt(serialization.Encoding.SMIME, [pkcs7.PKCS7Options.Binary])
@@ -145,9 +153,9 @@ def encrypt_envelope_der(data: bytes, recipients: tuple[CertificateInfo, ...]) -
     builder = pkcs7.PKCS7EnvelopeBuilder().set_data(data).set_content_encryption_algorithm(algorithms.AES256)
     seen = set()
     for info in recipients:
-        validate_recipient(info)
+        cert = validate_recipient(info)
         if info.fingerprint not in seen:
-            builder = builder.add_recipient(x509.load_der_x509_certificate(info.certificate_der))
+            builder = builder.add_recipient(cert)
             seen.add(info.fingerprint)
     try:
         return builder.encrypt(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
