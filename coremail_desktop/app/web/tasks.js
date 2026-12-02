@@ -444,6 +444,11 @@ async function infoDialog(opts) {  // promptDialog with nothing to confirm: its 
   try { return await promptDialog(opts); } finally { button.textContent = '取消'; }
 }
 
+// promptDialog submit: a missing required field shows in the dialog and keeps what was typed, instead of closing first.
+const tkCheck = (rule) => (v) => { const message = rule(v); if (message) throw { message }; };
+const tkBlockerMissing = (v, was = '') => v.status === '受阻' && was !== '受阻' && !tkText(v.blockers).trim();
+const TK_BLOCKER_MSG = '改为「受阻」时请填写阻塞与依赖。';
+
 async function runChange(call) {
   try { afterSave(await call()); return true; } catch (err) { fail(err); if (err.code === 'TASK_CONFLICT') loadTasks(); return false; }
 }
@@ -456,9 +461,9 @@ async function taskAction(act) {
         ${tkRow('进展', '<textarea data-f="text" rows="4" spellcheck="false" placeholder="这次确认的结果或问题"></textarea>')}
         <label class="check"><input type="checkbox" id="tk-as-latest" checked> 同时作为「最新进展」</label>
         ${archived ? '' : tkRow('状态', tkInput('status', t.status)) + tkRow('下一步', tkInput('next', t.next)) + tkRow('阻塞与依赖', tkInput('blockers', t.blockers))}</div>`,
-      collect: () => ({ ...tkCollect($('#prompt')), latest: $('#tk-as-latest').checked }) });
+      collect: () => ({ ...tkCollect($('#prompt')), latest: $('#tk-as-latest').checked }),
+      submit: tkCheck((x) => (!x.text.trim() ? '请填写进展。' : tkBlockerMissing(x, t.status) ? TK_BLOCKER_MSG : '')) });
     if (!v) return;
-    if (!v.text.trim()) { toast('请填写进展', { error: true }); return; }
     const on = v.date || tkToday(), line = `${on}：${v.text.trim()}`;
     const fields = {};
     for (const k of ['status', 'next', 'blockers']) if (k in v && v[k] !== tkText(t[k])) fields[k] = v[k];
@@ -474,7 +479,8 @@ async function taskAction(act) {
       body: `<div class="tk-form wide">${keys.map((k) => tkRow(TK_LABEL[k], tkInput(k, t[k], { archived }),
         k === 'history' ? '只应在末尾追加；改动原有文字视为更正，需要填写依据' : '')).join('')}
         ${tkRow('依据', '<input data-f="note" type="text" spellcheck="false" placeholder="这次修改的依据（选填；更正历史时必填）">')}</div>`,
-      collect: () => tkCollect($('#prompt')) });
+      collect: () => tkCollect($('#prompt')),
+      submit: tkCheck((x) => ('content' in x && !x.content.trim() ? '请填写任务内容。' : tkBlockerMissing(x, t.status) ? TK_BLOCKER_MSG : '')) });
     if (!v) return;
     const note = v.note; delete v.note;
     const fields = Object.fromEntries(Object.entries(v).filter(([k, x]) => x !== tkText(t[k])));
@@ -497,9 +503,8 @@ async function taskAction(act) {
     const v = await promptDialog({ title: `取消任务 · #${id}`, okText: '检查修改', text: '取消后归档到「已取消任务」，编号和历史保留。',
       body: `<div class="tk-form">${tkRow('原因', '<input data-f="reason" type="text" spellcheck="false" placeholder="取消、移交或不再负责的原因（必填）">')}
         ${tkRow('取消日期', '<input data-f="date" type="date">', '选填；不填则结束日期保持原样')}</div>`,
-      collect: () => tkCollect($('#prompt')) });
+      collect: () => tkCollect($('#prompt')), submit: tkCheck((x) => (!x.reason.trim() ? '请填写原因。' : '')) });
     if (!v) return;
-    if (!v.reason.trim()) { toast('请填写原因', { error: true }); return; }
     const on = v.date || tkToday(), line = `${on}：已取消：${v.reason.trim()}`;
     const changes = { status: [t.status, '已取消'], updated: [t.updated, on], history: [t.history, t.history ? `${t.history}\n${line}` : line] };
     if (v.date) changes.end = [t.end, v.date];
@@ -508,9 +513,9 @@ async function taskAction(act) {
   } else if (act === 'reopen') {
     const v = await promptDialog({ title: `重新打开 · #${id}`, okText: '检查修改', text: '任务回到「未完成任务」，编号和历史保留，结束日期清空。',
       body: `<div class="tk-form">${tkRow('状态', tkInput('status', '进行中'))}${tkRow('原因', '<input data-f="reason" type="text" spellcheck="false" placeholder="选填">')}</div>`,
-      collect: () => tkCollect($('#prompt')) });
+      collect: () => tkCollect($('#prompt')),
+      submit: tkCheck((x) => (x.status === '受阻' && !tkText(t.blockers).trim() ? '改为「受阻」前，请先在「编辑」中填写阻塞与依赖。' : '')) });
     if (!v) return;
-    if (v.status === '受阻' && !tkText(t.blockers).trim()) { toast('改为「受阻」前，请先在「编辑」中填写阻塞与依赖', { error: true }); return; }
     const line = `${tkToday()}：重新打开${v.reason.trim() ? '：' + v.reason.trim() : '。'}`;
     if (!(await confirmChanges(`重新打开 · #${id}`, { status: [t.status, v.status], end: [t.end, ''],
       history: [t.history, t.history ? `${t.history}\n${line}` : line] }))) return;
@@ -522,9 +527,9 @@ $('#tk-new').onclick = async () => {
   const keys = ['system', 'content', 'priority', 'status', 'owner', 'start', 'due', 'blockers', 'next', 'acceptance'];
   const v = await promptDialog({ title: '新建任务', okText: '检查', text: '编号自动取最大编号加一。只填写确实知道的内容；不知道的留空，不会自动补。',
     body: `<div class="tk-form wide">${keys.map((k) => tkRow(TK_LABEL[k], tkInput(k, k === 'owner' ? '用户本人' : k === 'status' ? '未开始' : ''))).join('')}</div>`,
-    collect: () => tkCollect($('#prompt')) });
+    collect: () => tkCollect($('#prompt')),
+    submit: tkCheck((x) => (!x.content.trim() ? '请填写任务内容。' : tkBlockerMissing(x) ? TK_BLOCKER_MSG : '')) });
   if (!v) return;
-  if (!v.content.trim()) { toast('请填写任务内容', { error: true }); return; }
   const changes = Object.fromEntries(Object.entries(v).filter(([, x]) => x).map(([k, x]) => [k, ['', x]]));
   changes.updated = ['', tkToday()];
   if (!(await confirmChanges('新建任务', changes))) return;
