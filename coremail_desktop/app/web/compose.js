@@ -48,7 +48,7 @@ function sendOutcome(res, meta = {}) {
     if (res.scheduledAt) refreshScheduled();
     refreshDraftCount();
     const f = folderById(S.folderId);
-    if (!S.local && !S.search && f && (f.role === 'sent' || (res.serverDraft && f.role === 'drafts'))) loadList(true);
+    if (!S.local && !S.search && f && (f.role === 'sent' || ((res.serverDraft || res.scheduledAt) && f.role === 'drafts'))) loadList(true);
   } else if (res.state === 'Queued') {
     toast('网络不可用：邮件已放入发件箱，恢复连接后自动发送。', { ms: 7000, action: { label: '查看发件箱', run: () => $('#nav-outbox').click() } });
   } else if (res.state === 'Unknown') {
@@ -169,7 +169,8 @@ async function editServerDraft(mid) {
 // After a server save the draft has a new id there: refresh the folder if it is shown.
 function serverDraftSaved() { if (inDraftsFolder()) loadList(true); }
 function composerOpened(draft) {
-  if (draft.serverDraftId) $('#cmp-status').textContent = '正在编辑服务器草稿 · Ctrl+S 保存到草稿箱';
+  if (draft.fromScheduled) $('#cmp-status').textContent = '已取消原定时 · 修改内容或时间后请重新点击「定时发送」';
+  else if (draft.serverDraftId) $('#cmp-status').textContent = '正在编辑服务器草稿 · Ctrl+S 保存到草稿箱';
   if (draft.encryptedOriginal) toast('原邮件是加密邮件：附件是加密原件，收件人需要能解密它的证书才能打开。', { ms: 9000 });
 }
 

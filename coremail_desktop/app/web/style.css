@@ -337,8 +337,8 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .r-sec-ic { display: inline-flex; cursor: help; }
 .r-sec-ic svg { width: 16px; height: 16px; }
 .r-sec-ic.ok { color: var(--ok); }
-.banner { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--warn-line); font-size: var(--fs-sm); }
-.banner .btn { height: 28px; padding: 0 10px; font-size: var(--fs-sm); }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--warn-bg); border: 1px solid var(--warn-line); font-size: var(--fs-sm); }
+.banner .btn { height: 28px; padding: 0 10px; font-size: var(--fs-sm); flex: none; white-space: nowrap; }
 .banner.info { background: var(--accent-soft); border-color: transparent; }
 .banner.ok { background: var(--ok-bg); border-color: var(--ok-line); }
 .banner.bad { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
@@ -1150,6 +1150,16 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tk-targets .btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 #prompt .tk-targets input[type=text] { width: 90px; flex: none; height: 26px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; background: var(--panel); }
 .tk-questions textarea { width: 100%; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--panel); resize: vertical; }
+.tk-plan-note { margin: 6px 0 8px; font-size: var(--fs-xs); color: var(--muted); }
+.tk-plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-top: 8px; }
+.tk-plan-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.tk-plan-field.full, .tk-plan-check.full { grid-column: 1 / -1; }
+.tk-plan-field > span { font-size: var(--fs-xs); color: var(--text-2); }
+#prompt .tk-plan-field input[type=text], #prompt .tk-plan-field select { height: 32px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; background: var(--panel); width: 100%; }
+#prompt .tk-plan-field input[type=date] { height: 32px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; background: var(--panel); width: 100%; }
+:root[data-theme="dark"] #prompt .tk-plan-field input[type=date] { color-scheme: dark; }
+#prompt .tk-plan-field textarea { width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; background: var(--panel); line-height: 1.45; resize: vertical; }
+.tk-plan-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 
 /* 任务中心 · 事件演进图 */
 .tk-story { position: relative; padding: 4px 0 8px; }
@@ -1533,3 +1543,54 @@ details > summary { transition: color var(--t-fast) var(--ease); }
   .weekly-grid-head { display: none; }
   .weekly-slot-label { display: block; color: var(--text-2); font-size: var(--fs-sm); }
 }
+
+/* 功能使用周报与软隐藏（H3） */
+.usage-box { margin-top: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); padding: 10px 14px; }
+.usage-box > summary { cursor: pointer; font-weight: 600; color: var(--text); user-select: none; }
+.usage-body { margin-top: 10px; display: grid; gap: 10px; }
+.usage-ai-bar { padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); }
+.usage-ai-title { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin-bottom: 4px; }
+.usage-ai-grid { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--fs-xs); color: var(--text-2); }
+.usage-head-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.usage-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.usage-tabs .btn.on { background: var(--accent-soft); color: var(--accent-2); font-weight: 600; }
+.usage-list { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; padding-right: 2px; }
+.usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); }
+.usage-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.usage-group { font-size: var(--fs-xs); color: var(--muted); }
+.usage-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); }
+.usage-badge.high { color: var(--ok-strong, #15803d); background: var(--ok-bg, #dcfce7); border-color: transparent; }
+.usage-badge.cand-tag, .usage-badge.hidden-tag { color: var(--warn-strong, #b45309); background: var(--warn-bg, #fef3c7); border-color: transparent; }
+.usage-nums { white-space: nowrap; }
+.usage-exempt { margin: 2px 0 0; }
+
+/* 试隐藏开关：保留数据，隐藏入口并停用非核心增强 */
+html.feat-hide-mail-threads #btn-threads { display: none !important; }
+html.feat-hide-mail-adv_search #btn-search-filters,
+html.feat-hide-mail-adv_search #search-panel { display: none !important; }
+html.feat-hide-mail-shared #shared-section { display: none !important; }
+html.feat-hide-mail-scheduled #nav-scheduled,
+html.feat-hide-mail-scheduled #cmp-schedule,
+html.feat-hide-mail-scheduled #cmp-send-more,
+html.feat-hide-mail-scheduled .sched-only { display: none !important; }
+html.feat-hide-mail-groups #cmp-groups { display: none !important; }
+html.feat-hide-compose-tables #cmp-table,
+html.feat-hide-compose-tables #pref-tb-theme,
+html.feat-hide-compose-tables #pref-tb-head,
+html.feat-hide-compose-tables #pref-tb-date { display: none !important; }
+html.feat-hide-compose-ai_write #cmp-ai { display: none !important; }
+html.feat-hide-compose-ai_reply [data-act="aireply"] { display: none !important; }
+html.feat-hide-ai-summary [data-act="summarize"] { display: none !important; }
+html.feat-hide-ai-about #st-nav [data-tab="me"] { display: none !important; }
+html.feat-hide-ai-notes [data-me-tab="notes"],
+html.feat-hide-ai-notes #nt-pane { display: none !important; }
+html.feat-hide-ask-chat #btn-ask,
+html.feat-hide-ask-chat [data-act="ask"],
+html.feat-hide-ask-chat #tk-ask { display: none !important; }
+html.feat-hide-tasks-core #nav-tasks,
+html.feat-hide-tasks-core #st-nav [data-tab="tasks"] { display: none !important; }
+html.feat-hide-weekly-plan #tk-report { display: none !important; }
+html.feat-hide-tools-archive #nav-archive,
+html.feat-hide-tools-archive #st-nav [data-tab="archive"] { display: none !important; }
+html.feat-hide-tools-contacts #nav-contacts { display: none !important; }
+

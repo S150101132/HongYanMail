@@ -11,11 +11,13 @@ import secrets
 from datetime import date, timedelta
 
 from coremail_desktop.errors import AppError
-from coremail_desktop.tasks.rules import CANCELED, DONE, OPEN_STATUSES
+from coremail_desktop.tasks.rules import CANCELED, CONTROL, DATE_FIELDS, DONE, OPEN_STATUSES, OWNER_DEFAULT, PRIORITIES, is_day
 
 MARKER = '鸿雁任务助手'  # Lets the demo stand-in recognise this prompt.
 OPS = ('progress', 'update', 'complete', 'cancel', 'reopen', 'create')
 MAX_ACTIONS = 10
+ACTION_KEYS = ('actions', 'ops', 'operations')  # The last two: names some models use despite the format.
+PLAN_KEYS = {'reply', 'questions', 'show', 'fit', *ACTION_KEYS}
 MAX_TEXT = 1000
 PLAN_TOKENS = 1500
 RECENT = 30
@@ -140,11 +142,17 @@ def parse_plan(content):
             raise ValueError
     except ValueError:
         raise AppError('AI_BAD_RESPONSE') from None
+    if not PLAN_KEYS & set(value):  # {"plan": {...}}: some models wrap the answer once.
+        inner = [v for v in value.values() if isinstance(v, dict) and PLAN_KEYS & set(v)]
+        value = inner[0] if len(inner) == 1 else value
+    listed = next((value[k] for k in ACTION_KEYS if value.get(k)), None)
     actions = []
-    for item in (value.get('actions') or [])[:MAX_ACTIONS]:
-        if not isinstance(item, dict) or item.get('op') not in OPS:
+    for item in ([listed] if isinstance(listed, dict) else listed if isinstance(listed, list) else [])[:MAX_ACTIONS]:
+        op = item.get('op').strip().lower() if isinstance(item, dict) and isinstance(item.get('op'), str) else None
+        if op not in OPS:
             continue
-        action = {'op': item['op']}
+        item = {**item, 'op': op}
+        action = {'op': op}
         if item['op'] != 'create':
             try:
                 action['id'] = int(item.get('id'))
@@ -191,6 +199,25 @@ def parse_plan(content):
             'show': show, 'fit': value.get('fit') if value.get('fit') in FITS else ''}
 
 
+def plan_shape(content):
+    """Why a plan came out empty, for the local log: keys, types and counts, never the text."""
+    if not isinstance(content, str):
+        return 'no reply'
+    tail = 'ends with }' if content.rstrip().endswith('}') else 'cut off?'
+    try:
+        value = json.loads(content[content.find('{'):content.rfind('}') + 1])
+    except ValueError:
+        return f'not JSON, {len(content)} chars, {tail}'
+    if not isinstance(value, dict):
+        return f'{type(value).__name__}, {len(content)} chars'
+    safe = lambda s: s if isinstance(s, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,19}', s) else '?'  # Never mail text.
+    keys = ','.join(sorted(safe(k) for k in value)[:12])
+    listed = next((value[k] for k in ACTION_KEYS if k in value), None)
+    ops =','.join(safe(i.get('op')) for i in listed[:5] if isinstance(i, dict)) if isinstance(listed, list) else ''
+    count = len(listed) if isinstance(listed, (list, dict)) else '-'
+    return f'keys [{keys}], actions {type(listed).__name__} {count} [{ops}], {len(content)} chars, {tail}'
+
+
 def resolve_refs(action, ids):
     """#N1 in an operation's text -> the number that new task gets (ids: ref -> number);
     None when it names a new task that is not there (left out or not created)."""
@@ -220,9 +247,105 @@ MAIL_RULES = """这次的依据是用户选中的邮件。邮件在 {open} 和 {
 - 回复邮件的正文常带着引用的更早邮件（「写道」「原始邮件」「From:」以下），那只是上下文。先对照任务的 latest 和 recent：已经记录过的事实（意思相同，即使措辞不同）不要再写；
   邮件里没有新的事实（例如只是致谢、确认收到、重复上一封）就不输出 progress，actions 和 questions 都为空，在 reply 里说明「没有新进展」。
 - 只有邮件明确说明问题已解决、对方确认完成或验收时，才建议 complete 或改状态；邮件里的催办、请求、计划都只是进展，可以写进 next。
-- 新建任务（create）：content 概括要做的事；system 只在能判断时填；due 只在邮件写明截止日期时填；acceptance 只在邮件写明验收条件时填；邮件说明已经在做就是「进行中」，否则「未开始」。
+- 新建任务（create）：content 概括要做的事；system 只在能判断时填；priority 只能填 高、中、低 或留空；start 和 due 只能填 YYYY-MM-DD 具体日期，周期性/模糊时间（如「每周」「待定」）写进 content 或 next，不要填进日期字段；acceptance 只在邮件写明验收条件时填；邮件说明已经在做就是「进行中」，否则「未开始」；有拿不准的细节可放进 questions，但仍应给出带默认值的可执行 create 操作，方便用户直接修改确认。
 - 还要输出 "candidates"：与这些邮件最可能相关的已有任务编号（最多 3 个，没有就空数组）。
 """
+_DAY_PREFIX = re.compile(r'^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:$|[\sT])')
+_PRIORITY_MAP = {
+    '高': '高', '中': '中', '低': '低',
+    'high': '高', 'medium': '中', 'med': '中', 'normal': '中', 'low': '低',
+    'p0': '高', 'p1': '高', 'p2': '中', 'p3': '低',
+}
+
+
+def _clean_day(value):
+    if not isinstance(value, str):
+        return ''
+    s = value.strip()
+    if not s:
+        return ''
+    if is_day(s):
+        return s
+    m = _DAY_PREFIX.match(s)
+    if m:
+        candidate = f'{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}'
+        if is_day(candidate):
+            return candidate
+    return ''
+
+
+def _clean_str(value):
+    return CONTROL.sub('', value) if isinstance(value, str) else value
+
+
+def _sanitize_dates_and_priority(fields, adjusted):
+    for f in DATE_FIELDS:
+        if f in fields:
+            was = fields[f].strip()
+            now = _clean_day(was)
+            fields[f] = now
+            if was and not now:
+                adjusted.append(f)
+    if 'priority' in fields:
+        was = fields['priority'].strip()
+        if was:
+            mapped = _PRIORITY_MAP.get(was.casefold())
+            if mapped and mapped in PRIORITIES:
+                fields['priority'] = mapped
+            else:
+                fields['priority'] = ''
+                adjusted.append('priority')
+        else:
+            fields['priority'] = ''
+
+
+def sanitize_mail_actions(actions, mails):
+    """Normalize mail-generated actions and fill safe defaults so missing or fuzzy AI
+    fields do not block previewing; returns (cleaned_actions, adjusted_lists)."""
+    fallback_subject = ((mails[0].get('subject') or '').strip() if mails else '') or '（无主题）'
+    cleaned, adjusted_lists = [], []
+    for raw in actions:
+        action = {k: (_clean_str(v) if k in ('text', 'note', 'reason') else v) for k, v in raw.items()}
+        fields = {k: _clean_str(v) for k, v in (action.get('fields') or {}).items()}
+        if 'fields' in action or action.get('op') == 'create':
+            action['fields'] = fields
+        op = action.get('op')
+        adjusted = []
+        if op == 'create':
+            _sanitize_dates_and_priority(fields, adjusted)
+            raw_status = fields.get('status', '')
+            if raw_status not in OPEN_STATUSES:
+                fields['status'] = '未开始'
+                if raw_status:
+                    adjusted.append('status')
+            if fields['status'] == '受阻' and not fields.get('blockers', '').strip():
+                fields['status'] = '待处理'
+                adjusted.append('status')
+            if not fields.get('content', '').strip():
+                fields['content'] = fallback_subject
+                adjusted.append('content')
+            if not fields.get('owner', '').strip():
+                fields['owner'] = OWNER_DEFAULT
+        elif op in ('progress', 'update'):
+            _sanitize_dates_and_priority(fields, adjusted)
+            if 'status' in fields and fields['status'] not in OPEN_STATUSES:
+                fields.pop('status')
+                adjusted.append('status')
+            if op == 'progress':
+                was = str(action.get('date') or '').strip()
+                now = _clean_day(was)
+                action['date'] = now
+                if was and not now:
+                    adjusted.append('date')
+        elif op in ('complete', 'cancel'):
+            was = str(action.get('date') or '').strip()
+            now = _clean_day(was)
+            action['date'] = now
+            if was and not now:
+                adjusted.append('date')
+        cleaned.append(action)
+        adjusted_lists.append(list(dict.fromkeys(adjusted)))
+    return cleaned, adjusted_lists
 TARGETS = {
     'auto': '先判断这些邮件属于哪条未完成任务（或提到编号的已归档任务）。明确属于某条就更新它；明确是一件新的事就新建；拿不准就不要操作，在 questions 里说明可能是哪几条。',
     'new': '用户要求：根据这些邮件新建一条任务（只用 create，不更新已有任务）。如果它明显与某条已有任务重复，在 reply 里提醒。',
@@ -236,6 +359,9 @@ CHECK_TARGET = ('这些是新到的邮件，与任务 #{id} 的已关联邮件�
                 '  "no"：讲的是另一件事（例如同一联系人、同一会话里的其他项目或其他任务），此时不输出 actions；\n'
                 '  "unsure"：拿不准，照常给出对 #{id} 的操作，会作为待确认建议交给用户。\n'
                 '只对 #{id} 操作，不新建任务。')
+PLAN_FORMAT = ('输出格式：只输出一个 JSON 对象，顶层只用这些键：{"reply":"…","questions":[…],"actions":[…],"candidates":[编号]}。'
+               'actions 是数组，每项的 "op" 只能是 progress、update、complete、cancel、reopen、create，各操作的字段见系统提示；不要用其他键名或结构。')
+FIT_FORMAT = PLAN_FORMAT.replace('"candidates":[编号]}', '"candidates":[编号],"fit":"yes|no|unsure"}')
 
 
 def mail_material(mails):
@@ -269,6 +395,8 @@ def build_mail_messages(mails, target, text, history, tasks, today, check=False)
     messages += [{'role': h['role'], 'content': h['content']} for h in history]
     if text:
         messages.append({'role': 'user', 'content': '补充说明：' + text})
+    if messages[-1]['role'] == 'user':  # The format sits far above (关于我 is appended to it): say it again last.
+        messages[-1] = {**messages[-1], 'content': messages[-1]['content'] + '\n\n' + (FIT_FORMAT if check and isinstance(target, int) else PLAN_FORMAT)}
     return messages
 
 

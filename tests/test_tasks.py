@@ -499,6 +499,104 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([l['mid'] for l in detail['links']], ['demo1'])
         self.assertEqual(self.backend.tasks_mail_index(), {'demo1': [302]})
 
+    def test_an_empty_or_wrapped_mail_plan_is_retried_or_unwrapped(self):
+        self.backend.login('https://demo.invalid/coremail/', 'demo@example.invalid', 'demo', True)
+        self.backend.open_message('demo1', mark_read=False)
+        create = {'op': 'Create', 'fields': {'content': '每周出控制中心工单报表'}}
+        self.reply = {'plan': {'reply': '新建', 'questions': [], 'actions': create}}  # Wrapped, one action not in a list, op cased.
+        plan = self.backend.tasks_from_mail(['demo1'], target='new')
+        self.assertEqual((len(self.seen), [a['op'] for a in plan['actions']]), (1, ['create']))
+        self.assertTrue(plan['preview'][0]['changes'])
+        self.seen.clear()
+        self.reply = {'reply': '', 'questions': [], 'actions': []}  # Nothing to do, say or ask: asked twice, then shown.
+        plan = self.backend.tasks_from_mail(['demo1'], target='new')
+        self.assertEqual((len(self.seen), plan['actions'], plan['preview']), (2, [], []))
+        log = (self.backend.data_dir / 'task-plan-errors.log').read_text(encoding='utf-8')
+        self.assertIn('new #2: keys [actions,questions,reply], actions list 0 []', log)
+        self.assertIn('顶层只用这些键', self.seen[0][-1]['content'])  # The format again, in the last message.
+        self.seen.clear()
+        self.reply = {'ops': [create]}  # A key some models use instead of "actions".
+        self.assertEqual([a['op'] for a in self.backend.tasks_from_mail(['demo1'], target='new')['actions']], ['create'])
+        from coremail_desktop.tasks import assistant
+        self.assertEqual(assistant.plan_shape('{"a": 1'), 'not JSON, 7 chars, cut off?')
+        self.assertTrue(assistant.plan_shape('{"x@y.com 主题": [], "ops": [{"op": "新建 a@b"}]}').startswith('keys [?,ops], actions list 1 [?]'))
+
+    def test_mail_create_invalid_fields_get_defaults_instead_of_failing(self):
+        self.backend.login('https://demo.invalid/coremail/', 'demo@example.invalid', 'demo', True)
+        mail = self.backend.open_message('demo1', mark_read=False)
+        self.reply = {
+            'reply': '已生成 BI 任务',
+            'questions': ['是否由他人主导？'],
+            'candidates': [],
+            'actions': [{'op': 'create', 'fields': {
+                'system': 'BI',
+                'content': '',
+                'priority': '待确认',
+                'status': '新建',
+                'owner': '',
+                'start': '2026-12-02 08:58',
+                'due': '每周',
+            }}],
+        }
+        plan = self.backend.tasks_from_mail(['demo1'], target='new')
+        self.assertIsNone(plan['preview'][0].get('error'))
+        fields = plan['actions'][0]['fields']
+        self.assertEqual(fields['start'], '2026-12-02')
+        self.assertEqual(fields['due'], '')
+        self.assertEqual(fields['priority'], '')
+        self.assertEqual(fields['status'], '未开始')
+        self.assertEqual(fields['owner'], '用户本人')
+        self.assertEqual(fields['content'], mail['subject'])
+        self.assertEqual(set(plan['preview'][0]['defaults']), {'due', 'priority', 'status', 'content'})
+        result = self.backend.tasks_command_run(plan['actions'], mail['subject'])
+        self.assertEqual(len(result['ids']), 1)
+        self.assertEqual([l['mid'] for l in self.backend.task_get(result['ids'][0])['links']], ['demo1'])
+
+    def test_mail_create_blocked_without_blocker_and_priority_aliases(self):
+        self.backend.login('https://demo.invalid/coremail/', 'demo@example.invalid', 'demo', True)
+        mail = self.backend.open_message('demo1', mark_read=False)
+        self.reply = {
+            'reply': '新建任务',
+            'questions': [],
+            'candidates': [],
+            'actions': [{'op': 'create', 'fields': {
+                'system': 'BI',
+                'content': 'Control Centers Report',
+                'priority': 'High',
+                'status': '受阻',
+                'blockers': '',
+                'due': '2026/12/5',
+            }}],
+        }
+        plan = self.backend.tasks_from_mail(['demo1'], target='new')
+        self.assertIsNone(plan['preview'][0].get('error'))
+        fields = plan['actions'][0]['fields']
+        self.assertEqual(fields['priority'], '高')
+        self.assertEqual(fields['status'], '待处理')
+        self.assertEqual(fields['due'], '2026-12-05')
+        self.assertEqual(plan['preview'][0]['defaults'], ['status'])
+        result = self.backend.tasks_command_run(plan['actions'], mail['subject'])
+        self.assertEqual(len(result['ids']), 1)
+
+    def test_mail_progress_bad_date_falls_back_to_mail_date(self):
+        self.backend.login('https://demo.invalid/coremail/', 'demo@example.invalid', 'demo', True)
+        mail = self.backend.open_message('demo1', mark_read=False)
+        self.reply = {
+            'reply': '更新 302',
+            'questions': [],
+            'candidates': [302],
+            'actions': [{'op': 'progress', 'id': 302, 'text': '已提交报表需求', 'date': '下周',
+                         'fields': {'status': '已归档', 'next': '跟进'}}],
+        }
+        plan = self.backend.tasks_from_mail(['demo1'], target=302)
+        self.assertIsNone(plan['preview'][0].get('error'))
+        action = plan['actions'][0]
+        self.assertRegex(action['date'], r'^\d{4}-\d{2}-\d{2}$')
+        self.assertEqual(action['fields'], {'next': '跟进'})
+        self.assertEqual(set(plan['preview'][0]['defaults']), {'status', 'date'})
+        result = self.backend.tasks_command_run(plan['actions'], mail['subject'])
+        self.assertEqual(result['ids'], [302])
+
     def test_new_mail_in_a_linked_conversation_is_flagged(self):
         self.backend.login('https://demo.invalid/coremail/', 'demo@example.invalid', 'demo', True)
         mail = self.backend.open_message('demo1', mark_read=False)

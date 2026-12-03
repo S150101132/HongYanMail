@@ -276,6 +276,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 
 // ---------------------------------------------------------------- login
 async function showLogin(message) {
+  clearTimeout(schedTimer); schedIds = new Set();
   $('#app').classList.add('hidden');
   $('#composer').classList.add('hidden');
   $('#login').classList.remove('hidden');
@@ -320,6 +321,7 @@ ${profile.account}
   api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(fail);
   loadShared();
   api('startSync', { seconds: S.prefs.pollSeconds });
+  if (window.HY_USAGE) HY_USAGE.load();
   refreshDraftCount();
   refreshOutbox();
   setTimeout(refreshScheduled, 1500);
@@ -388,6 +390,9 @@ on('mailChanged', (v) => {
     const name = v.deleted ? '已删除' : (folderById(v.to) || {}).name || '文件夹';
     toast(`已移到「${name}」`, { ms: 8000, action: v.from ? { label: '撤销', run: () => moveMessage(v.id, v.from, true) } : null });
     api('folders', { refresh: false }).then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
+  } else if (v.kind === 'scheduled') {
+    refreshScheduled();
+    if (!S.local && !S.search && inDraftsFolder()) loadList(true);
   }
 });
 
@@ -705,7 +710,7 @@ function rowHtml(r, item = { ids: [r.id], rows: [r] }) {
   const marks = (any('attached') ? iconHtml('clip') : '') + (any('flagged') ? iconHtml('star', 'star') : '') +
     (r.flags.encrypted ? iconHtml('lock') : '') + (r.flags.replied ? iconHtml('reply') : '');
   const role = (folderById(r.fid) || {}).role;
-  const badge = r.flags.scheduleDelivery ? `<span class="row-badge" title="定时发送">${r.scheduleAt ? '定时 ' + esc(scheduleText(r.scheduleAt)) : '定时'}</span>`
+  const badge = schedPending(r) ? `<span class="row-badge" title="定时发送">${r.scheduleAt ? '定时 ' + esc(scheduleText(r.scheduleAt)) : '定时'}</span>`
     : role === 'sent' && r.flags.rcptRead ? '<span class="row-badge" title="收件人已阅读（服务器投递记录）">已读</span>' : '';
   const unread = item.rows.some((x) => !x.flags.read);
   const uc = (window.UC && UC.row(r)) || {};  // 理解层 (understand.js): the 要点, a mark, a due date.
@@ -793,7 +798,11 @@ $('#mail-list').addEventListener('click', (e) => {
 });
 $('#mail-list').addEventListener('dblclick', (e) => {
   if (e.target.closest('[data-twisty]')) return;
-  if (e.target.closest('.row') && !S.local) (inDraftsFolder() ? editServerDraft(S.selected) : popOut(S.selected));
+  const row = e.target.closest('.row');
+  if (!row || S.local === 'drafts' || S.local === 'outbox') return;
+  const r = rowOf(row.dataset.id);
+  if (r && r.flags && schedPending(r)) { editScheduled(r.id); return; }
+  if (!S.local) (inDraftsFolder() ? editServerDraft(S.selected) : popOut(S.selected));
 });
 $('#mail-list').addEventListener('dragstart', (e) => {
   const row = e.target.closest('.row'); if (!row || S.local) return;
@@ -833,6 +842,11 @@ $('#mail-list').addEventListener('contextmenu', (e) => {
     { label: '转发', icon: 'forward', run: () => startCompose('forward', r.id) },
     { label: '作为附件转发', icon: 'clip', run: () => startCompose('forward_attach', r.id) },
     ...(inDraftsFolder() && !r.flags.scheduleDelivery ? [{ label: '继续编辑草稿', icon: 'pen', run: () => editServerDraft(r.id) }] : []),
+    ...(schedPending(r) ? [
+      { label: '重新编辑定时邮件…', icon: 'pen', run: () => editScheduled(r.id) },
+      { label: '修改发送时间…', icon: 'clock', run: () => rescheduleMessage(r) },
+      { label: '取消定时发送', icon: 'clock', run: () => unscheduleMessage(r) },
+    ] : []),
     '-',
     { label: r.flags.read ? '标为未读' : '标为已读', icon: 'mail', run: () => setFlags(r.id, { read: !r.flags.read }), write: true },
     { label: r.flags.flagged ? '取消星标' : '添加星标', icon: 'star', run: () => setFlags(r.id, { flagged: !r.flags.flagged }), write: true },
@@ -1033,7 +1047,7 @@ function renderMessage(m) {
   // Banners
   const banners = [];
   if (box) banners.push(`<div class="banner info"><i data-icon="shared"></i><span>共享邮箱「${esc(box.name || box.email)}」${box.rw ? '' : ' · 只读'} · 回复${box.send ? '将以该邮箱身份发出' : '将以你自己的地址发出'}。</span></div>`);
-  if (m.scheduled) banners.push(`<div class="banner info"><i data-icon="clock"></i><span>这是一封定时邮件${m.scheduleAt ? `，将于 <b>${esc(scheduleText(m.scheduleAt))}</b> 由服务器发出` : '，到时间由服务器发出'}。</span><span class="spacer"></span><button class="btn ghost" data-act="unschedule">取消定时</button></div>`);
+  if (m.scheduled) banners.push(`<div class="banner info"><i data-icon="clock"></i><span>这是一封定时邮件${m.scheduleAt ? `，将于 <b>${esc(scheduleText(m.scheduleAt))}</b> 由服务器发出` : '，到时间由服务器发出'}。</span><span class="spacer"></span><button class="btn primary" data-act="edit_scheduled">重新编辑</button><button class="btn ghost" data-act="reschedule">修改时间</button><button class="btn ghost" data-act="unschedule">取消定时</button></div>`);
   if (m.imported) banners.push(m.archived ? '<div class="banner info"><i data-icon="archive"></i><span>这是官方客户端「本地存档」中的邮件（只读，只在这台电脑上，不在服务器上）。可以回复或转发。</span></div>'
     : '<div class="banner info"><i data-icon="open"></i><span>这是从本机 .eml 文件打开的邮件（只读，不在服务器上）。可以回复或转发。</span></div>');
   if (m.serverDraft) banners.push('<div class="banner info"><i data-icon="draft"></i><span>这是服务器草稿箱中的草稿（网页版、手机或其他客户端保存）。</span><span class="spacer"></span><button class="btn primary" id="b-edit-draft">继续编辑</button></div>');
@@ -1138,12 +1152,67 @@ async function recallMessage(m) {
   if (S.message === m) loadDeliveryStatus(m, true);
 }
 
-async function unscheduleMessage(m) {
+async function unscheduleMessage(target) {
   if (!(await confirmDialog('取消定时发送', '取消后这封邮件不会发出，会作为普通草稿保留在服务器草稿箱中。', '取消定时'))) return;
   try {
-    await api('unschedule', { mid: m.id });
+    const res = await api('unschedule', { mid: target.id });
+    const draftId = (res && res.draftId) || target.id;
     toast('已取消定时发送，邮件保留在草稿箱');
-    m.scheduled = false; renderMessage(m); loadList(true); refreshScheduled();
+    if (S.message && S.message.id === target.id) {
+      S.message.id = draftId; S.selected = draftId;
+      S.message.scheduled = false; S.message.scheduleAt = null; S.message.serverDraft = true;
+      renderMessage(S.message);
+    }
+    if (!S.local && !S.search) loadList(true);
+    refreshScheduled();
+    notifyMain({ kind: 'scheduled' });
+  } catch (err) { fail(err); }
+}
+
+async function editScheduled(mid) {
+  if (!(await confirmDialog('重新编辑定时邮件', '开始编辑会先取消当前的定时发送，转为草稿在写信窗口打开；修改内容或时间后，请重新点击「定时发送」。', '重新编辑'))) return;
+  try {
+    const draft = await api('editScheduled', { mid });
+    if (S.message && S.message.id === mid) {
+      S.message.scheduled = false; S.message.scheduleAt = null; S.message.serverDraft = true;
+      if (draft.serverDraftId) { S.message.id = draft.serverDraftId; S.selected = draft.serverDraftId; }
+      renderMessage(S.message);
+    }
+    refreshScheduled();
+    if (!S.local && !S.search) loadList(true);
+    notifyMain({ kind: 'scheduled' });
+    if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
+    openComposer(draft);
+    toast('已取消原定时，请在修改后重新点击「定时发送」');
+  } catch (err) { fail(err); }
+}
+
+async function rescheduleMessage(target) {
+  const value = await pickScheduleTime(target.scheduleAt, {
+    title: '修改定时发送时间', okText: '确定修改',
+    text: '选择新的发送时间。确认后会取消原定时并按新时间重新排程，邮件内容和收件人保持不变。',
+  });
+  if (value === null) return;
+  try {
+    const res = await api('reschedule', { mid: target.id, schedule_at: value });
+    if (res.state === 'Accepted') {
+      toast(`定时发送时间已修改为 ${scheduleText(res.scheduledAt)}`);
+      if (S.message && S.message.id === target.id) {
+        S.message.scheduleAt = res.scheduledAt;
+        if (res.newMid) { S.message.id = res.newMid; S.selected = res.newMid; }
+        renderMessage(S.message);
+      }
+    } else {
+      if (S.message && S.message.id === target.id) {
+        S.message.scheduled = false; S.message.scheduleAt = null; S.message.serverDraft = true;
+        if (res.draftId) { S.message.id = res.draftId; S.selected = res.draftId; }
+        renderMessage(S.message);
+      }
+      sendOutcome(res, { subject: target.subject });
+    }
+    refreshScheduled();
+    if (!S.local && !S.search) loadList(true);
+    notifyMain({ kind: 'scheduled' });
   } catch (err) { fail(err); }
 }
 
@@ -1165,7 +1234,9 @@ function externalLinks(doc) {
 function renderFlagButton() { $$('.reader-toolbar [data-act="flag"]').forEach((b) => b.classList.toggle('on', !!(S.message && S.message.flags.flagged))); }
 function renderBody(m) {
   MOTION.swap($('#r-frame'), { lift: 0, from: 0 });
-  const report = !m.html && monitorReport(m.subject, m.text);  // 服务器巡检邮件（H1，web/monitor.js）
+  const hideMon = window.HY_USAGE && HY_USAGE.isHidden('mail.monitor');
+  const report = !m.html && !hideMon && monitorReport(m.subject, m.text);  // 服务器巡检邮件（H1，web/monitor.js）
+  if (report && window.HY_USAGE) HY_USAGE.track('mail.monitor', true);
   if (m.html) writeFrame(m.html, { remote: S.allowRemote.has(m.id), paper: true });
   else if (report) writeFrame(report, {});
   else writeFrame(`<div style="white-space:pre-wrap">${linkify(m.text || '')}</div>`, {});
@@ -1250,7 +1321,8 @@ $('#reader-body').addEventListener('click', async (e) => {
     reply: () => startCompose('reply', m.id), reply_all: () => startCompose('reply_all', m.id), forward: () => startCompose('forward', m.id),
     delete: () => deleteMessage(m.id), move: () => pickFolder(m.id), unread: () => setFlags(m.id, { read: false }),
     flag: () => setFlags(m.id, { flagged: !m.flags.flagged }), find: openFind,
-    recall: () => recallMessage(m), status: () => loadDeliveryStatus(m, true), unschedule: () => unscheduleMessage(m),
+    recall: () => recallMessage(m), status: () => loadDeliveryStatus(m, true),
+    edit_scheduled: () => editScheduled(m.id), reschedule: () => rescheduleMessage(m), unschedule: () => unscheduleMessage(m),
     print: () => printMessage(m), more: () => moreMenu(b, m), summarize: () => aiMenu(b.offsetParent ? b : $('#reader-body [data-act="more"]'), m), aireply: () => replyAssist(m),
     ask: () => { const here = chatHere(); if (here) S.chat.attach = here.key; showAsk(); },
   }[b.dataset.act] || (() => {}))();
@@ -1558,9 +1630,29 @@ $('#nav-drafts').onclick = async () => {
   renderIcons(list);
 };
 // ---------------------------------------------------------------- scheduled mail (server drafts with a send time)
+// The server keeps scheduleDelivery on mail it has sent; only mail still in 草稿箱 waits to go out.
+function schedPending(r) {
+  return !!r.flags.scheduleDelivery && ((folderById(r.fid) || {}).role || (r.fid === '2' ? 'drafts' : '')) === 'drafts';
+}
+var schedTimer = null, schedIds = new Set();  // var: showLogin clears it.
+function armScheduled(rows) {  // From its send time, ask the server every 15 s until the mail has left 草稿箱 (up to 10 min late).
+  clearTimeout(schedTimer);
+  const now = Date.now(), live = rows.map((r) => r.scheduleAt).filter((at) => at && at > now - 600000);
+  if (!live.length) return;
+  const next = Math.min(...live);
+  schedTimer = setTimeout(refreshScheduled, Math.min(next > now ? next - now + 5000 : 15000, 2 ** 31 - 1));
+}
+function scheduledGone(rows) {  // Sent by the server: off the list, the reader's banner and the folder it sat in.
+  const ids = new Set(rows.map((r) => r.id)), gone = [...schedIds].filter((id) => !ids.has(id));
+  schedIds = ids;
+  if (!gone.length) return;
+  if (S.message && S.message.scheduled && gone.includes(S.message.id)) { S.message.scheduled = false; renderMessage(S.message); }
+  if (!S.local && !S.search && ['drafts', 'sent'].includes((folderById(S.folderId) || {}).role)) loadList(true);
+}
 async function refreshScheduled() {
   try {
     const res = await api('scheduled');
+    armScheduled(res.rows); scheduledGone(res.rows);
     $('#scheduled-count').textContent = res.rows.length || '';
     if (S.local === 'scheduled') { S.rows = res.rows; S.total = res.rows.length; S.more = false; renderList(); $('#list-sub').textContent = res.rows.length ? `${res.rows.length} 封等待发出` : ''; }
   } catch (e) { if (S.local === 'scheduled') $('#mail-list').innerHTML = `<div class="list-foot">${esc(e.message)}</div>`; }
@@ -1602,6 +1694,7 @@ async function startCompose(mode, mid, extra = {}, mids = null) {
 }
 
 function openComposer(draft) {
+  draft.fromScheduledEncrypt = !!(draft.fromScheduled && draft.encrypt === false);
   C.draft = draft; C.dirty = false; C.encrypt = draft.encrypt === true ? true : draft.encrypt === false ? false : null;
   C.sign = draft.sign === true ? true : draft.sign === false ? false : null;
   const box = $('#composer');
@@ -1684,17 +1777,18 @@ function renderEncrypt() {
   const external = allRecipients().filter((a) => !isInternal(a));
   $('#cmp-encrypt').classList.toggle('on', on);
   $('#cmp-encrypt span').textContent = on ? '加密发送' : '不加密';
-  $('#cmp-enc-hint').textContent = C.encrypt === null || C.encrypt === undefined
-    ? (on ? '收件人均为同事，自动加密' : external.length ? '含外部收件人，默认不加密' : '')
-    : '已手动' + (on ? '开启' : '关闭');
+  $('#cmp-enc-hint').textContent = C.draft.fromScheduledEncrypt ? '原定时邮件未加密'
+    : C.encrypt === null || C.encrypt === undefined
+      ? (on ? '收件人均为同事，自动加密' : external.length ? '含外部收件人，默认不加密' : '')
+      : '已手动' + (on ? '开启' : '关闭');
   const sign = signOn();
   $('#cmp-sign').classList.toggle('on', sign);
   $('#cmp-sign span').textContent = sign ? '签名' : '不签名';
 }
-$('#cmp-encrypt').onclick = () => { C.encrypt = !encryptOn(); C.dirty = true; renderEncrypt(); };
+$('#cmp-encrypt').onclick = () => { if (C.draft) C.draft.fromScheduledEncrypt = false; C.encrypt = !encryptOn(); C.dirty = true; renderEncrypt(); };
 // ---- signature: follows encryption unless toggled on its own
 function signOn() { return C.sign === null || C.sign === undefined ? encryptOn() : C.sign; }
-$('#cmp-sign').onclick = () => { C.sign = !signOn(); C.dirty = true; renderEncrypt(); };
+$('#cmp-sign').onclick = () => { if (C.draft) C.draft.fromScheduledEncrypt = false; C.sign = !signOn(); C.dirty = true; renderEncrypt(); };
 function commitInput(box, input) {
   const list = parseAddressList(input.value);
   for (const p of list) addChip(box, input, p);
@@ -1925,27 +2019,35 @@ function renderSchedule() {
   if (!btn.disabled) { btn.innerHTML = at ? '<i data-icon="clock"></i>定时发送' : '<i data-icon="send"></i>发送'; renderIcons(btn); }
   renderIcons(chip);
 }
-async function pickSchedule() {
+async function pickScheduleTime(initialMs, opts = {}) {
   const now = new Date();
   const at = (h, m, days = 0) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d; };
   const quick = [['1 小时后', new Date(Math.ceil((now.getTime() + 3600000) / 300000) * 300000)],
     ...(now.getHours() < 17 ? [['今天 18:00', at(18, 0)]] : []), ['明天 09:00', at(9, 0, 1)], ['明天 14:00', at(14, 0, 1)]];
-  const start = C.draft.scheduleAt ? new Date(C.draft.scheduleAt) : quick[0][1];
-  const value = await promptDialog({ title: '定时发送', okText: '确定',
-    text: '邮件会先保存在服务器的草稿箱，到时间由服务器发出；在此之前可以随时取消。' +
-      (encryptOn() ? '\n注意：这封邮件会加密，服务器不接受加密邮件定时发送——到发送时会请你选择立即加密发送，或关闭加密再定时。' : ''),
+  const start = initialMs && initialMs > now.getTime() + 120000 ? new Date(initialMs) : quick[0][1];
+  const value = await promptDialog({ title: opts.title || '定时发送', okText: opts.okText || '确定',
+    text: opts.text || ('邮件会先保存在服务器的草稿箱，到时间由服务器发出；在此之前可以随时取消。' +
+      (encryptOn() ? '\n注意：这封邮件会加密，服务器不接受加密邮件定时发送——到发送时会请你选择立即加密发送，或关闭加密再定时。' : '')),
     body: `<div class="sched-form"><div class="sched-quick">${quick.map(([label, d]) => `<button data-at="${d.getTime()}">${label}</button>`).join('')}</div>
       <input type="datetime-local" id="sched-at" value="${localInput(start)}" min="${localInput(now)}"></div>`,
     onOpen: (d) => $$('[data-at]', d).forEach((b) => (b.onclick = () => { $('#sched-at').value = localInput(new Date(+b.dataset.at)); })),
     collect: () => { const v = $('#sched-at').value; return v ? new Date(v).getTime() : NaN; } });
+  if (value === null) return null;
+  if (!(value > Date.now() + 120000)) { toast('定时发送时间至少要在 2 分钟之后', { error: true }); return null; }
+  if (value > Date.now() + 365 * 86400000) { toast('定时发送时间不能超过一年', { error: true }); return null; }
+  return value;
+}
+async function pickSchedule() {
+  const value = await pickScheduleTime(C.draft.scheduleAt);
   if (value === null) return;
-  if (!(value > Date.now() + 120000)) { toast('定时发送时间至少要在 2 分钟之后', { error: true }); return; }
-  if (value > Date.now() + 365 * 86400000) { toast('定时发送时间不能超过一年', { error: true }); return; }
   C.draft.scheduleAt = value; C.dirty = true; renderSchedule();
 }
 $('#cmp-schedule').onclick = pickSchedule;
 $('#cmp-schedule-chip span').onclick = pickSchedule;
-$('#cmp-schedule-chip button').onclick = () => { C.draft.scheduleAt = null; C.dirty = true; renderSchedule(); };
+$('#cmp-schedule-chip button').onclick = () => {
+  C.draft.scheduleAt = null; C.dirty = true; renderSchedule();
+  if (C.draft.fromScheduledEncrypt) { C.draft.fromScheduledEncrypt = false; C.encrypt = null; C.sign = null; renderEncrypt(); }
+};
 $('#cmp-receipt').onchange = () => { C.dirty = true; };
 // server: a draft opened from the server's 草稿箱 is written back there (never when encrypted).
 async function saveDraft(quiet, server = !!(C.draft && C.draft.serverDraftId)) {
@@ -2120,6 +2222,7 @@ function openSettings() {
   $('#settings-account').textContent = `${S.profile.name || ''} ${S.profile.account}`;
   renderCertStatus();
   renderAiSettings();  // ai.js: settings open only on a click, after every file has loaded.
+  if (window.HY_USAGE && $('#st-usage') && $('#st-usage').open) HY_USAGE.render();
   api('runtimeStatus').then((r) => { $('#runtime-note').classList.toggle('hidden', r.sandboxed); setPath($('#data-dir'), r.dataDir); }).catch(() => {});
   api('certificateStatus').then((c) => { S.profile.certificate = c; renderCertStatus(); }).catch(() => {});
   queueMicrotask(() => { settingsFilling = false; });  // After the signature editor's own mutation records.

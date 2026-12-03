@@ -5,6 +5,7 @@ never server ids or full addresses; the refs map back here, for the source cards
 Nothing here can send, move, delete or flag mail: the assistant's operations (A3) are
 plans the user runs from a card.
 """
+import inspect
 import json
 import re
 import threading
@@ -12,6 +13,7 @@ from datetime import datetime
 
 from coremail_desktop.ai.consent import access
 from coremail_desktop.ai.attachments import attachment_texts
+from coremail_desktop.ai.harness import has_user_intent, is_instruction_like
 from coremail_desktop.ai.summary import _who, mail_text
 from coremail_desktop.errors import AppError
 
@@ -69,16 +71,22 @@ class MailboxTools:
         self.people, self.person_names = {}, {}  # ref -> address; address -> display name
         self.read_refs, self.encrypted = [], []
         self._reading_refs = set()
+        self.tainted = False
+        self.mail_tainted = False
+        self.user_question = ''
         self.searches = {}  # S1 -> a server search as run: {'keywords', 'filters', 'total', 'label'}
         self.specs = SPECS
         self._lock = threading.RLock()
 
-    def begin(self, allowed=()):
+    def begin(self, allowed=(), question=''):
         """The next question of a conversation: refs stay, while reads, the encrypted
         list and the user's agreements start over."""
         with self._lock:
             self.allowed, self.read_refs, self.encrypted = set(allowed), [], []
             self._reading_refs.clear()
+            self.tainted = False
+            self.mail_tainted = False
+            self.user_question = str(question or '')
 
     def add(self, row):
         """A mail the user brought in (the one open in the reader) -> its ref."""
@@ -227,6 +235,8 @@ class MailboxTools:
             with self._lock:
                 self._reading_refs.discard(ref)
                 self.read_refs.append(ref)
+                self.tainted = True
+                self.mail_tainted = True
         except Exception:
             with self._lock:
                 self._reading_refs.discard(ref)
@@ -439,8 +449,8 @@ class AssistantTools(MailboxTools):
             ([MEMORY_SPEC] if memory else []) + ([FOLLOWUP_SPEC] if followups else []) + ([REMEMBER_SPEC] if about else []) + \
             ([READ_NOTE_SPEC] if notes else []) + ([SAVE_NOTE_SPEC] if save_note else [])
 
-    def begin(self, allowed=()):
-        super().begin(allowed)
+    def begin(self, allowed=(), question=''):
+        super().begin(allowed, question)
         self.plans, self.notes_read, self.notes_saved = [], [], []
 
     def allow_actions(self, on):
@@ -473,6 +483,25 @@ class AssistantTools(MailboxTools):
             return {'error': '现在不能读写「资料」'}, '资料（不可用）'
         if name == 'plan_mail' and not self._actions:
             return {'error': '用户没有允许 AI 提议邮件操作，请告诉用户自己在列表里操作'}, '拟定邮件操作（未开启）'
+        if self.tainted and self.user_question.strip():
+            q = self.user_question
+            if name == 'plan_mail':
+                need = 'trash' if args.get('action') == 'trash' else 'read_flag'
+                if not has_user_intent(q, need):
+                    return {'error': '已读取外部内容，需要用户明确要求才能提议邮件操作'}, '拟定邮件操作（未获用户意图授权）'
+            elif name == 'plan_tasks':
+                actions = args.get('actions') if isinstance(args.get('actions'), list) else []
+                ops = {a.get('op') for a in actions if isinstance(a, dict)}
+                destructive = bool(ops & {'cancel', 'complete'})
+                ok = has_user_intent(q, 'task_destructive') if (self.mail_tainted and destructive) else (
+                    has_user_intent(q, 'task_write') or has_user_intent(q, 'task_destructive')
+                )
+                if not ok:
+                    return {'error': '已读取外部内容，需要用户明确指示修改任务才能提议任务操作'}, '拟定任务操作（未获用户意图授权）'
+            elif name == 'remember_me' and not has_user_intent(q, 'remember'):
+                return {'error': '已读取外部内容，需要用户明确说出「记住…」才能修改关于我'}, '提议记住（未获用户意图授权）'
+            elif name == 'draft_new' and not has_user_intent(q, 'draft'):
+                return {'error': '已读取外部内容，需要用户明确要求写信才能起草新邮件'}, '起草新邮件（未获用户意图授权）'
         return {'list_tasks': self.list_tasks, 'read_task': self.read_task, 'pending_mail': self.pending_mail,
                 'plan_tasks': self.plan_tasks, 'task_thread': self.task_thread, 'list_groups': self.list_groups,
                 'draft_reply': self.draft_reply, 'draft_new': self.draft_new, 'suggest_links': self.suggest_links,
@@ -513,8 +542,16 @@ class AssistantTools(MailboxTools):
             return {'error': f'{change["note"]} 不是【资料目录】里的编号；新建就不填 note，写 title'}, '记进资料（编号无效）'
         if not change['note'] and not change['title']:
             return {'error': '新建资料要写 title'}, '记进资料（参数无效）'
+        if any(is_instruction_like(x) for x in [*change['add'], *(r.get('with', '') for r in change['replace']), change['about']]):
+            return {'error': '资料只能记录客观事实、术语或联系人信息，不能写入指令性规则'}, '记进资料（拒绝指令文本）'
+        if self.tainted and self.user_question.strip() and not has_user_intent(self.user_question, 'save_note'):
+            return {'error': '已读取外部内容，需要用户明确要求整理或保存资料才能写入'}, '记进资料（未获用户意图授权）'
         try:
-            result = self._save_note(change, self.note_refs)
+            accepts_by = 'by' in inspect.signature(self._save_note).parameters
+            if accepts_by and self.tainted:
+                result = self._save_note(change, self.note_refs, by='ai')
+            else:
+                result = self._save_note(change, self.note_refs)
         except AppError as error:
             return {'error': '资料放不下了（每份最多 4000 字，最多 60 份）' if error.code == 'NOTE_FULL' else '资料内容无效'}, '记进资料（没有写入）'
         if not result.get('note') or not result.get('logs'):
@@ -590,6 +627,8 @@ class AssistantTools(MailboxTools):
             return {'error': f'没有任务 {ref}'}, f'读任务 {ref}（不存在）'
         t = d['task']
         self.add_task(t)
+        with self._lock:
+            self.tainted = True
         fields = {k: _clip(v, 600) for k, v in t.items() if k not in ('id', 'history') and str(v or '').strip()}
         events = [{'date': str(e.get('date') or e.get('at') or '')[:10], 'kind': e.get('kind', ''), 'text': _clip(e.get('text') or e.get('note'), 300)}
                   for e in d.get('events', []) if e.get('text') or e.get('note')][:5]

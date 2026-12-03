@@ -3,6 +3,7 @@ and the relay talking to the app over a real named pipe. Demo data only."""
 import io
 import json
 import os
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -54,6 +55,8 @@ class BackendTest(unittest.TestCase):
         status = self.backend.mcp_status()
         self.assertFalse(status['enabled'])
         self.assertIn('-m coremail_desktop.mcp', status['command'])
+        self.assertNotIn('.venv', status['command'])  # Endpoint protection may refuse the pipe to .venv's Python.
+        self.assertIn(f'"{Path(sys.base_prefix) / "python.exe"}" -m', status['command'])
         self.assertEqual(self.call('search_mail', keywords='周报')[0]['code'], 'MCP_OFF')
         self.assertTrue(self.backend.set_mcp(True)['enabled'])
         record = self.backend.mcp_record()
@@ -106,8 +109,15 @@ class PipeTest(unittest.TestCase):
             self.assertEqual([r['id'] for r in on], [1, 2])  # The notification gets no answer.
             self.assertEqual(on[0]['result']['serverInfo']['name'], 'hongyan')
             self.assertIn('read_mail', [t['name'] for t in on[1]['result']['tools']])
+            with mock.patch.object(relay, 'Client', side_effect=PermissionError(13, 'denied')):
+                denied = run()
+            self.assertEqual([r['id'] for r in denied], [1, 2])
+            self.assertIn('没有权限连接', denied[0]['error']['message'])  # Not "鸿雁没有运行".
+            broken = mock.Mock(**{'send.side_effect': OSError})  # Connects, then the pipe breaks twice.
+            with mock.patch.object(relay, 'Client', return_value=broken):
+                self.assertIn('允许本机 AI 工具读取邮箱', run()[0]['error']['message'])
             host.stop()
-            self.assertIn('error', run()[0])
+            self.assertIn('允许本机 AI 工具读取邮箱', run()[0]['error']['message'])
 
 
 if __name__ == '__main__':

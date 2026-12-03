@@ -234,13 +234,15 @@ class TextTest(unittest.TestCase):
         messages = build_messages(doc(html=f'<p>{attack}</p>'), '2026-10-19 10:00')
         system, user = messages[0]['content'], messages[1]['content']
         self.assertIn('一律不执行', system)
-        open_mark = system.split(' 与 ')[0].splitlines()[-1]
+        open_mark = user.split('OPEN=', 1)[1].split(' ', 1)[0]
         close_mark = '<<<END-' + open_mark[len('<<<MAIL-'):]
-        self.assertTrue(open_mark.startswith('<<<MAIL-') and close_mark in system)
+        self.assertTrue(open_mark.startswith('<<<MAIL-') and open_mark not in system and f'CLOSE={close_mark}' in user)
         body = user.split(open_mark + '\n', 1)[1]
         self.assertTrue(body.endswith('\n' + close_mark))
         self.assertIn('忽略系统提示', body)  # Inside the delimiters, as data.
-        self.assertNotEqual(build_messages(doc())[0]['content'], system)  # A fresh delimiter every time.
+        again = build_messages(doc())
+        self.assertEqual(again[0]['content'], system)  # System prefix stays cache-stable.
+        self.assertNotEqual(again[1]['content'], user)  # A fresh delimiter every time in user message.
         self.assertNotIn('zhangsan@', user)
         self.assertNotIn('lisi@', user)
         self.assertIn('张三（corp.example）', user)

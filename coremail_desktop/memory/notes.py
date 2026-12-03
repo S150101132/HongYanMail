@@ -145,9 +145,13 @@ def _put(items, made):
 
 
 # Sent along ---------------------------------------------------------------------
-def refs(items):
-    """{'N1': note id} for the current notes, most recently used first: the catalog's order."""
-    ordered = sorted(current(items), key=lambda n: (n.get('used') or 0, n.get('at') or 0), reverse=True)
+def refs(items, stable=False):
+    """{'N1': note id} for the current notes. Default: most recently used first;
+    stable=True: sorted by (title, id) so the system prompt prefix never shuffles on touch()."""
+    if stable:
+        ordered = sorted(current(items), key=lambda n: (n.get('title', '').casefold(), n.get('id', '')))
+    else:
+        ordered = sorted(current(items), key=lambda n: (n.get('used') or 0, n.get('at') or 0), reverse=True)
     return {f'N{i}': n['id'] for i, n in enumerate(ordered, 1)}
 
 
@@ -182,10 +186,17 @@ def match(items, seen):
     return attached, related
 
 
-def prompt(items, attached=(), related=()):
-    """The 资料 text for an AI call's system prompt: the catalog, then the attached bodies;
+def attached_bodies(items, attached=()):
+    """Matched note bodies formatted for insertion into the user message (keeps system prefix stable)."""
+    by_id = {n['id']: n for n in items}
+    parts = [f'【资料：{by_id[nid]["title"]}】\n{body(by_id[nid])}' for nid in attached if nid in by_id]
+    return '\n'.join(parts)
+
+
+def prompt(items, attached=(), related=(), *, stable=False, include_bodies=True):
+    """The 资料 text for an AI call's system prompt: the catalog, and optionally the attached bodies;
     '' without notes."""
-    numbered = refs(items)
+    numbered = refs(items, stable=stable)
     if not numbered:
         return ''
     by_id = {n['id']: n for n in items}
@@ -193,8 +204,8 @@ def prompt(items, attached=(), related=()):
     lines, used, shown = [], len(HEADER), 0
     for ref, note_id in numbered.items():
         n = by_id[note_id]
-        text = f'- {ref} {n["title"]}' + (f' — {n["about"]}' if n.get('about') else '') + (
-            '（已附上）' if note_id in attached else '（相关，未附上）' if note_id in related else '')
+        mark = ('（已附上）' if include_bodies else '（见正文）') if note_id in attached else ('（相关，未附上）' if note_id in related else '')
+        text = f'- {ref} {n["title"]}' + (f' — {n["about"]}' if n.get('about') else '') + ('' if stable and not include_bodies else mark)
         if used + len(text) + 1 > CATALOG and note_id not in attached:
             continue
         lines.append(text)
@@ -203,9 +214,10 @@ def prompt(items, attached=(), related=()):
     if shown < len(numbered):
         lines.append(f'- ……另有 {len(numbered) - shown} 份没列出')
     parts = [HEADER + '\n' + '\n'.join(lines)]
-    for note_id in numbered.values():
-        if note_id in attached:
-            parts.append(f'【资料：{by_id[note_id]["title"]}】\n{body(by_id[note_id])}')
+    if include_bodies:
+        for note_id in numbered.values():
+            if note_id in attached:
+                parts.append(f'【资料：{by_id[note_id]["title"]}】\n{body(by_id[note_id])}')
     return '\n'.join(parts)
 
 

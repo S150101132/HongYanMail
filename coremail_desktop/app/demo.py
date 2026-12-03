@@ -233,6 +233,10 @@ class DemoAdapter:
         message['Date'] = r['date']
         if r.get('cc'):
             message['Cc'] = r['cc']
+        if r.get('bcc'):
+            message['Bcc'] = r['bcc']
+        if r.get('receipt'):
+            message['Disposition-Notification-To'] = r['from']
         message['Message-ID'] = f'<{message_id}{mboxa.replace("@", ".")}@example.invalid>'
         if message_id == OUTLOOK_DEMO_ID and not mboxa:
             return _outlook_style(message)
@@ -452,9 +456,11 @@ class DemoAdapter:
         mid = f'demo-new{self._counter}'
         scheduled = bool(getattr(draft, 'schedule_at', None))
         self.rows[mid] = {'id': mid, 'fid': '2' if scheduled else '3', 'subject': draft.subject, 'from': '"演示用户" <demo@example.invalid>',
-                          'to': ', '.join(draft.to), 'cc': ', '.join(draft.cc), 'date': datetime(2026, 10, 17, 10, 31).strftime('%Y-%m-%d %H:%M:%S'),
+                          'to': ', '.join(draft.to), 'cc': ', '.join(draft.cc), 'bcc': ', '.join(draft.bcc),
+                          'date': datetime(2026, 10, 17, 10, 31).strftime('%Y-%m-%d %H:%M:%S'),
                           'flags': {'read': True, 'scheduleDelivery': True} if scheduled else {'read': True, 'rcptQueued': True},
-                          'scheduleAt': draft.schedule_at, 'html': draft.body if draft.is_html else None, 'files': draft.attachments}
+                          'scheduleAt': draft.schedule_at, 'receipt': bool(draft.request_receipt),
+                          'html': draft.body if draft.is_html else None, 'files': draft.attachments}
         return {'code': 'S_OK', **({'scheduledSent': {'mid': mid}} if scheduled else {})}
 
     def save_server_draft(self, draft):

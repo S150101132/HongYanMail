@@ -366,6 +366,10 @@
           <label class="check"><input type="checkbox" id="pref-autostart"> 开机自动启动（最小化到托盘）</label>
           <label class="pref-row">点击关闭按钮时
             <select id="pref-close"><option value="">每次询问</option><option value="tray">最小化，继续在后台收信</option><option value="quit">退出鸿雁</option></select></label>
+          <details id="st-usage" class="usage-box">
+            <summary>功能使用与精简（每周记录与试隐藏）</summary>
+            <div id="st-usage-body" class="usage-body"></div>
+          </details>
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="compose">
           <h3>撤销发送</h3>
@@ -550,6 +554,7 @@
 <script src="memory.js"></script>
 <script src="notes.js"></script>
 <script src="today.js"></script>
+<script src="usage.js"></script>
 <script src="commands.js"></script>
 </body>
 </html>

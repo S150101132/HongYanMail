@@ -101,6 +101,7 @@ class ChatClient:
         self._https = KeepAliveHTTPSHandler(lambda req: True) if opener is None else None
         self.opener = opener or build_opener(_NoRedirect, self._https)
         self.timeout, self.retries, self.sleep = timeout, retries, sleep
+        self.last_usage = None
         # DeepSeek thinks by default: the reasoning would use up the small max_tokens below and
         # leave no answer. Other OpenAI-compatible services may refuse this field. Gemini cannot
         # turn thinking off for 2.5 Pro / 3 / 4, so it thinks a little and gets room for it.
@@ -237,12 +238,14 @@ class ChatClient:
         if len(raw) > MAX_RESPONSE:
             raise AppError('AI_BAD_RESPONSE')
         try:
+            from coremail_desktop.ai.harness import extract_usage
             value = json.loads(raw.decode('utf-8'))
             message = value['choices'][0]['message']
             content = message.get('content') or ''
             raw_calls = message.get('tool_calls') or ()
             calls = [{'id': c['id'], 'name': c['function']['name'], 'arguments': c['function']['arguments'] or '{}'} for c in raw_calls]
-            tokens = int((value.get('usage') or {}).get('total_tokens') or 0)
+            self.last_usage = extract_usage(value)
+            tokens = self.last_usage['total_tokens']
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise AppError('AI_BAD_RESPONSE') from None
         if not isinstance(content, str) or not all(isinstance(c[k], str) and c[k] for c in calls for k in c):

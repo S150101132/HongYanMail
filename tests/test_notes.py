@@ -244,8 +244,8 @@ class BackendNotesTest(unittest.TestCase):
                                             facts=[{'project': 'NG BI', 'type': 'owner', 'text': '某某负责联调'}]))
         b.understand_fetch([self.partner])
         b.understand_mail(self.partner)
-        self.assertIn('"notes"', ai.calls[-1][0]['content'])  # Asked for, with the matched body attached.
-        self.assertIn('【资料：客户组织 · 合作伙伴】', ai.calls[-1][0]['content'])
+        self.assertIn('"notes"', ai.calls[-1][0]['content'])  # Asked for, with the matched body in user message.
+        self.assertIn('【资料：客户组织 · 合作伙伴】', ai.calls[-1][1]['content'])
         card = b.memory.card(self.partner)
         self.assertNotIn('notes', card)
         self.assertEqual(card['facts'], [])  # 分工 now lives in 资料 only.

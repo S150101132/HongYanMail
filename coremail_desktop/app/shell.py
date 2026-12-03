@@ -55,6 +55,7 @@ BACKEND_METHODS = {
     'send': 'send', 'poll': 'poll', 'prefetch': 'prefetch', 'networkCheck': 'network_check', 'encryptionCheck': 'encryption_check',
     'certificateStatus': 'certificate_status', 'forgetCertificate': 'forget_certificate',
     'deliveryStatus': 'delivery_status', 'recall': 'recall', 'scheduled': 'scheduled', 'unschedule': 'unschedule',
+    'editScheduled': 'edit_scheduled', 'reschedule': 'reschedule',
     'sharedMailboxes': 'shared_mailboxes',
     'directory': 'directory', 'members': 'members', 'personalContacts': 'personal_contacts', 'findPeople': 'find_people',
     'person': 'person', 'contactsScan': 'contacts_scan', 'contactCompanies': 'contact_companies',
@@ -109,6 +110,7 @@ BACKEND_METHODS = {
     'notesList': 'notes_list', 'noteSave': 'note_save', 'noteRemove': 'note_remove', 'noteState': 'note_state', 'noteUndo': 'note_undo',
     'noteStale': 'note_stale', 'notesBackfill': 'notes_backfill', 'notesBackfillPlan': 'notes_backfill_plan',
     'aboutToNote': 'about_to_note',
+    'usageReport': 'usage_report', 'usageTrack': 'usage_track', 'setFeatureHidden': 'set_feature_hidden',
 }
 # Read-only calls may run beside a long send or list fetch. 撤销 (cancelSend) must not
 # wait behind other mail work: the backend's hold lock decides between undo and release.
@@ -118,9 +120,9 @@ FAST_METHODS = {'savedLogin', 'profile', 'prefs', 'cachedView', 'searchLocal', '
                 'cancelSend', 'heldSends', 'threadCounts', 'openAttachment',
                 'aiEncrypted', 'understandStatus', 'understandPending', 'understandCards', 'understandView', 'understandRules',
                 'memoryProjects', 'memoryFacts', 'memoryRecent', 'memoryWeek', 'memoryPerson', 'followups', 'aboutMe', 'notesList',
-                'weeklyOpen', 'weeklySave'}
+                'weeklyOpen', 'weeklySave', 'usageReport', 'usageTrack'}
 # Fast methods that write: one at a time, in the order the page sent them (a later save never loses to an earlier one).
-FAST_WRITE_METHODS = {'weeklySave', 'setMcp'}
+FAST_WRITE_METHODS = {'weeklySave', 'setMcp', 'setFeatureHidden'}
 # AI calls take up to a minute: their own thread, so mail work never waits behind them.
 AI_METHODS = {'summarize', 'aiTest', 'aiModels', 'askMailbox', 'tasksCommand', 'tasksFromMail', 'taskStoryTitles', 'tasksAutoMail', 'weeklyGenerate',
               'replyIdeas', 'draftReply', 'writeFromNote', 'styleTables', 'summarizeThread', 'understandMail', 'assistantDraftWrite',
@@ -429,7 +431,7 @@ class Bridge(QObject):
                     # The undo delay runs in the main window, so closing to the tray (or
                     # closing the pop-out that sent it) still sends when it ends.
                     self.shell.send_held.emit(result['localId'], result['revision'], result['delayMs'])
-                if name == 'setMcp':
+                if name in ('setMcp', 'setFeatureHidden'):
                     self.mcp_sync()  # 设置 is in the main window, whose bridge holds the listener.
                 self._done.emit(request_id, True, json.dumps(result, ensure_ascii=False, default=str))
             except Exception as error:  # Only fixed codes and fixed text reach the page.
@@ -472,6 +474,10 @@ class Bridge(QObject):
         native = getattr(self.host, 'native_' + method, None) or getattr(self.shell, 'native_' + method, None)
         if native is not None:
             try:
+                self.backend.usage.record_method('native_' + method, params)
+            except Exception:
+                pass
+            try:
                 result = with_text(native(**params))  # As backend results (K4).
                 self.reply.emit(request_id, True, json.dumps(result, ensure_ascii=False))
             except Exception as error:
@@ -483,6 +489,10 @@ class Bridge(QObject):
         if method not in BACKEND_METHODS:
             self.reply.emit(request_id, False, json.dumps({'code': 'OPERATION_NOT_ALLOWED', 'message': user_message('OPERATION_NOT_ALLOWED')}))
             return
+        try:
+            self.backend.usage.record_method(method, params)
+        except Exception:
+            pass
         self.run(request_id, method, params)
 
     def shutdown(self):
@@ -1163,6 +1173,19 @@ class AppShell(_PrintHost, QMainWindow):
             Path(target).write_text(text, encoding='utf-8')
         except OSError:
             raise AppError('NOTE_EXPORT') from None
+        _saved(target)
+        return True
+
+    def native_usageExport(self):
+        """功能使用周报 导出 .md."""
+        name, text = self.backend.usage_export()
+        target, _ = QFileDialog.getSaveFileName(self._parent(), '导出功能使用周报', str(_save_dir(self.backend) / name), 'Markdown (*.md)')
+        if not target:
+            return False
+        try:
+            Path(target).write_text(text, encoding='utf-8')
+        except OSError:
+            raise AppError('WRITE_DENIED') from None
         _saved(target)
         return True
 

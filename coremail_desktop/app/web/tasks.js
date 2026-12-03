@@ -635,14 +635,17 @@ async function mailToTask(ids, opts = {}) {
       return;
     }
     history = [...history, ...(text ? [{ role: 'user', content: '补充说明：' + text }] : []), { role: 'assistant', content: plan.raw }].slice(-8);
-    const choice = await showMailPlan(plan);
+    let choice;
+    for (;;) {
+      choice = await showMailPlan(plan);
+      if (!choice || !choice.draftNew) break;
+      plan = { ...plan, target: 'new', actions: [mailDefaultCreate(plan)], preview: [{}] };
+    }
     if (!choice) return;
     if (choice.retarget !== undefined) { target = choice.retarget; text = ''; history = []; continue; }
     if (choice.answer) { text = choice.answer; continue; }
-    const runnable = plan.preview.map((p) => !p.error && p.changes && Object.keys(p.changes).length > 0);
-    const actions = plan.actions.filter((_, i) => runnable[i]).map((a) => (a.op === 'progress' && choice.date ? { ...a, date: choice.date } : a));
     try {
-      const result = await api('tasksCommandRun', { actions, text: plan.mails.map((m) => m.subject || '（无主题）').join(' / ') });
+      const result = await api('tasksCommandRun', { actions: choice.actions, text: plan.mails.map((m) => m.subject || '（无主题）').join(' / ') });
       if (result.failed.length) toast(`${result.failed.length} 项没有执行`, { error: true });
       if (result.ids.length) { clearTaskFilter(); TK.selected = result.ids[result.ids.length - 1]; TK.view = 'all'; TK.tab = 'story'; }
       afterSave(result);
@@ -651,30 +654,202 @@ async function mailToTask(ids, opts = {}) {
   }
 }
 
+const TK_STRUCTURAL_ERRORS = new Set(['TASK_NOT_FOUND', 'TASK_PLAN_REF', 'TASK_STATUS_INVALID']);
+const mailField = (label, control, full = false) => `<label class="tk-plan-field${full ? ' full' : ''}"><span>${label}</span>${control}</label>`;
+
+function mailDefaultCreate(plan) {
+  const firstSubject = ((plan.mails && plan.mails[0] && plan.mails[0].subject) || '').trim();
+  return {
+    op: 'create',
+    _fallback: true,
+    fields: { system: '', content: firstSubject || '（无主题）', priority: '', status: '未开始', owner: '用户本人', start: '', due: '', blockers: '', next: '', acceptance: '' },
+    mails: plan.mails || [],
+  };
+}
+
+function mailActionEditor(action, prev, idx, multi) {
+  const structural = !!(prev && prev.error && TK_STRUCTURAL_ERRORS.has(prev.error));
+  const box = multi && !structural ? `<input type="checkbox" class="tk-pick" data-pick="${idx}" checked title="执行这一项">` : '';
+  const id = action.id || (prev && prev.id);
+  const content = (prev && prev.content) || '';
+  const status = (prev && prev.status) || '';
+  const head = `<div class="tk-ev-head">${box}<b>${TK_OP[action.op] || esc(action.op)}</b><span>${action.op !== 'create' && id ? '#' + id : ''}</span>
+    ${action.op !== 'create' && content ? `<span class="tk-plan-what">${esc(content)}</span>` : ''}${status ? tkStatus(status) : ''}</div>`;
+  if (structural) {
+    return `<div class="tk-plan-item off" data-idx="${idx}" data-editable="0">${head}<div class="tk-bad">不会执行：${esc(prev.message || '这项操作不符合任务规则。')}</div></div>`;
+  }
+  const defs = (prev && prev.defaults) || [];
+  const defNames = defs.map((k) => (k === 'date' ? '进展日期' : TK_LABEL[k] || k)).join('、');
+  let note = '';
+  let grid = '';
+  if (action.op === 'create') {
+    const f = action.fields || {};
+    note = defNames ? `未识别或缺失的字段已设为默认值（${esc(defNames)}），可直接修改。`
+      : action._fallback ? '已按邮件主题和默认值预填，可直接修改后创建。'
+      : '读取不到的信息已按默认值填写，不满意可直接修改。';
+    const curStatus = TK_OPEN.includes(f.status) ? f.status : '未开始';
+    const curPri = ['', '高', '中', '低'].includes(tkText(f.priority)) ? tkText(f.priority) : '';
+    grid = [
+      mailField('任务内容 *', `<textarea data-f="content" rows="2" spellcheck="false">${esc(tkText(f.content))}</textarea>`, true),
+      mailField('系统', `<input data-f="system" type="text" value="${esc(tkText(f.system))}" placeholder="例如 BI、CRM（选填）" spellcheck="false">`),
+      mailField('状态', `<select data-f="status">${TK_OPEN.map((s) => `<option value="${esc(s)}"${s === curStatus ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>`),
+      mailField('优先级', `<select data-f="priority">${['', '高', '中', '低'].map((p) => `<option value="${esc(p)}"${p === curPri ? ' selected' : ''}>${p || '（未定）'}</option>`).join('')}</select>`),
+      mailField('负责人／责任边界', `<input data-f="owner" type="text" value="${esc(tkText(f.owner) || '用户本人')}" spellcheck="false">`),
+      mailField('开始日期', `<input data-f="start" type="date" value="${esc(tkText(f.start))}">`),
+      mailField('计划完成日期', `<input data-f="due" type="date" value="${esc(tkText(f.due))}">`),
+      mailField('下一步', `<input data-f="next" type="text" value="${esc(tkText(f.next))}" placeholder="下一步计划（选填）" spellcheck="false">`, true),
+      mailField('阻塞与依赖', `<input data-f="blockers" type="text" value="${esc(tkText(f.blockers))}" placeholder="阻塞与依赖（选填）" spellcheck="false">`, true),
+      mailField('完成／验收标准', `<input data-f="acceptance" type="text" value="${esc(tkText(f.acceptance))}" placeholder="完成或验收标准（选填）" spellcheck="false">`, true),
+      tkText(f.latest) ? mailField('最新进展', `<input data-f="latest" type="text" value="${esc(tkText(f.latest))}" spellcheck="false">`, true) : '',
+    ].join('');
+  } else if (action.op === 'progress') {
+    const f = action.fields || {};
+    if (defNames) note = `未识别的字段已按默认值处理（${esc(defNames)}），可直接修改。`;
+    const curStatus = TK_OPEN.includes(f.status) ? f.status : '';
+    grid = [
+      mailField('进展日期', `<input data-f="date" type="date" value="${esc(tkText(action.date))}">`),
+      mailField('修改状态', `<select data-f="status"><option value="">（保持原状态）</option>${TK_OPEN.map((s) => `<option value="${esc(s)}"${s === curStatus ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>`),
+      mailField('进展内容 *', `<textarea data-f="text" rows="3" spellcheck="false">${esc(tkText(action.text))}</textarea>`, true),
+      `<label class="tk-plan-check full"><input type="checkbox" data-f="latest"${action.latest !== false ? ' checked' : ''}><span>同时作为「最新进展」</span></label>`,
+      mailField('下一步', `<input data-f="next" type="text" value="${esc(tkText(f.next))}" placeholder="留空则不修改" spellcheck="false">`, true),
+      mailField('阻塞与依赖', `<input data-f="blockers" type="text" value="${esc(tkText(f.blockers))}" placeholder="留空则不修改" spellcheck="false">`, true),
+    ].join('');
+  } else if (action.op === 'update') {
+    const f = action.fields || {};
+    const keys = Object.keys(f);
+    if (prev && prev.error === 'TASK_BLOCKER_REQUIRED' && !keys.includes('blockers')) keys.push('blockers');
+    if (defNames) note = `未识别的字段已按默认值处理（${esc(defNames)}），可直接修改。`;
+    grid = [
+      ...keys.map((k) => mailField(TK_LABEL[k] || esc(k), tkInput(k, f[k] || ''), TK_LONG.includes(k))),
+      mailField('依据', `<input data-f="note" type="text" value="${esc(tkText(action.note))}" placeholder="这次修改的依据（选填）" spellcheck="false">`, true),
+    ].join('');
+  } else if (action.op === 'complete') {
+    grid = [
+      mailField('完成日期', `<input data-f="date" type="date" value="${esc(tkText(action.date))}">`),
+      mailField('说明', `<input data-f="note" type="text" value="${esc(tkText(action.note))}" placeholder="交付结果或确认方（选填）" spellcheck="false">`),
+    ].join('');
+  } else if (action.op === 'cancel') {
+    grid = [
+      mailField('原因 *', `<input data-f="reason" type="text" value="${esc(tkText(action.reason))}" placeholder="取消、移交或不再负责的原因（必填）" spellcheck="false">`),
+      mailField('取消日期', `<input data-f="date" type="date" value="${esc(tkText(action.date))}">`),
+    ].join('');
+  } else if (action.op === 'reopen') {
+    const curStatus = TK_OPEN.includes(action.status) ? action.status : '进行中';
+    grid = [
+      mailField('状态', `<select data-f="status">${TK_OPEN.map((s) => `<option value="${esc(s)}"${s === curStatus ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>`),
+      mailField('原因', `<input data-f="reason" type="text" value="${esc(tkText(action.reason))}" placeholder="选填" spellcheck="false">`),
+    ].join('');
+  }
+  return `<div class="tk-plan-item" data-idx="${idx}" data-editable="1">${head}${note ? `<div class="tk-plan-note">${note}</div>` : ''}<div class="tk-plan-grid">${grid}</div></div>`;
+}
+
+function collectMailActions(dlg, items, previews) {
+  const actions = [], errors = [];
+  $$('.tk-plan-item[data-idx]', dlg).forEach((box) => {
+    if (box.dataset.editable !== '1') return;
+    const pick = $('.tk-pick', box);
+    if (pick && !pick.checked) return;
+    const idx = Number(box.dataset.idx);
+    const src = items[idx], prev = previews[idx] || {};
+    const vals = {};
+    $$('[data-f]', box).forEach((el) => { vals[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; });
+    const out = { op: src.op };
+    if (src.id !== undefined) out.id = src.id;
+    if (src.ref) out.ref = src.ref;
+    if (src.mails) out.mails = src.mails;
+    if (src.op === 'create') {
+      const content = (vals.content || '').trim();
+      if (!content) errors.push('请填写任务内容。');
+      const status = vals.status || '未开始';
+      const blockers = (vals.blockers || '').trim();
+      if (status === '受阻' && !blockers) errors.push(TK_BLOCKER_MSG);
+      const fields = {};
+      for (const k of ['system', 'content', 'priority', 'status', 'owner', 'start', 'due', 'blockers', 'next', 'acceptance', 'latest']) {
+        if (k in vals) fields[k] = typeof vals[k] === 'string' ? vals[k].trim() : vals[k];
+      }
+      out.fields = fields;
+      if (src.note) out.note = src.note;
+    } else if (src.op === 'progress') {
+      const text = (vals.text || '').trim();
+      if (!text) errors.push('请填写进展。');
+      const fields = {};
+      if (vals.status) fields.status = vals.status;
+      if ((vals.next || '').trim()) fields.next = vals.next.trim();
+      if ((vals.blockers || '').trim()) fields.blockers = vals.blockers.trim();
+      if (fields.status === '受阻' && prev.status !== '受阻' && !fields.blockers) errors.push(TK_BLOCKER_MSG);
+      out.text = text;
+      out.date = vals.date || '';
+      out.latest = !!vals.latest;
+      out.fields = fields;
+    } else if (src.op === 'update') {
+      const fields = {};
+      for (const [k, v] of Object.entries(vals)) if (k !== 'note') fields[k] = typeof v === 'string' ? v.trim() : v;
+      if (fields.status === '受阻' && prev.status !== '受阻' && !(fields.blockers || '').trim()) errors.push(TK_BLOCKER_MSG);
+      out.fields = fields;
+      out.note = (vals.note || '').trim();
+    } else if (src.op === 'complete') {
+      out.date = vals.date || '';
+      out.note = (vals.note || '').trim();
+    } else if (src.op === 'cancel') {
+      const reason = (vals.reason || '').trim();
+      if (!reason) errors.push('请填写原因。');
+      out.reason = reason;
+      out.date = vals.date || '';
+    } else if (src.op === 'reopen') {
+      out.status = vals.status || '进行中';
+      out.reason = (vals.reason || '').trim();
+    }
+    actions.push(out);
+  });
+  if (!actions.length && !errors.length) errors.push('请至少勾选一项要执行的操作。');
+  return { actions, errors };
+}
+
 function showMailPlan(plan) {
-  const runnable = plan.preview.filter((p) => !p.error && p.changes && Object.keys(p.changes).length).length;
-  const progress = plan.actions.find((a) => a.op === 'progress');
+  const hasActions = plan.actions && plan.actions.length > 0;
+  const canAutoCreate = plan.target === 'new' || (plan.target === 'auto' && !(plan.candidates && plan.candidates.length));
+  const items = hasActions ? plan.actions : canAutoCreate ? [mailDefaultCreate(plan)] : [];
+  const previews = hasActions ? (plan.preview || []) : items.map(() => ({}));
+  const editableCount = items.filter((_, i) => !(previews[i] && previews[i].error && TK_STRUCTURAL_ERRORS.has(previews[i].error))).length;
+  const multi = editableCount > 1;
   const mails = plan.mails.map((m) => `<li><b>${esc(m.subject || '（无主题）')}</b> <span class="muted small">${esc(m.from || '')} · ${esc(m.date || '')}</span></li>`).join('');
   const on = (t) => (String(plan.target) === String(t) ? ' on' : '');
   const targets = `<div class="tk-targets"><span class="muted small">改为：</span><button class="btn sm${on('auto')}" data-target="auto">由 AI 判断</button>
     <button class="btn sm${on('new')}" data-target="new">新建任务</button>
     ${plan.candidates.map((c) => `<button class="btn sm${on(c.id)}" data-target="${c.id}" title="${esc(c.content)}">更新 #${c.id}</button>`).join('')}
-    <input type="text" id="tk-target-id" placeholder="其他编号" inputmode="numeric"><button class="btn sm" data-target="typed">更新</button></div>`;
-  const questions = plan.questions.length ? `<div class="tk-questions"><b>需要你补充：</b><ul>${plan.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ul>
+    <input type="text" id="tk-target-id" placeholder="其他编号" inputmode="numeric"><button class="btn sm" data-target="typed">更新</button>
+    ${!items.length ? '<button class="btn sm primary" id="tk-draft-new">直接按默认值填表新建</button>' : ''}</div>`;
+  const qTitle = editableCount ? 'AI 提示确认（可直接修改下方默认值，或补充后重新生成）：' : '需要你补充：';
+  const questions = plan.questions.length ? `<div class="tk-questions"><b>${qTitle}</b><ul>${plan.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ul>
     <textarea id="tk-answer" rows="2" spellcheck="false" placeholder="在这里补充信息"></textarea><div class="row-gap"><button class="btn sm primary" id="tk-answer-go">按补充重新生成</button></div></div>` : '';
-  const date = progress ? `<label class="tk-frow"><span>进展日期</span><input type="date" id="tk-plan-date" value="${esc(progress.date || '')}"></label>` : '';
-  return promptDialog({ title: runnable ? '从邮件生成任务操作' : '还不能执行', okText: runnable > 1 ? `确认执行 ${runnable} 项` : '确认执行',
-    body: `<div class="tk-plan"><ul class="tk-mails">${mails}</ul>${targets}${plan.reply ? `<p>${esc(plan.reply)}</p>` : ''}${questions}${date}
-      ${plan.preview.map(planItem).join('')}${date ? '<p class="muted small">改了进展日期后，执行时按新日期记录。</p>' : ''}</div>`,
-    collect: runnable ? () => ({ run: true, date: ($('#tk-plan-date') || {}).value || '' }) : null,
+  const empty = !items.length && !plan.reply && !plan.questions.length
+    ? '<p class="muted">AI 没有给出可以执行的操作。可以在上面点「直接按默认值填表新建」，或选择目标后让 AI 重新生成。</p>' : '';
+  return promptDialog({ title: editableCount ? '从邮件生成任务操作' : '还不能执行', okText: editableCount > 1 ? `确认执行 ${editableCount} 项` : '确认执行',
+    body: `<div class="tk-plan"><ul class="tk-mails">${mails}</ul>${targets}${empty}${plan.reply ? `<p>${esc(plan.reply)}</p>` : ''}${questions}
+      ${items.map((a, i) => mailActionEditor(a, previews[i], i, multi)).join('')}</div>`,
+    collect: editableCount ? () => collectMailActions($('#prompt'), items, previews) : null,
+    submit: editableCount ? (res) => { if (res.errors.length) throw { message: res.errors[0] }; return { run: true, actions: res.actions }; } : null,
     onOpen: (dlg, done) => {
       $$('[data-target]', dlg).forEach((b) => (b.onclick = () => {
         let t = b.dataset.target;
         if (t === 'typed') { t = $('#tk-target-id', dlg).value.trim().replace(/^#/, ''); if (!/^\d+$/.test(t)) { toast('请输入任务编号', { error: true }); return; } }
         done({ retarget: /^\d+$/.test(t) ? Number(t) : t });
       }));
+      const tid = $('#tk-target-id', dlg);
+      if (tid) tid.onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); const b = $('[data-target="typed"]', dlg); if (b) b.click(); }
+      };
+      const draftBtn = $('#tk-draft-new', dlg);
+      if (draftBtn) draftBtn.onclick = () => done({ draftNew: true });
       const go = $('#tk-answer-go', dlg);
       if (go) go.onclick = () => { const a = $('#tk-answer', dlg).value.trim(); if (a) done({ answer: a }); };
+      $$('.tk-pick', dlg).forEach((c) => (c.onchange = () => {
+        const box = c.closest('.tk-plan-item');
+        if (box) box.classList.toggle('off', !c.checked);
+        const n = $$('.tk-pick:checked', dlg).length;
+        const okBtn = $('#prompt-ok');
+        if (okBtn) okBtn.textContent = n > 1 ? `确认执行 ${n} 项` : '确认执行';
+      }));
     } });
 }
 

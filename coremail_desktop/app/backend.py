@@ -21,7 +21,9 @@ from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses, parseaddr
 from pathlib import Path
 
+from coremail_desktop.ai import harness
 from coremail_desktop.app.cache import MailCache, date_ts
+from coremail_desktop.app.usage import UsageTracker
 from coremail_desktop.app.conversation import THREAD_SKIP, conversation_key, skip_folders, thread_key, thread_subject  # noqa: F401
 from coremail_desktop.app.searchfilter import SEARCH_FLAGS, SEARCH_TEXT, filter_match, search_filters  # noqa: F401 (also imported from here)
 from coremail_desktop.protocol import mailtime
@@ -418,6 +420,24 @@ class MailBackend:
         self._chats = {}  # 问邮箱 conversations, in memory only: id -> {'tools', 'turns', 'shown'}.
         self._plans = {}  # 助理 plans waiting for 执行, in memory only: id -> {'kind', 'actions', 'chat', ...}.
         self._ai_cancel = threading.Event()  # Streamed AI text: set by the page's 停止.
+        self.usage = UsageTracker(self.data_dir / 'usage.json')
+
+    # Feature usage & soft-hide (H3) ---------------------------------------
+    def feature_hidden(self, feature_id):
+        return self.usage.is_hidden(feature_id)
+
+    def usage_report(self):
+        return self.usage.report(ai_stats=self.ai_feedback_stats())
+
+    def usage_track(self, feature_id):
+        return self.usage.record(feature_id)
+
+    def set_feature_hidden(self, feature_id, hidden):
+        self.usage.set_hidden(feature_id, bool(hidden))
+        return self.usage_report()
+
+    def usage_export(self):
+        return self.usage.export_markdown(ai_stats=self.ai_feedback_stats())
 
     # Accounts --------------------------------------------------------------
     def _accounts_path(self):
@@ -702,7 +722,7 @@ class MailBackend:
 
     def shared_mailboxes(self, refresh=True):
         """The shared / department mailboxes this account may open, each with its folders."""
-        if not hasattr(self.adapter, 'list_shared_mailboxes'):
+        if self.feature_hidden('mail.shared') or not hasattr(self.adapter, 'list_shared_mailboxes'):
             return []
         if refresh or not self._shared:
             try:
@@ -964,7 +984,7 @@ class MailBackend:
                   'encryption': document.encryption_state, 'signature': self._signature_view(document),
                   'aiAllowed': document.encryption_state != 'none' and self._ai_access(mid, document.encryption_state) == 'ok',  # Encrypted, allowed without asking.
                   'flags': summary.get('flags', {}),
-                  'scheduled': bool(summary.get('flags', {}).get('scheduleDelivery')), 'scheduleAt': summary.get('scheduleAt'),
+                  'scheduled': self._schedule_pending(summary), 'scheduleAt': summary.get('scheduleAt'),
                   'attachments': [{'part': a.part_id, 'name': a.name, 'type': a.media_type, 'size': a.size}
                                   for a in document.attachments],
                   'mailbox': self._box_view(self._locate(mid)[1]), 'tags': list(summary.get('tags') or [])}
@@ -2002,20 +2022,18 @@ class MailBackend:
     # drafts folder. Editing one makes a local working copy linked to it
     # (serverDraftId); 保存草稿 writes it back, sending consumes it. 本机草稿 stays
     # local-only: new mail and encrypted drafts never go to the server by themselves.
-    def _is_server_draft(self, summary):
-        fid = summary.get('fid')
-        role = next((f['role'] for f in self._folders if f['id'] == fid), SYSTEM_ROLES.get(str(fid)))
-        return role == 'drafts' and not summary.get('flags', {}).get('scheduleDelivery')
+    def _folder_role(self, fid):
+        return next((f['role'] for f in self._folders if f['id'] == fid), SYSTEM_ROLES.get(str(fid)))
 
-    def edit_server_draft(self, mid):
-        if not isinstance(mid, str) or self._locate(mid)[1] or self._local_only(mid):
-            raise AppError('DRAFT_UNAVAILABLE')  # Shared mailboxes keep their drafts in webmail.
-        summary = self.cache.summary(mid) or {}
-        if summary.get('flags', {}).get('scheduleDelivery'):
-            raise AppError('DRAFT_SCHEDULED')
-        if not self._is_server_draft(summary) or not hasattr(self.adapter, 'save_server_draft'):
-            raise AppError('DRAFT_UNAVAILABLE')
-        document = self._document(mid)
+    def _is_server_draft(self, summary):
+        return self._folder_role(summary.get('fid')) == 'drafts' and not summary.get('flags', {}).get('scheduleDelivery')
+
+    def _schedule_pending(self, summary):
+        # The server keeps scheduleDelivery on mail it has sent; only mail still in 草稿箱 waits to go out.
+        # The server's folder decides, not the local clock: a late send can still be cancelled.
+        return bool(summary.get('flags', {}).get('scheduleDelivery')) and self._folder_role(summary.get('fid')) == 'drafts'
+
+    def _draft_from_document(self, document, server_draft_id, **extra):
         if document.encryption_state == 'locked':
             raise AppError('CERT_LOCKED')
         header = lambda key: [v for v in document.headers.get(key, ()) if v]
@@ -2025,9 +2043,23 @@ class MailBackend:
         attachments = [{'name': a.name, 'type': a.media_type, 'size': len(document.attachment_payloads[a.part_id]),
                         'data': base64.b64encode(document.attachment_payloads[a.part_id]).decode('ascii')}
                        for a in document.attachments if a.part_id in document.attachment_payloads]
-        return {**self.compose('new'), 'to': addresses('to'), 'cc': addresses('cc'), 'bcc': addresses('bcc'),
+        base = self.compose('new')
+        from_addrs = [a for _, a in getaddresses(header('from')) if a]
+        identity = next((i for i in self.identities
+                         if from_addrs and parseaddr(str(i))[1].casefold() == from_addrs[0].casefold()), base['from'])
+        return {**base, 'from': identity, 'to': addresses('to'), 'cc': addresses('cc'), 'bcc': addresses('bcc'),
                 'subject': ', '.join(header('subject')), 'html': body, 'attachments': attachments,
-                'serverDraftId': mid, 'receipt': bool(header('disposition-notification-to'))}
+                'serverDraftId': server_draft_id, 'receipt': bool(header('disposition-notification-to')), **extra}
+
+    def edit_server_draft(self, mid):
+        if not isinstance(mid, str) or self._locate(mid)[1] or self._local_only(mid):
+            raise AppError('DRAFT_UNAVAILABLE')  # Shared mailboxes keep their drafts in webmail.
+        summary = self.cache.summary(mid) or {}
+        if summary.get('flags', {}).get('scheduleDelivery'):
+            raise AppError('DRAFT_SCHEDULED')
+        if not self._is_server_draft(summary) or not hasattr(self.adapter, 'save_server_draft'):
+            raise AppError('DRAFT_UNAVAILABLE')
+        return self._draft_from_document(self._document(mid), mid)
 
     def list_drafts(self):
         return self.services['list_drafts']()
@@ -2260,10 +2292,7 @@ class MailBackend:
             raise AppError('SHARED_SEND_DENIED')  # Checked before anything is stored or sent.
         if draft.schedule_at:
             # The server sends it later; a time already past would go out at once.
-            at = datetime.strptime(draft.schedule_at, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
-            now = datetime.now(timezone.utc)
-            if not now + timedelta(minutes=1) <= at <= now + timedelta(days=366):
-                raise AppError('INVALID_SCHEDULE')
+            self._validate_schedule_iso(draft.schedule_at)
             if draft.encryption_required and not getattr(self.adapter, 'supports_scheduled_encrypted', False):
                 # Never fall back to plaintext: the user chooses to send now instead.
                 raise AppError('SCHEDULE_ENCRYPTED_UNSUPPORTED')
@@ -2313,6 +2342,8 @@ class MailBackend:
             self._unqueue(draft.local_id)
         if state == 'Accepted':
             self.delete_draft(draft.local_id)
+            if draft.server_draft_id:
+                self.cache.remove(draft.server_draft_id)
             if draft.mode in ('reply', 'reply_all') and draft.reply_source_id:
                 self.cache.update(self._reply_id(draft), flags={'replied': True})
         after = {'after': self._after_send(draft)} if state == 'Accepted' else {}
@@ -2529,18 +2560,87 @@ class MailBackend:
         return {'cancelled': False, 'rows': rows, 'recalled': sum(r['recalled'] for r in rows)}
 
     # Scheduled mail ----------------------------------------------------------
+    @staticmethod
+    def _validate_schedule_iso(iso):
+        at = datetime.strptime(iso, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        if not now + timedelta(minutes=1) <= at <= now + timedelta(days=366):
+            raise AppError('INVALID_SCHEDULE')
+
     def scheduled(self):
         if not hasattr(self.adapter, 'scheduled_messages'):
             return {'rows': []}
         rows = [_summary_dict(item) for item in self._online(self.adapter.scheduled_messages)]
         if rows:
             self.cache.put_summaries(rows[0]['fid'], rows)  # Lets the reader open them; never a complete window.
-        return {'rows': sorted(rows, key=lambda r: r['scheduleAt'] or 0)}
+        return {'rows': sorted((r for r in rows if self._schedule_pending(r)), key=lambda r: r['scheduleAt'] or 0)}
+
+    def _load_scheduled(self, mid):
+        if not isinstance(mid, str) or not mid or self._locate(mid)[1] or self._local_only(mid):
+            raise AppError('DRAFT_UNAVAILABLE')
+        if not hasattr(self.adapter, 'unschedule') or not hasattr(self.adapter, 'save_server_draft'):
+            raise AppError('DRAFT_UNAVAILABLE')
+        summary = self.cache.summary(mid)
+        if summary is None:
+            summary = next((r for r in self.scheduled()['rows'] if r['id'] == mid), None)
+        if not summary or not self._schedule_pending(summary):
+            raise AppError('NOT_SCHEDULED')
+        document = self._document(mid)
+        if document.encryption_state == 'locked':
+            raise AppError('CERT_LOCKED')
+        return summary, document
+
+    def _unschedule(self, mid):
+        mid = str(mid)
+        res = self._online(self.adapter.unschedule, mid)
+        draft_id = res.get('draft_id') if isinstance(res, dict) and isinstance(res.get('draft_id'), str) and res.get('draft_id') else mid
+        if draft_id == mid:
+            self.cache.update(mid, flags={'scheduleDelivery': False}, scheduleAt=None)
+        else:
+            row = self.cache.summary(mid)
+            if row:
+                self.cache.put_summaries(row['fid'], [{**row, 'id': draft_id,
+                                                       'flags': {**row.get('flags', {}), 'scheduleDelivery': False, 'draft': True},
+                                                       'scheduleAt': None}])
+            self.cache.remove(mid)
+        return draft_id
 
     def unschedule(self, mid):
-        self._online(self.adapter.unschedule, str(mid))
-        self.cache.update(mid, flags={'scheduleDelivery': False}, scheduleAt=None)
-        return True
+        return {'draftId': self._unschedule(mid)}
+
+    def edit_scheduled(self, mid):
+        summary, document = self._load_scheduled(mid)
+        draft_id = self._unschedule(mid)
+        return self._draft_from_document(document, draft_id, scheduleAt=summary.get('scheduleAt'),
+                                         encrypt=False, sign=False, fromScheduled=True)
+
+    def reschedule(self, mid, schedule_at):
+        iso = _schedule_iso(schedule_at)
+        if not iso:
+            raise AppError('INVALID_SCHEDULE')
+        self._validate_schedule_iso(iso)
+        _, document = self._load_scheduled(mid)
+        value = self._draft_from_document(document, '', scheduleAt=schedule_at, encrypt=False, sign=False)
+        draft = replace(self._draft(value), revision=1)
+        if not (draft.to or draft.cc or draft.bcc):
+            raise AppError('RECIPIENT_REQUIRED')
+        draft_id = self._unschedule(mid)
+        draft = replace(draft, server_draft_id=draft_id)
+        self.services['save_draft'](draft=draft)
+        result = self._dispatch(draft)
+        result['draftId'] = draft_id
+        if result['state'] == 'Accepted':
+            self.cache.remove(draft_id)
+            try:
+                rows = self.scheduled()['rows']
+                match = next((r for r in rows if r['id'] != mid
+                              and r['scheduleAt'] == result['scheduledAt']
+                              and r['subject'] == draft.subject), None)
+                if match:
+                    result['newMid'] = match['id']
+            except AppError:
+                pass
+        return result
 
     # Mail rules and holiday auto-reply (收信规则 / 休假自动回复) ----------------------
     # Both change how the server treats the user's mail, so every write is read back
@@ -2936,19 +3036,25 @@ class MailBackend:
             content, tokens = client.chat(messages, **kwargs)
             return content, tokens
         finally:
-            self._count_ai(tokens)
+            self._count_ai(tokens, getattr(client, 'last_usage', None))
 
-    def _count_ai(self, tokens):
+    def _count_ai(self, tokens, usage=None):
         with self._ai_lock:
             record = self._ai_record()
             month = datetime.now().strftime('%Y-%m')
-            usage = record.get('usage') if (record.get('usage') or {}).get('month') == month else {'month': month}
-            usage.update(tokens=usage.get('tokens', 0) + tokens, calls=usage.get('calls', 0) + 1)
-            record['usage'] = usage
+            usage_rec = record.get('usage') if (record.get('usage') or {}).get('month') == month else {'month': month}
+            usage_rec.update(tokens=usage_rec.get('tokens', 0) + tokens, calls=usage_rec.get('calls', 0) + 1)
+            record['usage'] = usage_rec
             try:
                 self._save_ai(record)
             except OSError:
                 pass  # A blocked data folder must not hide the result.
+            if isinstance(usage, dict) and self.memory is not None:
+                harness.bump_feedback(
+                    self.memory,
+                    promptTokens=int(usage.get('prompt_tokens') or 0),
+                    cachedTokens=int(usage.get('cached_tokens') or 0),
+                )
 
     def _me(self):
         """The user's own display name and addresses, for 问鸿雁's 「我」."""
@@ -3312,7 +3418,7 @@ class MailBackend:
                 self._chats.pop(next(iter(self._chats)))
             self._chats[chat] = state
         tools = state['tools']
-        tools.begin({str(m) for m in allow})
+        tools.begin({str(m) for m in allow}, question=question)
         tools.allow_actions(self._ai_record().get('actions') is not False)  # 设置 → 允许 AI 提议邮件操作 (A3), on by default.
         known = self._folders or self.cache.get('folders') or []  # Folders made since the conversation began count too.
         tools.folders.update(names={f['id']: f['name'] for f in known}, targets=[{'id': f['id'], 'name': f['name'], 'role': f.get('role')} for f in known],
@@ -3334,14 +3440,21 @@ class MailBackend:
                 message, tokens = client.complete(messages, tools=specs, max_tokens=ANSWER_TOKENS)
                 return message
             finally:
-                self._count_ai(tokens)
+                self._count_ai(tokens, getattr(client, 'last_usage', None))
         tools.note_refs = {}
         to = row.get('to') if row else ''
         seen = self._seen(addresses=[a for _, a in getaddresses([str(row.get('from') or ''), ', '.join(map(str, to)) if isinstance(to, (list, tuple)) else str(to or '')])]
                           + [row.get('fromEmail') or ''], text=row.get('subject') or '') if row else None
         result = ask(question, call, tools, progress or (lambda step: None), self._ask_cancel.is_set,
                      today=datetime.now().strftime('%Y-%m-%d'), history=turns, known=state['shown'], current=here,
-                     current_task=task_here, me=self._me(), about=self._about(numbered=True, seen=seen, refs_out=tools.note_refs))
+                     current_task=task_here, me=self._me(), about=self._about(numbered=True, seen=seen, refs_out=tools.note_refs),
+                     repair=True)
+        if self.memory is not None:
+            harness.bump_feedback(
+                self.memory,
+                proposals=len(result.get('plans') or ()),
+                askRepaired=1 if result.get('repaired') else 0,
+            )
         state['turns'] = turns + [(question, result['answer'])]
         refs = [s['ref'] for s in result['sources']] + [t['ref'] for t in result['tasks']]
         state['shown'] = ([r for r in state['shown'] if r not in refs] + refs)[-60:]
@@ -3407,6 +3520,8 @@ class MailBackend:
             actions = [a for i, a in enumerate(actions) if i in set(picks)]
         self._plans.pop(plan)
         result = self._tasks().run_plan(actions, entry['basis'])
+        if self.memory is not None and result['done']:
+            harness.bump_feedback(self.memory, plansAccepted=1)
         done = '、'.join(f'#{d["id"]}' for d in result['done']) or '无'
         left = len(entry['actions']) - len(actions)
         self._chat_note(entry, f'\n（用户已确认执行计划 {entry["ref"]}：成功 {len(result["done"])} 项（{done}），失败 {len(result["failed"])} 项'
@@ -3440,6 +3555,8 @@ class MailBackend:
         else:
             result = self.delete(mids)
         done = result['done']
+        if self.memory is not None and done:
+            harness.bump_feedback(self.memory, plansAccepted=1)
         self._chat_note(entry, f'\n（用户已执行计划 {entry["ref"]}：{entry["what"]} {len(done)} 封' +
                         (f'，{len(result["failed"])} 封未完成' if result['failed'] else '') + '。）')
         undo = ''
@@ -3468,7 +3585,13 @@ class MailBackend:
             done += result['done']
             failed += result['failed']
         self._chat_note(entry, f'\n（用户已撤销计划 {entry["ref"]}：{len(done)} 封已恢复。）')
+        if self.memory is not None and done:
+            harness.bump_feedback(self.memory, plansUndone=1)
         return {'done': done, 'failed': failed, 'folders': result['folders'], 'shared': result['shared']}
+
+    def ai_feedback_stats(self):
+        """Aggregated privacy-safe Harness feedback counters (counts and hit rates only)."""
+        return harness.feedback_stats(self.memory)
 
     # 提醒回信 (W4, 4.4): after a confirmed plan completes a task, changes its status or adds
     # progress, one line asks whether to tell the other side — decided here, without the AI:
@@ -3765,6 +3888,8 @@ class MailBackend:
 
     def mcp_record(self):
         """{'pipe', 'key'} while MCP is on, else None (the shell listens only then)."""
+        if self.feature_hidden('ask.mcp'):
+            return None
         try:
             return json.loads(self.protector.unprotect(self._mcp_path().read_bytes()).decode('utf-8'))
         except (OSError, ValueError, AppError):
@@ -3773,8 +3898,10 @@ class MailBackend:
     def mcp_status(self):
         """On or off, the command that adds the relay to Claude Code, and this run's use."""
         import sys
+        # The installed (base) Python, never a venv's: endpoint protection may refuse the pipe
+        # to .venv\Scripts\python.exe. The relay needs the standard library only.
         root = Path(__file__).resolve().parents[2]
-        python = root / '.venv' / 'Scripts' / 'python.exe'
+        python = Path(sys.base_prefix) / 'python.exe'
         python = python if python.is_file() else Path(sys.executable).with_name('python.exe')
         command = '' if getattr(sys, 'frozen', False) else (
             f'claude mcp add hongyan --scope user -e PYTHONPATH="{root}" -e HONGYAN_DATA_DIR="{self.data_dir.resolve()}"'
@@ -3876,6 +4003,8 @@ class MailBackend:
 
     def archive_scan(self, progress=None):
         """Bring the catalog up to date (minutes the first time; unchanged packs are skipped)."""
+        if self.feature_hidden('tools.archive'):
+            return self.archive_status()
         if not self._archive_on():
             raise AppError('ARCHIVE_NOT_FOUND')
         if self._archive_scan is not None:
@@ -3986,6 +4115,8 @@ class MailBackend:
         """Open tasks to offer closing once a reply or forward to mid went out: linked to that
         mail, or to mail of the same conversation (subject once Re:/Fwd: are gone)."""
         from coremail_desktop.tasks.rules import OPEN_STATUSES
+        if self.feature_hidden('tasks.auto_mail') or self.feature_hidden('tasks.core'):
+            return []
         center = self._tasks()
         summary = (self.cache.summary(mid) if self.cache else None) or self._archive_summary(mid) or {}
         key = conversation_key(summary.get('subject') or '')
@@ -4169,6 +4300,8 @@ class MailBackend:
         item per task: [{task, mids, subject}], oldest first (the page downloads each mail, then
         calls tasks_auto_mail once for the task, so a busy thread becomes one progress line)."""
         from coremail_desktop.tasks.rules import OPEN_STATUSES
+        if self.feature_hidden('tasks.auto_mail') or self.feature_hidden('tasks.core'):
+            return []
         center = self._tasks()
         if center.status()['mode'] == 'off':
             return []
@@ -4215,6 +4348,18 @@ class MailBackend:
                 raise  # AI unavailable: try again with the next new mail.
             outcome['skipped'] = error.code
             plan = None
+        if plan is not None and plan['fit'] == 'unsure' and not plan['actions'] and all(m in thread for m in new[-MAX_MAILS:]):
+            try:
+                repaired = self.tasks_from_mail(
+                    new[-MAX_MAILS:], target=int(task), check=True,
+                    text='该邮件明确属于当前任务会话；请再核对 fit，若有明确进展或下一步则给出 progress，否则保持 actions=[]。',
+                )
+                if repaired['actions'] or repaired['fit'] == 'yes':
+                    plan = repaired
+                    if self.memory is not None:
+                        harness.bump_feedback(self.memory, autoMailRepaired=1)
+            except AppError:
+                pass
         if plan is not None and plan['fit'] == 'no':
             outcome['skipped'] = 'unrelated'
         elif plan is not None:
@@ -4265,19 +4410,35 @@ class MailBackend:
         messages = self._with_about(assistant.build_mail_messages(mails, target, text, history, list(center.store.tasks.values()), center.today(),
                                                                   check=check and isinstance(target, int)),
                                     seen=self._seen([self._docs.get(m['mid']) for m in mails], text=text))
-        content, _ = self._ai_call(messages, max_tokens=assistant.PLAN_TOKENS, json_mode=True)
-        plan = assistant.parse_plan(content)
+        for attempt in range(2):  # An empty plan (nothing to do, say or ask) is often a one-off: ask once more.
+            content, _ = self._ai_call(messages, max_tokens=assistant.PLAN_TOKENS, json_mode=True)
+            plan = assistant.parse_plan(content)
+            if plan['actions'] or plan['reply'] or plan['questions'] or (check and plan['fit'] == 'no'):
+                break
+            self._plan_log(target, attempt, assistant.plan_shape(content))
+        plan['actions'], adjusted = assistant.sanitize_mail_actions(plan['actions'], mails)
         refs = [{k: m[k] for k in assistant.MAIL_KEYS} for m in mails]
         for action in plan['actions']:
             action['mails'] = refs
             if action['op'] == 'progress' and not action['date']:
                 action['date'] = max(m['day'] for m in mails)  # The (newest) mail's date is the event's date.
         preview = center.preview(plan['actions'])
+        for i, adj in enumerate(adjusted):
+            if adj:
+                preview[i]['defaults'] = adj
         known = center.store.tasks
         candidates = [{'id': c, 'system': known[c]['system'], 'content': known[c]['content'], 'status': known[c]['status']}
                       for c in plan['candidates'] if c in known]
         return {**plan, 'candidates': candidates, 'preview': preview, 'raw': content, 'target': target,
-                'mails': [{k: m[k] for k in ('mid', 'subject', 'from', 'date')} for m in mails]}
+                'mails': refs}
+
+    def _plan_log(self, target, attempt, reason):
+        """Empty 转为任务 plans in the data folder: target, attempt and the reply's shape, never its text."""
+        try:
+            with open(self.data_dir / 'task-plan-errors.log', 'a', encoding='utf-8') as stream:
+                stream.write(f'{datetime.now():%Y-%m-%d %H:%M:%S} {target} #{attempt + 1}: {reason}\n')
+        except OSError:
+            pass
 
     def task_create(self, fields, date=''):
         return self._tasks().create(fields, date)
@@ -4394,7 +4555,7 @@ class MailBackend:
         download first), left (all not yet read)}. Encrypted mail the user has not allowed,
         mail the user corrected and mail that failed this session are left out."""
         from coremail_desktop.ai.understand import CARD_VERSION
-        if not self._understand_on():
+        if not self._understand_on() or self.feature_hidden('ai.understand'):
             return {'ids': [], 'missing': [], 'left': 0}
         memory = self.memory
         if not getattr(self, '_cards_tidied', False):
@@ -4476,21 +4637,55 @@ class MailBackend:
                 if error.code in ('AI_ENCRYPTED_CONFIRM', 'CERT_LOCKED', 'AI_MAIL_UNAVAILABLE'):
                     self._understand_failed[mid] = error.code
                 raise
+            from coremail_desktop.ai.attachments import attachment_texts, material as attachment_material
             projects, tasks = self._projects(), self._open_tasks()
             keep = self.prefs()['memoryFacts']  # R3c: off, the card only sorts the mail; no project facts.
             with memory._lock:
                 facts = dict(memory.facts)  # A snapshot: other mails' facts may land meanwhile.
             refs = merge.prompt_facts(facts, projects) if keep else {}
-            brief = [(t['id'], ' '.join(filter(None, (t.get('system'), t.get('content'))))) for t in sorted(tasks, key=lambda t: t['id'])][-understand.TASKS:]
+            brief = [
+                (t['id'], ' '.join(filter(None, (t.get('system'), t.get('content'), f'进展:{t["latest"]}' if t.get('latest') else ''))))
+                for t in sorted(tasks, key=lambda t: t['id'])
+            ][-understand.TASKS:]
             learn = self.prefs()['notesFromMail']  # Me4: 资料 kept from mail too.
-            messages = understand.build_messages(document, self.display_name, [self.account or '', *self.identities], projects,
-                                                 row.get('date') or '', datetime.now().date(), tasks=brief, facts=refs, notes=learn)
-            messages = self._with_about(messages, projects=False, numbered=True,  # The card lists the projects itself.
-                                        seen=self._seen([document]), refs_out=note_refs)
-            content, _ = self._ai_call(messages, max_tokens=understand.CARD_TOKENS + (understand.NOTES_TOKENS if learn else 0), json_mode=True)
+            folders = self._folders or (self.cache.get('folders') if self.cache else None) or []
+            thread_ctx = harness.thread_context(
+                mid, row, folders,
+                self.cache.matching if self.cache else (lambda fn: []),
+                self.cache.has_body if self.cache else (lambda m: False),
+                self._document, [self.account or '', *self.identities],
+            )
+            att_text = attachment_material(attachment_texts(document, self.pdf_text, total=1500)).strip()
+            sender = row.get('fromEmail') or parseaddr(row.get('from') or '')[1]
+            corr_hints = harness.correction_hints(memory, sender)
+            notes_bodies = []
+            messages = understand.build_messages(
+                document, self.display_name, [self.account or '', *self.identities], projects,
+                row.get('date') or '', datetime.now().date(), tasks=brief, facts=refs, notes=learn,
+                thread_context=thread_ctx, attachment_text=att_text, corrections=corr_hints,
+            )
+            messages = self._with_about(
+                messages, projects=False, numbered=True,  # The card lists the projects itself.
+                seen=self._seen([document]), refs_out=note_refs,
+                stable=True, attach_bodies=False, bodies_out=notes_bodies,
+            )
+            if notes_bodies:
+                messages[1]['content'] = messages[1]['content'].replace(
+                    '请理解下面这封邮件。', '\n'.join(notes_bodies) + '\n请理解下面这封邮件。', 1
+                )
             me_refs = self._about_refs()
+            repair_hint = ('请仅输出一个合法的 JSON 对象，不要附加解释或 markdown 代码块；'
+                           '字段必须包含 kind (act/know/ignore)、sure (布尔值)、gist、tag、ask、due、project、facts、task。')
             try:
-                card = understand.apply_rule(understand.parse(content, {i for i, _ in brief}, refs, me_refs, learn), rule)
+                card, repaired = harness.parse_with_repair(
+                    lambda msgs: self._ai_call(msgs, max_tokens=understand.CARD_TOKENS + (understand.NOTES_TOKENS if learn else 0), json_mode=True)[0],
+                    messages,
+                    lambda raw: understand.apply_rule(understand.parse(raw, {i for i, _ in brief}, refs, me_refs, learn), rule),
+                    repair_hint,
+                    repair_rounds=1,
+                )
+                if repaired:
+                    harness.bump_feedback(memory, understandRepaired=1)
             except AppError:
                 self._understand_failed[mid] = 'AI_BAD_RESPONSE'  # Not asked again this session.
                 raise
@@ -4599,6 +4794,7 @@ class MailBackend:
         card = memory.card(mid)
         if card is None:
             raise AppError('UNDERSTAND_NOT_FOUND')
+        old_kind = card.get('kind', '')
         card = dict(card)
         if kind is not None:
             if kind not in KINDS:
@@ -4606,6 +4802,9 @@ class MailBackend:
             card.update(kind=kind, sure=True, actor='user')
             if kind != 'act':
                 card.update(ask='', due='')
+            row = self.cache.summary(mid) or {} if self.cache else {}
+            sender = row.get('fromEmail') or parseaddr(row.get('from') or '')[1]
+            harness.record_correction(memory, sender, row.get('subject', ''), old_kind, kind)
         if project is not None:
             if not isinstance(project, str) or len(project) > 200:
                 raise AppError('UNDERSTAND_INVALID')
@@ -4613,6 +4812,7 @@ class MailBackend:
         if done is not None:
             card['done'] = bool(done)
         memory.put_card(mid, card)
+        harness.bump_feedback(memory, corrected=1)
         return _card_view(card)
 
     def understand_set_done(self, ids, done=True):
@@ -4765,7 +4965,7 @@ class MailBackend:
         from coremail_desktop.memory.profile import entries
         return entries(self._memory().get('profile'))
 
-    def _about(self, projects=True, numbered=False, seen=None, refs_out=None):
+    def _about(self, projects=True, numbered=False, seen=None, refs_out=None, stable=False, attach_bodies=True, bodies_out=None):
         """The 关于我 text for an AI call's system prompt ('' without one). projects: add the
         project list (理解新邮件 lists it itself); numbered: lines carry their A1… refs, for
         the calls that may propose a change (理解新邮件, 问鸿雁's remember_me). The 资料 catalog
@@ -4778,11 +4978,11 @@ class MailBackend:
             about = prompt(entries(self.memory.get('profile')), self._projects() if projects else (), numbered)
         except AppError:
             about = ''  # A help only: no AI call fails for want of it.
-        return '\n\n'.join(t for t in (about, self._notes_prompt(seen, refs_out)) if t)
+        return '\n\n'.join(t for t in (about, self._notes_prompt(seen, refs_out, stable=stable, attach_bodies=attach_bodies, bodies_out=bodies_out)) if t)
 
-    def _with_about(self, messages, projects=True, numbered=False, seen=None, refs_out=None):
+    def _with_about(self, messages, projects=True, numbered=False, seen=None, refs_out=None, stable=False, attach_bodies=True, bodies_out=None):
         from coremail_desktop.memory.profile import with_profile
-        return with_profile(messages, self._about(projects, numbered, seen, refs_out))
+        return with_profile(messages, self._about(projects, numbered, seen, refs_out, stable=stable, attach_bodies=attach_bodies, bodies_out=bodies_out))
 
     def _seen(self, documents=(), addresses=(), text=''):
         """What a call's mail shows for matching 资料: everyone on it but the user, and the subject."""
@@ -4812,15 +5012,19 @@ class MailBackend:
             self._memory().set('notes', items)
             return extra
 
-    def _notes_prompt(self, seen=None, refs_out=None):
+    def _notes_prompt(self, seen=None, refs_out=None, stable=False, attach_bodies=True, bodies_out=None):
         from coremail_desktop.memory import notes as N
         try:
             items = self._notes_items()
-            numbered = N.refs(items)
+            numbered = N.refs(items, stable=stable)
             attached, related = N.match(items, seen) if seen else ([], [])
             if refs_out is not None:
                 refs_out.update(numbered)
-            text = N.prompt(items, attached, related)
+            text = N.prompt(items, attached, related, stable=stable, include_bodies=attach_bodies)
+            if bodies_out is not None and attached:
+                bodies = N.attached_bodies(items, attached)
+                if bodies:
+                    bodies_out.append(bodies)
             if attached:
                 self._notes_change(lambda now: N.touch(now, attached))
             return text
@@ -4837,14 +5041,14 @@ class MailBackend:
         self._notes_change(lambda now: N.touch(now, [note_id]))
         return found['title'], N.read(items, 'N1', {'N1': note_id})[1]
 
-    def _note_write(self, change, refs):
-        """save_note (问鸿雁, Me5): the user asked for it, so it is written at once as theirs.
+    def _note_write(self, change, refs, by='user'):
+        """save_note (问鸿雁, Me5): written with `by` ('user' for direct user requests, 'ai' when tainted).
         -> {'note', 'title', 'logs', counts}; logs undo it in one go."""
         from coremail_desktop.memory import notes as N
 
         def write(items):
             before = {n['id']: {e['id'] for e in n.get('log') or []} for n in items}
-            items, result = N.apply(items, change, 'user', numbered=refs)
+            items, result = N.apply(items, change, by, numbered=refs)
             found = next((n for n in items if n['id'] == result['note']), None)
             logs = [e['id'] for e in (found or {}).get('log') or [] if e['id'] not in before.get(result['note'], set())]
             return items, {**result, 'title': found['title'] if found else '', 'logs': logs}
@@ -4853,7 +5057,8 @@ class MailBackend:
     def _notes_learn(self, mid, changes, sender, inside, refs):
         """理解新邮件 (Me4): the card's notes changes written at once (at most MAIL_NOTES per mail)."""
         from coremail_desktop.memory import notes as N
-        if not changes or not self.prefs()['notesFromMail']:
+        changes = harness.sanitize_notes_changes(changes)
+        if not changes or not self.prefs()['notesFromMail'] or self.feature_hidden('ai.notes'):
             return
 
         def write(items):
@@ -4929,6 +5134,8 @@ class MailBackend:
                     self.memory.set('notesGone', ((self.memory.get('notesGone') or []) + [gone])[-100:])
             return items
         self._notes_change(undo)
+        if self.memory is not None:
+            harness.bump_feedback(self.memory, notesUndone=1)
         return self.notes_list()
 
     def note_stale(self, note='', stale='', fix=False):
@@ -5448,7 +5655,7 @@ class MailBackend:
         first_sync = not known and not self.cache.get('inboxSynced')
         f_page = self._io.submit(self.messages, inbox, 0, 50)
         f_folders = self._io.submit(self.folders, True)
-        f_shared = self._io.submit(self.shared_mailboxes, True) if self._shared else None
+        f_shared = self._io.submit(self.shared_mailboxes, True) if self._shared and not self.feature_hidden('mail.shared') else None
         page = f_page.result()
         folders = f_folders.result()
         self.cache.set('inboxSynced', True)

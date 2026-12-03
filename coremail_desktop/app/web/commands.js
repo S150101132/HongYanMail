@@ -148,7 +148,21 @@ if (typeof document !== 'undefined') {
     for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el) add('前往', el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), ['打开' + name, key]); }
     add('命令', 'close', '退出鸿雁', () => quitApp(), ['退出', '关闭程序'], 'Ctrl+Q');
     add('命令', 'user', '退出登录', () => $('#btn-logout').click(), ['注销', '切换账号']);
-    return list;
+    const hiddenCheck = (c) => {
+      if (!window.HY_USAGE || !HY_USAGE.hidden || !HY_USAGE.hidden.size) return false;
+      const map = {
+        '导出为 PDF': 'mail.pdf', '问问这封邮件': 'ask.chat', '问鸿雁': 'ask.chat',
+        '在等别人': 'today.wait', '待我确认': 'today.confirm', '本周概括': 'today.week',
+        '高级搜索': 'mail.adv_search', '按会话分组（开 / 关）': 'mail.threads',
+        '周报': 'weekly.plan', '新建任务': 'tasks.core',
+        '设置：关于我': 'ai.about', '设置：本地存档': 'tools.archive', '设置：任务中心': 'tasks.core',
+        '本地存档': 'tools.archive', '通讯录': 'tools.contacts', '任务': 'tasks.core', '定时发送': 'mail.scheduled',
+      };
+      if (c.title in map) return HY_USAGE.isHidden(map[c.title]);
+      if (c.group === '外观') return HY_USAGE.isHidden('tools.appearance');
+      return false;
+    };
+    return list.filter((c) => !hiddenCheck(c));
   }
 
   // The commands that match, then what is left: the task assistant (in 任务), a search
@@ -185,6 +199,8 @@ if (typeof document !== 'undefined') {
   function update() { P.items = rank($('#cp-input').value); P.index = 0; render(); }
   function openPalette(text = '') {
     if ($('#app').classList.contains('hidden')) return;
+    if (window.HY_USAGE && HY_USAGE.isHidden('tools.cmd')) return;
+    if (window.HY_USAGE) HY_USAGE.track('tools.cmd');
     hideMenu();
     $('#palette').classList.remove('hidden');
     const box = $('#cp-input'); box.value = text; update(); box.focus(); box.select();

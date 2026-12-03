@@ -1,8 +1,10 @@
 """Scheduled send, recall, read receipts and delivery status: adapter contracts and backend flows."""
+import base64
 import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from coremail_desktop.app.backend import MailBackend
@@ -206,6 +208,21 @@ class BackendSendFeaturesTest(unittest.TestCase):
         self.assertNotIn(mine['id'], [r['id'] for r in self.backend.scheduled()['rows']])
         self.assertFalse(self.backend.open_message(mine['id'])['scheduled'])
 
+    def test_scheduled_mail_in_sent_is_sent_mail_but_late_drafts_stay_pending(self):
+        at = int((time.time() + 3600) * 1000) // 1000 * 1000
+        self.backend.send(self.new(scheduleAt=at))
+        mid = next(r['id'] for r in self.backend.scheduled()['rows'] if r['subject'] == '定时')
+        with mock.patch('coremail_desktop.app.backend.time.time', return_value=time.time() + 7200):  # Server sends late: still cancellable.
+            self.assertIn(mid, [r['id'] for r in self.backend.scheduled()['rows']])
+            self.assertTrue(self.backend.open_message(mid)['scheduled'])
+        self.backend.adapter.rows[mid]['fid'] = '3'  # Sent: in 已发送, the server keeps the flag.
+        self.backend.cache.update(mid, fid='3')
+        self.assertNotIn(mid, [r['id'] for r in self.backend.scheduled()['rows']])
+        self.assertFalse(self.backend.open_message(mid)['scheduled'])
+        with self.assertRaises(AppError) as raised:
+            self.backend.edit_scheduled(mid)
+        self.assertEqual(raised.exception.code, 'NOT_SCHEDULED')
+
     def test_schedule_in_the_past_or_encrypted_is_refused_before_submission(self):
         for extra, code in (({'scheduleAt': int(time.time() * 1000)}, 'INVALID_SCHEDULE'),
                             ({'scheduleAt': int((time.time() + 400 * 86400) * 1000)}, 'INVALID_SCHEDULE'),
@@ -245,6 +262,103 @@ class BackendSendFeaturesTest(unittest.TestCase):
         result = self.backend.recall(unread['id'])
         self.assertEqual(result['recalled'], len(result['rows']))
         self.assertEqual({r['text'] for r in self.backend.delivery_status(unread['id'])['rows']}, {'已撤回'})
+
+    def test_edit_scheduled_unschedules_and_prefills_composer_and_resends(self):
+        png = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89'
+               b'\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\xa7\xc1\x9b\xb7\x00\x00\x00\x00IEND\xaeB`\x82')
+        img = '<img src="data:image/png;base64,' + base64.b64encode(png).decode('ascii') + '">'
+        att = {'name': 'plan.txt', 'type': 'text/plain', 'size': 4, 'data': base64.b64encode(b'plan').decode('ascii')}
+        at = int((time.time() + 3600) * 1000) // 1000 * 1000
+        self.backend.send({**self.new(cc=['cc@example.invalid'], bcc=['bcc@example.invalid'],
+                                      attachments=[att], scheduleAt=at, receipt=True),
+                           'subject': '原定时', 'html': '<p>正文</p>' + img})
+        mid = next(r['id'] for r in self.backend.scheduled()['rows'] if r['subject'] == '原定时')
+        edited = self.backend.edit_scheduled(mid)
+        self.assertNotIn(mid, [r['id'] for r in self.backend.scheduled()['rows']])
+        self.assertEqual(edited['serverDraftId'], mid)
+        self.assertEqual(edited['scheduleAt'], at)
+        self.assertTrue(edited['fromScheduled'])
+        self.assertIs(edited['encrypt'], False)
+        self.assertIs(edited['sign'], False)
+        self.assertEqual((edited['to'], edited['cc'], edited['bcc']),
+                         (['rd@example.invalid'], ['cc@example.invalid'], ['bcc@example.invalid']))
+        self.assertEqual(edited['subject'], '原定时')
+        self.assertTrue(edited['receipt'])
+        self.assertEqual([a['name'] for a in edited['attachments']], ['plan.txt'])
+        self.assertIn('data:image/png;base64,', edited['html'])
+
+        at2 = at + 7200 * 1000
+        edited['subject'] = '修改后定时'
+        edited['scheduleAt'] = at2
+        res = self.backend.send(edited)
+        self.assertEqual((res['state'], res['scheduledAt']), ('Accepted', at2))
+        self.assertEqual(self.backend.adapter.rows[mid]['fid'], '4')  # Old unscheduled draft moved to trash.
+        mine = next(r for r in self.backend.scheduled()['rows'] if r['subject'] == '修改后定时')
+        self.assertEqual(mine['scheduleAt'], at2)
+
+    def test_edit_scheduled_with_new_server_draft_id_replaces_cache_entry(self):
+        at = int((time.time() + 3600) * 1000) // 1000 * 1000
+        self.backend.send({**self.new(scheduleAt=at), 'subject': '换ID定时'})
+        mid = next(r['id'] for r in self.backend.scheduled()['rows'] if r['subject'] == '换ID定时')
+        original_unschedule = self.backend.adapter.unschedule
+
+        def unschedule_new_id(message_id):
+            res = original_unschedule(message_id)
+            row = self.backend.adapter.rows.pop(message_id)
+            new_id = '2:unsched-new'
+            self.backend.adapter.rows[new_id] = {**row, 'id': new_id}
+            return {**res, 'draft_id': new_id}
+
+        self.backend.adapter.unschedule = unschedule_new_id
+        edited = self.backend.edit_scheduled(mid)
+        self.assertEqual(edited['serverDraftId'], '2:unsched-new')
+        self.assertIsNone(self.backend.cache.summary(mid))
+        cached = self.backend.cache.summary('2:unsched-new')
+        self.assertIsNotNone(cached)
+        self.assertFalse(cached['flags'].get('scheduleDelivery'))
+        self.assertIsNone(cached.get('scheduleAt'))
+
+    def test_reschedule_changes_time_preserves_content_and_returns_new_mid(self):
+        att = {'name': 'note.txt', 'type': 'text/plain', 'size': 4, 'data': base64.b64encode(b'note').decode('ascii')}
+        at = int((time.time() + 3600) * 1000) // 1000 * 1000
+        at2 = at + 3600 * 1000
+        at3 = at2 + 3600 * 1000
+        self.backend.send({**self.new(attachments=[att], scheduleAt=at, receipt=True), 'subject': '改时间'})
+        mid = next(r['id'] for r in self.backend.scheduled()['rows'] if r['subject'] == '改时间')
+
+        res = self.backend.reschedule(mid, at2)
+        self.assertEqual((res['state'], res['scheduledAt']), ('Accepted', at2))
+        new_mid = res['newMid']
+        self.assertTrue(new_mid and new_mid != mid)
+        self.assertEqual(self.backend.adapter.rows[mid]['fid'], '4')
+        rows = self.backend.scheduled()['rows']
+        self.assertEqual([(r['id'], r['scheduleAt']) for r in rows if r['subject'] == '改时间'], [(new_mid, at2)])
+        sent = self.backend.adapter.sent[-1]
+        self.assertTrue(sent.request_receipt)
+        self.assertEqual([a.name for a in sent.attachments], ['note.txt'])
+
+        res2 = self.backend.reschedule(new_mid, at3)
+        self.assertEqual((res2['state'], res2['scheduledAt']), ('Accepted', at3))
+        self.assertEqual(self.backend.adapter.rows[new_mid]['fid'], '4')
+        self.assertIn(res2['newMid'], [r['id'] for r in self.backend.scheduled()['rows']])
+
+    def test_reschedule_refuses_invalid_time_or_non_scheduled_without_touching_server(self):
+        at = int((time.time() + 3600) * 1000) // 1000 * 1000
+        self.backend.send({**self.new(scheduleAt=at), 'subject': '不变'})
+        mid = next(r['id'] for r in self.backend.scheduled()['rows'] if r['subject'] == '不变')
+        called = []
+        original_unschedule = self.backend.adapter.unschedule
+        self.backend.adapter.unschedule = lambda m: (called.append(m), original_unschedule(m))[1]
+
+        for bad in (int(time.time() * 1000), int((time.time() + 400 * 86400) * 1000), 'bad', None):
+            with self.assertRaises(AppError) as raised:
+                self.backend.reschedule(mid, bad)
+            self.assertEqual(raised.exception.code, 'INVALID_SCHEDULE')
+        with self.assertRaises(AppError) as raised:
+            self.backend.reschedule('demo0', at + 1800 * 1000)
+        self.assertEqual(raised.exception.code, 'NOT_SCHEDULED')
+        self.assertEqual(called, [])
+        self.assertIn(mid, [r['id'] for r in self.backend.scheduled()['rows']])
 
 
 if __name__ == '__main__':
