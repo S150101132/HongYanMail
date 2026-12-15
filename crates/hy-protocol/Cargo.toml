@@ -1,0 +1,17 @@
+[package]
+name = "hy-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+hy-core = { version = "0.1.0", path = "../hy-core" }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+ureq = { version = "3", default-features = false, features = ["native-tls", "cookies", "gzip"] }
+url = "2.5.9"
+
+[lints]
+workspace = true
