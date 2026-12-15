@@ -95,7 +95,8 @@ impl Environment {
 }
 
 struct Shared {
-    stopped: Mutex<bool>,
+    /// 当前代号。每次 start/stop 加一；工作线程的代号不等于它就该停（超时未退出的旧线程不会被下一次 start 复活）。
+    generation: Mutex<u64>,
     wake: Condvar,
     state: Mutex<PushState>,
 }
@@ -134,7 +135,7 @@ impl PushClient {
             on_state,
             env: Arc::new(env),
             shared: Arc::new(Shared {
-                stopped: Mutex::new(true),
+                generation: Mutex::new(0),
                 wake: Condvar::new(),
                 state: Mutex::new(PushState::Stopped),
             }),
@@ -154,7 +155,11 @@ impl PushClient {
         if let Some(old) = thread.take() {
             let _ = old.join(); // 已结束，立即返回。
         }
-        *lock(&self.shared.stopped) = false;
+        let generation = {
+            let mut g = lock(&self.shared.generation);
+            *g += 1;
+            *g
+        };
         let worker = Worker {
             credentials: self.credentials.clone(),
             on_change: self.on_change.clone(),
@@ -162,6 +167,7 @@ impl PushClient {
             env: self.env.clone(),
             shared: self.shared.clone(),
             backoff: Backoff::default(),
+            generation,
         };
         *thread = std::thread::Builder::new().name("hongyan-push".into()).spawn(move || worker.run()).ok();
     }
@@ -170,7 +176,7 @@ impl PushClient {
     /// 可以在回调里调用（不会等自己）。
     pub fn stop(&self) {
         let mut thread = lock(&self.thread); // 与 start() 串行。
-        *lock(&self.shared.stopped) = true;
+        *lock(&self.shared.generation) += 1;
         self.shared.wake.notify_all();
         let Some(t) = thread.take() else { return };
         if t.thread().id() == std::thread::current().id() {
@@ -199,6 +205,7 @@ struct Worker {
     env: Arc<Environment>,
     shared: Arc<Shared>,
     backoff: Backoff,
+    generation: u64,
 }
 
 /// 一轮连接内的状态。
@@ -210,7 +217,7 @@ struct Session<'a> {
 
 impl Worker {
     fn stopped(&self) -> bool {
-        *lock(&self.shared.stopped)
+        *lock(&self.shared.generation) != self.generation
     }
 
     fn set(&self, state: PushState, code: Option<PushError>) {
@@ -220,13 +227,13 @@ impl Worker {
 
     /// 等待 `seconds` 秒；期间被停止返回 true。
     fn wait(&self, seconds: f64) -> bool {
-        let guard = lock(&self.shared.stopped);
+        let guard = lock(&self.shared.generation);
         let (guard, _) = self
             .shared
             .wake
-            .wait_timeout_while(guard, Duration::from_secs_f64(seconds.max(0.0)), |stopped| !*stopped)
+            .wait_timeout_while(guard, Duration::from_secs_f64(seconds.max(0.0)), |g| *g == self.generation)
             .unwrap_or_else(PoisonError::into_inner);
-        *guard
+        *guard != self.generation
     }
 
     fn run(mut self) {

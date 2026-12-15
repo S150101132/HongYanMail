@@ -32,8 +32,19 @@ pub fn key_path(path: &Path) -> PathBuf {
     path.with_extension("key")
 }
 
-fn has_data(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+/// 库文件或它的 WAL 里是否已有数据。读不出文件信息（权限、被占用）时按“有数据”处理：宁可锁定，也不新建密钥。
+fn has_data(path: &Path) -> VaultResult<bool> {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    for p in [path.to_owned(), PathBuf::from(wal)] {
+        match std::fs::metadata(&p) {
+            Ok(m) if m.len() > 0 => return Ok(true),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(VaultError::Locked),
+        }
+    }
+    Ok(false)
 }
 
 impl Store {
@@ -50,12 +61,16 @@ impl Store {
         let key = match std::fs::read(&key_file) {
             Ok(sealed) => protector.unprotect(&sealed)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if has_data(path) {
+                if has_data(path)? {
                     return Err(VaultError::Locked);
                 }
                 let key = Sealer::generate_key()?;
-                crate::file::write_bytes_atomic(&key_file, &protector.protect(&key)?)?;
-                key.to_vec()
+                // 只创建、不替换：两个同时首次打开的人里，后到的用先到的那把钥。
+                if crate::file::create_exclusive(&key_file, &protector.protect(&key)?)? {
+                    key.to_vec()
+                } else {
+                    protector.unprotect(&std::fs::read(&key_file).map_err(|_| VaultError::Io)?)?
+                }
             }
             Err(_) => return Err(VaultError::Io),
         };

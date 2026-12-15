@@ -125,3 +125,29 @@ fn real_dpapi_round_trip() {
     assert_eq!(Dpapi.unprotect(&sealed).ok().as_deref(), Some(&b"secret"[..]));
     assert_eq!(Dpapi.unprotect(b"garbage"), Err(VaultError::Locked));
 }
+
+#[test]
+fn wal_only_data_also_counts_as_data() {
+    let dir = Scratch::new("walonly");
+    let path = dir.0.join("t.db");
+    std::fs::write(&path, b"").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.0.join("t.db-wal"), b"pending").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(Store::open(&path, &Identity, Durability::Full, "").err(), Some(VaultError::Locked));
+}
+
+#[test]
+fn concurrent_first_open_agrees_on_one_key() {
+    let dir = Scratch::new("race");
+    let path = dir.0.join("r.db");
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let p = path.clone();
+            std::thread::spawn(move || {
+                Store::open(&p, &Identity, Durability::Normal, "").map(|s| *s.sealer().key_bytes())
+            })
+        })
+        .collect();
+    let keys: Vec<[u8; 32]> = handles.into_iter().filter_map(|h| h.join().ok()?.ok()).collect();
+    assert!(!keys.is_empty() && keys.iter().all(|k| *k == keys[0]), "all openers use the same key");
+    assert_eq!(std::fs::read(path.with_extension("key")).ok().as_deref(), Some(&keys[0][..]));
+}

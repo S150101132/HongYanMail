@@ -50,12 +50,22 @@ mod win {
                 )
             }
         };
-        if ok == 0 || output.pbData.is_null() {
+        if ok == 0 {
             return Err(if decrypt { VaultError::Locked } else { VaultError::ProtectFailed });
         }
+        if output.pbData.is_null() {
+            return Ok(Vec::new()); // 空明文。
+        }
+        let len = output.cbData as usize;
         // SAFETY: 调用成功时 output 指向系统分配的 cbData 字节。
-        let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
-        // SAFETY: pbData 由 DPAPI 用 LocalAlloc 分配。
+        let bytes = unsafe { std::slice::from_raw_parts(output.pbData, len) }.to_vec();
+        if decrypt {
+            // 释放前抹掉明文副本。SAFETY: 同一块 cbData 字节，此后不再读取。
+            for i in 0..len {
+                unsafe { std::ptr::write_volatile(output.pbData.add(i), 0) };
+            }
+        }
+        // SAFETY: pbData 由 DPAPI 用 LocalAlloc 分配，只释放一次。
         unsafe { LocalFree(output.pbData.cast()) };
         Ok(bytes)
     }
