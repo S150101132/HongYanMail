@@ -9,8 +9,8 @@
 | B3 | hy-protocol | 传输：同源、登录页解析、扩展 JSON、RPC 白名单、失败分类、响应上限 | ✓ |
 | B4 | hy-protocol | 类型化客户端：文件夹、列表、读信、分段、搜索、标记、移动、文件夹管理 | ✓ |
 | B5 | hy-protocol | 写信提交、上传、草稿、定时、撤回、投递状态、规则/标签/自动回复、通讯录、证书目录 | ✓ |
-| B6 | hy-protocol | 推送通道（Socket.IO v2 / Engine.IO v3） | ○ |
-| B7 | hy-vault | DPAPI + AES-GCM + SQLite 唯一实现，兼容读取原数据文件 | ○ |
+| B6 | hy-protocol | 推送通道（Socket.IO v2 / Engine.IO v3） | ✓ |
+| B7 | hy-vault | DPAPI + AES-GCM + SQLite 唯一实现，兼容读取原数据文件 | ✓ |
 | B8 | hy-mime | 解析、清洗、纯文本、iCalendar | ○ |
 | B9 | hy-crypto | CMS 解密/加密/签名/验签、PFX | ○ |
 | B10 | hy-mail | 同步/缓存/阅读用例 | ○ |
