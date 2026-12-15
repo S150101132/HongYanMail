@@ -77,3 +77,42 @@ fn unschedule_requires_the_mail_to_be_scheduled() {
     let (c, _) = client(vec![ok(r#"{"code":"S_OK","var":[{"id":"d1","flags":{}}]}"#)]);
     assert_eq!(c.unschedule("d1").err().map(|e| e.code), Some(ErrorCode::NotScheduled));
 }
+
+#[test]
+fn recall_without_recipient_answers_is_unconfirmed() {
+    let (c, _) = client(vec![ok(r#"{"code":"S_OK","var":[{"id":"m1"}]}"#), ok(r#"{"code":"S_OK","var":{"note":1}}"#)]);
+    assert_eq!(c.recall("m1").err().map(|e| e.code), Some(ErrorCode::RecallUnconfirmed));
+}
+
+#[test]
+fn unschedule_fails_if_the_new_draft_is_still_scheduled() {
+    let scheduled = r#"{"code":"S_OK","var":[{"id":"d1","flags":{"scheduleDelivery":true}}]}"#;
+    let (c, _) = client(vec![
+        ok(scheduled),
+        ok(r#"{"code":"S_OK","var":{"id":"c1","subject":"s","scheduleDate":"2026-12-20 08:00:00"}}"#),
+        ok(r#"{"code":"S_OK","draftId":"d2"}"#),
+        ok(r#"{"code":"S_OK","var":[{"id":"d2","flags":{"scheduleDelivery":true}}]}"#),
+    ]);
+    assert_eq!(c.unschedule("d1").err().map(|e| e.code), Some(ErrorCode::ScheduleUnconfirmed));
+    let (c, script) = client(vec![
+        ok(scheduled),
+        ok(r#"{"code":"S_OK","var":{"id":"c1","subject":"s","scheduleDate":"2026-12-20 08:00:00","other":1}}"#),
+        ok(r#"{"code":"S_OK","draftId":"d2"}"#),
+        ok(r#"{"code":"S_OK","var":[{"id":"d2","flags":{}}]}"#),
+    ]);
+    assert_eq!(c.unschedule("d1").ok().as_deref(), Some("d2"));
+    let save = body(&script, 2);
+    assert_eq!(save["attrs"], json!({"subject": "s", "scheduleDate": null}));
+}
+
+#[test]
+fn preencoded_delivery_refuses_unsafe_field_names() {
+    let (c, script) = client(vec![]);
+    for name in ["a\"\r\nX: 1", "lettercontent", ""] {
+        assert_eq!(
+            c.deliver_preencoded("c1", &[(name, "v")], "MIME").err().map(|e| e.code),
+            Some(ErrorCode::InvalidRequest)
+        );
+    }
+    assert!(requests(&script).is_empty());
+}

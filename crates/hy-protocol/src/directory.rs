@@ -128,8 +128,16 @@ impl Coremail {
             .collect())
     }
 
+    /// 目录根部门名（一次登录内不变，缓存到 `close()`）。
     fn root_name(&self) -> AppResult<Option<String>> {
-        Ok(self.directory_tree()?.first().map(|r| r.name.clone()))
+        if let Some(cached) = self.cached_root_name() {
+            return Ok(Some(cached));
+        }
+        let name = self.directory_tree()?.first().map(|r| r.name.clone());
+        if let Some(n) = &name {
+            self.cache_root_name(n.clone());
+        }
+        Ok(name)
     }
 
     /// 一个部门自己的人（不含下级部门），以及服务器报告的部门总人数。

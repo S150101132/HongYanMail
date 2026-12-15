@@ -155,7 +155,7 @@ fn rule_calls_send_webmail_payloads() {
     let (c, script) =
         client(vec![ok(r#"{"code":"S_OK","var":[{"id":1,"name":"a"}]}"#), s_ok(), s_ok(), s_ok(), s_ok()]);
     assert_eq!(c.mail_rules().map(|r| r.len()).ok(), Some(1));
-    c.add_mail_rule(&json!({"name": "a"})).unwrap_or_else(|e| panic!("{e}"));
+    c.add_mail_rule(&json!({"name": "a"}).as_object().cloned().unwrap_or_default()).unwrap_or_else(|e| panic!("{e}"));
     c.move_mail_rule(&json!(1), &json!("2")).unwrap_or_else(|e| panic!("{e}"));
     c.set_mail_rule_disabled(&json!(1), true).unwrap_or_else(|e| panic!("{e}"));
     c.remove_mail_rule(&json!(1)).unwrap_or_else(|e| panic!("{e}"));

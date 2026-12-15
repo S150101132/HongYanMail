@@ -40,6 +40,7 @@ pub enum ReplyKind {
     ReplyAll,
 }
 
+/// `mbox:compose continue` 的 var：id 字符串，或 `{id}`。
 fn compose_id(value: Option<&Value>) -> AppResult<String> {
     let id = match value {
         Some(Value::Object(m)) => m.get("id"),
@@ -51,10 +52,19 @@ fn compose_id(value: Option<&Value>) -> AppResult<String> {
         .ok_or_else(|| ErrorCode::InvalidResponse.into())
 }
 
-fn multipart_boundary() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("Hongyan{nanos:032x}")
+/// 随机分隔符；万一出现在内容里就换一个。
+fn multipart_boundary(parts: &[&[u8]]) -> String {
+    loop {
+        let b = format!("Hongyan{:016x}{:016x}", fastrand::u64(..), fastrand::u64(..));
+        if !parts.iter().any(|p| p.windows(b.len()).any(|w| w == b.as_bytes())) {
+            return b;
+        }
+    }
+}
+
+/// multipart 表单字段名：只允许 ASCII 字母数字和 `_-.`。
+fn field_name_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 
 impl Coremail {
@@ -98,7 +108,9 @@ impl Coremail {
         let response =
             self.session().post("XT/jsp/compose.jsp", &[], "application/x-www-form-urlencoded", form.into_bytes())?;
         let var = response.get("var").and_then(Value::as_object).cloned().ok_or(ErrorCode::InvalidResponse)?;
-        compose_id(var.get("id"))?;
+        if !var.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+            return Err(ErrorCode::InvalidResponse.into());
+        }
         Ok(var)
     }
 
@@ -122,7 +134,7 @@ impl Coremail {
         let mut offset = 0;
         loop {
             let chunk = &attachment.payload[offset..(offset + CHUNK).min(size)];
-            let boundary = multipart_boundary();
+            let boundary = multipart_boundary(&[chunk]);
             let mut data = format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
                 attachment.name, attachment.media_type
@@ -180,7 +192,12 @@ impl Coremail {
     /// 提交已完整构建的 MIME（webmail 的 lettercontent 路径）。S/MIME 自发自收 2026-10-17 实测：
     /// 邮件按原样到达，而通过 `mbox:compose` 的 extraHeaders 会被忽略。
     pub fn deliver_preencoded(&self, compose_id: &str, fields: &[(&str, &str)], letter: &str) -> AppResult<Value> {
-        let boundary = multipart_boundary();
+        if fields.iter().any(|(name, _)| !field_name_ok(name) || *name == "lettercontent") {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
+        let contents: Vec<&[u8]> =
+            fields.iter().map(|(_, v)| v.as_bytes()).chain(std::iter::once(letter.as_bytes())).collect();
+        let boundary = multipart_boundary(&contents);
         let mut data = Vec::new();
         for (name, value) in fields.iter().chain(std::iter::once(&("lettercontent", letter))) {
             data.extend_from_slice(

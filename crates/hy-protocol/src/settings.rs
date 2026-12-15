@@ -583,11 +583,10 @@ impl Coremail {
     }
 
     /// webmail：`user:addMailRules {items:[rule]}`，disabled 缺省 false。
-    pub fn add_mail_rule(&self, rule: &Value) -> AppResult<()> {
-        let mut item = json!({"disabled": false});
-        if let (Some(m), Some(r)) = (item.as_object_mut(), rule.as_object()) {
-            m.extend(r.clone());
-        }
+    pub fn add_mail_rule(&self, rule: &Map<String, Value>) -> AppResult<()> {
+        let mut item = Map::new();
+        item.insert("disabled".into(), Value::Bool(false));
+        item.extend(rule.clone());
         self.write(Func::AddMailRules, &json!({"items": [item]})).map(drop)
     }
 

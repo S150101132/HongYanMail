@@ -86,6 +86,7 @@ pub struct Coremail {
     session: Session,
     folder_ids: Mutex<HashMap<Mailbox, HashSet<String>>>,
     zone: Mutex<Option<chrono::FixedOffset>>,
+    root_name: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Coremail {
@@ -197,7 +198,7 @@ impl Coremail {
     pub fn login(base_url: &str, uid: &str, password: &str, http: Arc<dyn Client>) -> AppResult<Self> {
         let session = Session::new(base_url, http)?;
         session.login(uid, password)?;
-        let me = Self { session, folder_ids: Mutex::default(), zone: Mutex::default() };
+        let me = Self { session, folder_ids: Mutex::default(), zone: Mutex::default(), root_name: Mutex::default() };
         match me.list_folders(&Mailbox::own()) {
             Ok(_) => Ok(me),
             Err(e) => {
@@ -219,6 +220,15 @@ impl Coremail {
         self.session.close();
         lock(&self.folder_ids).clear();
         *lock(&self.zone) = None;
+        *lock(&self.root_name) = None;
+    }
+
+    pub(crate) fn cached_root_name(&self) -> Option<String> {
+        lock(&self.root_name).clone()
+    }
+
+    pub(crate) fn cache_root_name(&self, name: String) {
+        *lock(&self.root_name) = Some(name);
     }
 
     pub(crate) fn read_call(&self, func: Func, payload: &Value) -> AppResult<Value> {

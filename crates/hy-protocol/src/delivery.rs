@@ -140,12 +140,15 @@ impl Coremail {
         attrs.insert("scheduleDate".into(), Value::Null);
         let id = draft.get("id").and_then(Value::as_str).unwrap_or_default();
         let response = self.compose_submit(crate::compose::ComposeAction::Save, id, &attrs)?;
-        let draft_id = response.get("draftId").and_then(Value::as_str).map(str::to_owned);
-        let still = self.scheduled_messages(100)?.iter().any(|m| m.remote_id == message_id);
-        match draft_id {
-            Some(d) if !still => Ok(d),
-            _ => Err(ErrorCode::ScheduleUnconfirmed.into()),
+        let unconfirmed = || AppError::new(ErrorCode::ScheduleUnconfirmed);
+        let draft_id =
+            response.get("draftId").and_then(Value::as_str).filter(|d| !d.is_empty()).ok_or_else(unconfirmed)?;
+        // 原邮件和新草稿都不能再是定时邮件。
+        let scheduled = self.scheduled_messages(100)?;
+        if scheduled.iter().any(|m| m.remote_id == message_id || m.remote_id == draft_id) {
+            return Err(unconfirmed());
         }
+        Ok(draft_id.to_owned())
     }
 
     /// 撤回已发邮件（webmail 的顺序）：先 `cancelDeliver` 取消还在队列里的投递；服务器说找不到时
@@ -174,12 +177,16 @@ impl Coremail {
             Outcome::Ok(v) => v,
             Outcome::Refused(code) => return Err(recall_error(&code)),
         };
-        let states = response.get("var").and_then(Value::as_object).filter(|m| !m.is_empty());
-        let states = states.ok_or_else(|| AppError::new(ErrorCode::RecallUnconfirmed))?;
-        Ok(RecallResult {
-            cancelled: false,
-            states: states.iter().filter(|(k, _)| k.contains('@')).map(|(k, v)| (k.clone(), v.clone())).collect(),
-        })
+        // 只有服务器逐个收件人回答了才算撤回请求已受理。
+        let states: BTreeMap<String, Value> = response
+            .get("var")
+            .and_then(Value::as_object)
+            .map(|m| m.iter().filter(|(k, _)| k.contains('@')).map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        if states.is_empty() {
+            return Err(ErrorCode::RecallUnconfirmed.into());
+        }
+        Ok(RecallResult { cancelled: false, states })
     }
 
     /// 邀请邮件对应的服务器日程记录（`readMessage` 的 var.calendar，2026-10-18 只读实测）。
