@@ -109,7 +109,7 @@ pub struct Session {
     base: Url,
     origin: Origin,
     client: Arc<dyn Client>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -133,7 +133,7 @@ impl Session {
         }
         base.set_query(None);
         base.set_fragment(None);
-        Ok(Self { base, origin, client, state: Mutex::new(State::default()) })
+        Ok(Self { base, origin, client, state: Arc::new(Mutex::new(State::default())) })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -385,6 +385,37 @@ impl Session {
         // 路径更长的在前（RFC 6265 §5.4）。
         matching.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
         matching.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
+    }
+
+    /// webmail 首页（推送设置在这里），最多 4 MiB。
+    pub(crate) fn landing_page(&self) -> AppResult<String> {
+        let sid = self.require_sid()?;
+        let mut url = self.join("XT/index.jsp")?;
+        url.query_pairs_mut().append_pair("sid", &sid);
+        let (raw, _) = self.fetch(Method::Get, url, vec![], Vec::new())?;
+        Ok(String::from_utf8_lossy(&raw[..raw.len().min(4 << 20)]).into_owned())
+    }
+
+    /// 推送握手用的 sid 和 Cookie 头：发往 `/socket.io/` 的 Cookie，没有 `Coremail.sid` 时补上
+    /// （Cookie 被限定在 /coremail 下，2026-10-17 实测握手靠它认证）。
+    pub(crate) fn push_cookie(&self) -> Option<(String, String)> {
+        let sid = self.sid()?;
+        let mut cookie = self.cookies_for("/socket.io/1/");
+        if !cookie.split("; ").any(|c| c.starts_with("Coremail.sid=")) {
+            if !cookie.is_empty() {
+                cookie.push_str("; ");
+            }
+            cookie.push_str(&format!("Coremail.sid={sid}"));
+        }
+        Some((sid, cookie))
+    }
+
+    /// 一个判断“仍是 `sid` 这次登录”的函数（推送线程用来发现会话被替换）。
+    pub(crate) fn still_signed_in_as(&self, sid: String) -> std::sync::Arc<dyn Fn() -> bool + Send + Sync> {
+        let state = self.state.clone();
+        Arc::new(move || {
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sid.as_deref() == Some(sid.as_str())
+        })
     }
 
     /// 服务器来源，例如 `https://newmail.inspur.com`（端口非 443 时带端口）。
