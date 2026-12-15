@@ -11,6 +11,10 @@ role = "领域词表与纯规则：错误码、邮件时间、会话、搜索筛
 layer = 1
 role = "Coremail 传输与类型化客户端：同源 HTTPS、登录、JSON-RPC、推送。"
 
+[crates.hy-mime]
+layer = 1
+role = "邮件内容：MIME 解析、HTML 两级清洗（安全/富文本）、HTML 转纯文本。不联网、不存盘。"
+
 [crates.hy-vault]
 layer = 1
 role = "本机加密存储的唯一实现：DPAPI 保护的密钥、AES-256-GCM 记录、SQLite 库、DPAPI 文件。兼容原数据文件。"

@@ -16,6 +16,8 @@ pub enum EncryptionState {
     Decrypted,
     /// 证书未解锁，读不到正文。
     Locked,
+    /// 加密或签名封装格式不支持（正文只是一句提示）。
+    Unsupported,
 }
 
 /// 判断结果。
