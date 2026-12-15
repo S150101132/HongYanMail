@@ -192,3 +192,55 @@ fn post_redirect_307_is_not_resent() {
     assert_eq!(s.call(Func::Compose, &json!({})).map_err(|e| e.code), Err(ErrorCode::NetworkError));
     assert_eq!(requests(&script).len(), 1);
 }
+
+#[test]
+fn clearing_cookie_on_other_path_keeps_session_cookie() {
+    let with = |body: &str, cookie: &str| {
+        Ok(Response {
+            status: 200,
+            headers: vec![("Set-Cookie".into(), cookie.into())],
+            body: body.as_bytes().to_vec(),
+        })
+    };
+    let (s, script) = session(vec![
+        with(SIMPLE_FORM, "Coremail.sid=real; Path=/coremail"),
+        with("<html></html>", "Coremail.sid=; Path=/; Expires=Thu, 01-Jan-1970 00:00:00 GMT"),
+        ok("{\"code\":\"S_OK\",\"var\":[]}"),
+    ]);
+    s.login("uid", "pw").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.sid().as_deref(), Some("real"));
+    let _ = s.call(Func::GetAllFolders, &json!({}));
+    let last = requests(&script).pop().unwrap_or_else(|| panic!("request"));
+    let cookie = last.headers.iter().find(|(k, _)| k == "Cookie").map(|(_, v)| v.as_str());
+    assert_eq!(cookie, Some("Coremail.sid=real"));
+}
+
+#[test]
+fn deleted_cookie_is_not_a_session() {
+    let with = |body: &str, cookie: &str| {
+        Ok(Response {
+            status: 200,
+            headers: vec![("Set-Cookie".into(), cookie.into())],
+            body: body.as_bytes().to_vec(),
+        })
+    };
+    let (s, _) = session(vec![
+        ok(SIMPLE_FORM),
+        with("<html></html>", "Coremail.sid=deleted; Expires=Thu, 01-Jan-1970 00:00:00 GMT"),
+    ]);
+    assert_eq!(s.login("uid", "pw").map_err(|e| e.code), Err(ErrorCode::AuthChallenge));
+    assert_eq!(s.cookie_header(), "");
+}
+
+#[test]
+fn fragment_is_not_sent_and_get_has_no_content_type() {
+    let (s, script) = session(vec![
+        Ok(Response { status: 302, headers: vec![("Location".into(), "/coremail/#top".into())], body: vec![] }),
+        ok(SIMPLE_FORM),
+        redirect("/coremail/XT/index.jsp?sid=abc#inbox"),
+        ok("<html></html>"),
+    ]);
+    s.login("uid", "pw").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.sid().as_deref(), Some("abc"));
+    assert!(requests(&script).iter().all(|r| !r.url.contains('#')));
+}

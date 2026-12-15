@@ -65,6 +65,7 @@ impl UreqClient {
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
         let agent = ureq::Agent::config_builder()
             .tls_config(tls)
+            .https_only(true)
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_global(Some(timeout))
@@ -92,8 +93,12 @@ impl Client for UreqClient {
         for (k, v) in &request.headers {
             builder = builder.header(k, v);
         }
-        let http_request = builder.body(request.body.clone()).map_err(|_| Failure::Network)?;
-        let mut response = self.agent.run(http_request).map_err(classify)?;
+        // GET 不带正文（否则 ureq 会发 `Content-Length: 0`）；POST 不复制正文。
+        let run = match request.method {
+            Method::Get => builder.body(()).map(|r| self.agent.run(r)),
+            Method::Post => builder.body(request.body.as_slice()).map(|r| self.agent.run(r)),
+        };
+        let mut response = run.map_err(|_| Failure::Network)?.map_err(classify)?;
         let status = response.status().as_u16();
         let headers = response
             .headers()

@@ -18,6 +18,8 @@ use url::Url;
 /// 响应正文上限。
 pub const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
+/// [`Session::post`] 可用的 JSP 端点（原系统实测过的全部）。
+const JSP_ENDPOINTS: &[&str] = &["XT/jsp/compose.jsp", "XT/jsp/mail.jsp", "XT/jsp/upload.jsp", "XT/jsp/mformdata.jsp"];
 /// 每个 JSON-RPC 请求在 tz 头里声明的时区，也是存储时区（`mail_time`）。
 const RPC_CONTENT_TYPE: &str = "text/x-json; tz=\"Asia/Riyadh\"";
 
@@ -99,7 +101,7 @@ fn origin_of(url: &Url) -> AppResult<Origin> {
 #[derive(Debug, Default)]
 struct State {
     sid: Option<String>,
-    cookies: Vec<(String, String)>,
+    cookies: Vec<Cookie>,
 }
 
 /// 一个 Coremail 会话。可在多个线程间共享。
@@ -165,6 +167,15 @@ impl Session {
     /// 以用户名和密码登录。密码只出现在发往同源登录表单的请求体里。
     pub fn login(&self, uid: &str, password: &str) -> AppResult<()> {
         self.close();
+        let result = self.try_login(uid, password);
+        if result.is_err() {
+            // 中途失败时不留下半截登录的 Cookie。
+            self.close();
+        }
+        result
+    }
+
+    fn try_login(&self, uid: &str, password: &str) -> AppResult<()> {
         let (raw, url) = self.fetch(Method::Get, self.base.clone(), vec![], Vec::new())?;
         let page = String::from_utf8_lossy(&raw);
         let form = login_page::login_form(&page).ok_or_else(|| AppError::new(ErrorCode::UnsupportedLogin))?;
@@ -200,7 +211,13 @@ impl Session {
             .filter(|s| !s.is_empty())
             .or_else(|| login_page::embedded_sid(&page))
             .or_else(|| {
-                self.state().cookies.iter().find(|(k, v)| k == "Coremail.sid" && !v.is_empty()).map(|(_, v)| v.clone())
+                let state = self.state();
+                let path = final_url.path();
+                state
+                    .cookies
+                    .iter()
+                    .find(|c| c.name == "Coremail.sid" && !c.value.is_empty() && c.matches(path))
+                    .map(|c| c.value.clone())
             });
         match sid {
             Some(sid) if sid.len() <= 512 && !sid.contains(|c: char| c.is_whitespace() || "<>\"'".contains(c)) => {
@@ -227,7 +244,8 @@ impl Session {
             if origin_of(&url)? != self.origin {
                 return Err(ErrorCode::UnsafeOrigin.into());
             }
-            if url.path() == entry.path() && url.query_pairs().filter(|(k, _)| k == "sid").count() == 1 {
+            if url.path() == entry.path() && url.query_pairs().filter(|(k, v)| k == "sid" && !v.is_empty()).count() == 1
+            {
                 found.push(url);
             }
         }
@@ -268,20 +286,30 @@ impl Session {
 
     /// 向 `path`（相对服务器根目录，如 `XT/jsp/compose.jsp`）POST 并按 RPC 响应解码。
     /// 查询参数自动以 `sid` 开头。
-    pub fn post(&self, path: &str, query: &[(&str, &str)], content_type: &str, body: Vec<u8>) -> AppResult<Value> {
+    /// 只接受 [`JSP_ENDPOINTS`] 里实测过的端点，保持“只能调用列出的接口”这条保证。
+    pub(crate) fn post(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> AppResult<Value> {
         match self.post_outcome(path, query, content_type, body)? {
             Outcome::Ok(v) => Ok(v),
             Outcome::Refused(_) => Err(ErrorCode::RpcRejected.into()),
         }
     }
 
-    pub fn post_outcome(
+    pub(crate) fn post_outcome(
         &self,
         path: &str,
         query: &[(&str, &str)],
         content_type: &str,
         body: Vec<u8>,
     ) -> AppResult<Outcome> {
+        if !JSP_ENDPOINTS.contains(&path) || query.iter().any(|(k, _)| *k == "sid") {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
         let sid = self.require_sid()?;
         let mut url = self.join(path)?;
         {
@@ -348,7 +376,15 @@ impl Session {
 
     /// 发往同源的 Cookie 头（推送握手用）。
     pub fn cookie_header(&self) -> String {
-        self.state().cookies.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+        self.cookies_for(self.base.path())
+    }
+
+    fn cookies_for(&self, path: &str) -> String {
+        let state = self.state();
+        let mut matching: Vec<&Cookie> = state.cookies.iter().filter(|c| c.matches(path)).collect();
+        // 路径更长的在前（RFC 6265 §5.4）。
+        matching.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
+        matching.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
     }
 
     /// 服务器来源，例如 `https://newmail.inspur.com`（端口非 443 时带端口）。
@@ -374,6 +410,8 @@ impl Session {
     ) -> AppResult<(Vec<u8>, Url)> {
         let (mut method, mut url, mut body) = (method, url, body);
         for _ in 0..=MAX_REDIRECTS {
+            // 片段不发给服务器（与 urllib 一致；http::Uri 也不接受 `#`）。
+            url.set_fragment(None);
             if origin_of(&url)? != self.origin {
                 return Err(ErrorCode::UnsafeOrigin.into());
             }
@@ -381,7 +419,7 @@ impl Session {
             if method == Method::Get {
                 all.retain(|(k, _)| !k.eq_ignore_ascii_case("Content-Type"));
             }
-            let cookie = self.cookie_header();
+            let cookie = self.cookies_for(url.path());
             if !cookie.is_empty() {
                 all.push(("Cookie".to_owned(), cookie));
             }
@@ -393,7 +431,7 @@ impl Session {
                     Failure::Network => ErrorCode::NetworkError,
                 })
             })?;
-            self.store_cookies(&response);
+            self.store_cookies(&response, &url);
             match response.status {
                 301 | 302 | 303 | 307 | 308 => {
                     let location = response.header("Location").ok_or_else(|| AppError::new(ErrorCode::NetworkError))?;
@@ -424,19 +462,87 @@ impl Session {
         Err(ErrorCode::NetworkError.into())
     }
 
-    fn store_cookies(&self, response: &Response) {
+    fn store_cookies(&self, response: &Response, url: &Url) {
         let mut state = self.state();
         for header in response.headers_named("Set-Cookie") {
-            let mut parts = header.split(';');
-            let Some((name, value)) = parts.next().and_then(|p| p.split_once('=')) else { continue };
-            let (name, value) = (name.trim().to_owned(), value.trim().to_owned());
-            let expired = parts.any(|a| a.trim().to_ascii_lowercase().starts_with("max-age=0"));
-            state.cookies.retain(|(k, _)| *k != name);
-            if !expired && !name.is_empty() {
-                state.cookies.push((name, value));
+            let Some(cookie) = Cookie::parse(header, url, chrono::Utc::now()) else { continue };
+            state.cookies.retain(|c| !(c.name == cookie.name && c.path == cookie.path));
+            if !cookie.expired {
+                state.cookies.push(cookie);
             }
         }
     }
+}
+
+/// 一个 Cookie（只存同源的；按 名称+路径 区分，与 urllib 的 CookieJar 一致）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Cookie {
+    name: String,
+    value: String,
+    path: String,
+    expired: bool,
+}
+
+impl Cookie {
+    /// 解析 `Set-Cookie`。`Domain` 与请求主机不符的丢弃；`Max-Age`（整数，≤0 过期）优先于 `Expires`。
+    fn parse(header: &str, url: &Url, now: chrono::DateTime<chrono::Utc>) -> Option<Self> {
+        let mut parts = header.split(';');
+        let (name, value) = parts.next()?.split_once('=')?;
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let (mut path, mut max_age, mut expires) = (None, None, None);
+        for attr in parts {
+            let (k, v) = attr.split_once('=').unwrap_or((attr, ""));
+            let v = v.trim();
+            match k.trim().to_ascii_lowercase().as_str() {
+                "path" if v.starts_with('/') => path = Some(v.to_owned()),
+                "max-age" => max_age = Some(v.parse::<i64>().unwrap_or(0)),
+                "expires" => expires = parse_cookie_date(v),
+                "domain" => {
+                    let domain = v.trim_start_matches('.').to_ascii_lowercase();
+                    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+                    if host != domain && !host.ends_with(&format!(".{domain}")) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let expired = match (max_age, expires) {
+            (Some(age), _) => age <= 0,
+            (None, Some(at)) => at <= now,
+            (None, None) => false,
+        };
+        let path = path.unwrap_or_else(|| default_cookie_path(url.path()));
+        Some(Self { name: name.to_owned(), value: value.trim().to_owned(), path, expired })
+    }
+
+    /// RFC 6265 path-match。
+    fn matches(&self, request_path: &str) -> bool {
+        request_path == self.path
+            || (request_path.starts_with(&self.path)
+                && (self.path.ends_with('/') || request_path[self.path.len()..].starts_with('/')))
+    }
+}
+
+/// RFC 6265 默认路径：请求路径去掉最后一段。
+fn default_cookie_path(path: &str) -> String {
+    match path.rfind('/') {
+        Some(0) | None => "/".to_owned(),
+        Some(i) => path[..i].to_owned(),
+    }
+}
+
+/// `Expires` 的常见写法（RFC 1123、带连字符的 Netscape 格式）。认不出的当作没有。
+fn parse_cookie_date(v: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let v = v.trim().trim_end_matches(" GMT").trim_end_matches(" UTC");
+    let rest = v.split_once(", ").map_or(v, |(_, r)| r);
+    ["%d %b %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%d-%b-%y %H:%M:%S"]
+        .iter()
+        .find_map(|f| chrono::NaiveDateTime::parse_from_str(rest, f).ok())
+        .map(|d| d.and_utc())
 }
 
 fn trim_start(raw: &[u8]) -> &[u8] {
@@ -472,4 +578,43 @@ fn is_server_code(c: &str) -> bool {
         && matches!(b[1], b'A' | b'S')
         && b[2] == b'_'
         && b[3..].iter().all(|x| x.is_ascii_uppercase() || x.is_ascii_digit() || *x == b'_')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: &str) -> chrono::DateTime<chrono::Utc> {
+        parse_cookie_date(s).unwrap_or_else(|| panic!("date {s}"))
+    }
+
+    fn parse(header: &str) -> Option<Cookie> {
+        let url = Url::parse("https://mail.example.com/coremail/index.jsp").unwrap_or_else(|e| panic!("{e}"));
+        Cookie::parse(header, &url, at("Mon, 15 Dec 2026 12:00:00 GMT"))
+    }
+
+    #[test]
+    fn expiry_by_max_age_and_expires() {
+        let alive = |h: &str| parse(h).is_some_and(|c| !c.expired);
+        assert!(alive("Coremail.sid=abc; Path=/coremail"));
+        assert!(alive("a=1; Max-Age=086400"));
+        assert!(!alive("a=1; Max-Age=0"));
+        assert!(!alive("a=1; Max-Age=-1"));
+        assert!(!alive("Coremail.sid=deleted; Expires=Thu, 01-Jan-1970 00:00:00 GMT"));
+        assert!(!alive("a=1; expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+        assert!(alive("a=1; Expires=Fri, 01 Jan 2100 00:00:00 GMT"));
+        assert!(alive("a=1; Max-Age=60; Expires=Thu, 01-Jan-1970 00:00:00 GMT"), "Max-Age 优先");
+        assert!(parse("a=1; Domain=other.com").is_none());
+        assert!(parse("a=1; Domain=.example.com").is_some());
+    }
+
+    #[test]
+    fn path_scoping() {
+        let c = parse("a=1").unwrap_or_else(|| panic!("cookie"));
+        assert_eq!(c.path, "/coremail");
+        assert!(c.matches("/coremail") && c.matches("/coremail/XT/index.jsp"));
+        assert!(!c.matches("/coremailx") && !c.matches("/"));
+        let root = parse("a=1; Path=/").unwrap_or_else(|| panic!("cookie"));
+        assert!(root.matches("/anything"));
+    }
 }
