@@ -5,10 +5,10 @@
 | # | 批次 | 内容 | 状态 |
 | --- | --- | --- | --- |
 | B1 | hy-core | 错误码词表、邮件时间、会话、搜索筛选、AI 同意、诊断脱敏；xtask 架构检查 | ✓ |
-| B2 | hy-core | 邮箱地址唯一解析（替代 12+ 处）、领域值类型（Folder/MessageSummary/…） | ○ |
-| B3 | hy-protocol | 传输：同源、登录页解析、扩展 JSON、RPC 白名单、失败分类、响应上限 | ✱ |
-| B4 | hy-protocol | 类型化客户端：文件夹、列表、读信、分段、搜索、标记、移动、文件夹管理 | ○ |
-| B5 | hy-protocol | 写信提交、上传、草稿、定时、撤回、投递状态、规则/标签/自动回复、通讯录、证书目录 | ○ |
+| B2 | hy-core | 邮箱地址唯一解析（替代 12+ 处）、领域值类型（Folder/MessageSummary/…） | ✓ |
+| B3 | hy-protocol | 传输：同源、登录页解析、扩展 JSON、RPC 白名单、失败分类、响应上限 | ✓ |
+| B4 | hy-protocol | 类型化客户端：文件夹、列表、读信、分段、搜索、标记、移动、文件夹管理 | ✓ |
+| B5 | hy-protocol | 写信提交、上传、草稿、定时、撤回、投递状态、规则/标签/自动回复、通讯录、证书目录 | ✓ |
 | B6 | hy-protocol | 推送通道（Socket.IO v2 / Engine.IO v3） | ○ |
 | B7 | hy-vault | DPAPI + AES-GCM + SQLite 唯一实现，兼容读取原数据文件 | ○ |
 | B8 | hy-mime | 解析、清洗、纯文本、iCalendar | ○ |
