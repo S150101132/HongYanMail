@@ -521,11 +521,13 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "charset",
+ "chrono",
  "hy-core",
  "mailparse",
  "percent-encoding",
  "regex",
  "serde",
+ "serde_json",
  "sha2",
  "url",
 ]
