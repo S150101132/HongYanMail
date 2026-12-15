@@ -1,0 +1,14 @@
+# 鸿雁（Rust 版）
+
+公司 Coremail 服务器的 Windows 桌面客户端，按原 Python 版（`D:\workspace\redocoreemail`，只读参考）的
+真实需求、业务约束和产品形态，用 Rust 重新建立的工程。
+
+- 架构地图与约束：`docs/ARCHITECTURE.md`、`architecture.toml`
+- 架构决策：`docs/adr/`
+- 进度与任务池：`PROGRESS.md`、`TASKS.md`
+
+```powershell
+cargo test                 # 全部测试
+cargo clippy --all-targets # lint（工作区统一规则，警告即失败）
+cargo xtask check          # 架构约束：crate 分层与依赖方向
+```

@@ -1,0 +1,17 @@
+# 鸿雁的架构约束：唯一权威来源。`cargo xtask check` 按这里检查，CI 和提交前都运行。
+#
+# 每个工作区 crate 必须登记一层。crate 只能依赖层号更小的工作区 crate（严格向下），
+# 同层之间、向上依赖一律拒绝。新增 crate 先在这里登记并写明职责。
+
+[crates.hy-core]
+layer = 0
+role = "领域词表与纯规则：错误码、邮件时间、会话、搜索筛选、AI 同意。无 I/O。"
+
+[crates.xtask]
+layer = 99
+role = "开发工具：架构检查。不被任何 crate 依赖。"
+
+# 禁止出现在指定层及以下 crate 中的外部依赖（保持底层纯净）。
+[forbidden]
+# 第 0 层不得联网、不得碰数据库或界面框架。
+"0" = ["reqwest", "ureq", "rusqlite", "tauri", "wry", "tokio"]
