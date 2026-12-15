@@ -44,23 +44,11 @@ mod tests {
 
     #[test]
     fn five_cases() {
-        assert_eq!(
-            access(EncryptionState::Locked, true, || true),
-            Access::Locked
-        );
+        assert_eq!(access(EncryptionState::Locked, true, || true), Access::Locked);
         assert_eq!(access(EncryptionState::None, false, || false), Access::Ok);
-        assert_eq!(
-            access(EncryptionState::Decrypted, false, || false),
-            Access::Ask
-        );
-        assert_eq!(
-            access(EncryptionState::Decrypted, true, || false),
-            Access::Ok
-        );
-        assert_eq!(
-            access(EncryptionState::Decrypted, false, || true),
-            Access::Ok
-        );
+        assert_eq!(access(EncryptionState::Decrypted, false, || false), Access::Ask);
+        assert_eq!(access(EncryptionState::Decrypted, true, || false), Access::Ok);
+        assert_eq!(access(EncryptionState::Decrypted, false, || true), Access::Ok);
     }
 
     #[test]

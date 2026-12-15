@@ -7,6 +7,10 @@
 layer = 0
 role = "领域词表与纯规则：错误码、邮件时间、会话、搜索筛选、AI 同意。无 I/O。"
 
+[crates.hy-protocol]
+layer = 1
+role = "Coremail 传输与类型化客户端：同源 HTTPS、登录、JSON-RPC、推送。"
+
 [crates.xtask]
 layer = 99
 role = "开发工具：架构检查。不被任何 crate 依赖。"

@@ -65,41 +65,29 @@ fn main() -> ExitCode {
 }
 
 fn check() -> Result<(), Vec<String>> {
-    let root =
-        std::env::var("CARGO_MANIFEST_DIR").map_or_else(|_| ".".into(), |d| format!("{d}/.."));
+    let root = std::env::var("CARGO_MANIFEST_DIR").map_or_else(|_| ".".into(), |d| format!("{d}/.."));
     let arch_text = std::fs::read_to_string(format!("{root}/architecture.toml"))
         .map_err(|e| vec![format!("cannot read architecture.toml: {e}")])?;
-    let arch: Architecture = toml::from_str(&arch_text)
-        .map_err(|e| vec![format!("architecture.toml is invalid: {e}")])?;
+    let arch: Architecture =
+        toml::from_str(&arch_text).map_err(|e| vec![format!("architecture.toml is invalid: {e}")])?;
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--no-deps",
-            "--manifest-path",
-        ])
+        .args(["metadata", "--format-version", "1", "--no-deps", "--manifest-path"])
         .arg(format!("{root}/Cargo.toml"))
         .output()
         .map_err(|e| vec![format!("cargo metadata failed: {e}")])?;
-    let meta: Metadata = serde_json::from_slice(&out.stdout)
-        .map_err(|e| vec![format!("cargo metadata output: {e}")])?;
+    let meta: Metadata =
+        serde_json::from_slice(&out.stdout).map_err(|e| vec![format!("cargo metadata output: {e}")])?;
     let mut problems = Vec::new();
-    let members: Vec<&Package> = meta
-        .packages
-        .iter()
-        .filter(|p| meta.workspace_members.contains(&p.id))
-        .collect();
+    let members: Vec<&Package> = meta.packages.iter().filter(|p| meta.workspace_members.contains(&p.id)).collect();
     for pkg in &members {
         let Some(rule) = arch.crates.get(&pkg.name) else {
-            problems.push(format!("crate `{}` is not registered: add [crates.{}] with a layer and role to architecture.toml", pkg.name, pkg.name));
+            problems.push(format!(
+                "crate `{}` is not registered: add [crates.{}] with a layer and role to architecture.toml",
+                pkg.name, pkg.name
+            ));
             continue;
         };
-        for dep in pkg
-            .dependencies
-            .iter()
-            .filter(|d| d.kind.as_deref() != Some("dev"))
-        {
+        for dep in pkg.dependencies.iter().filter(|d| d.kind.as_deref() != Some("dev")) {
             if dep.path.is_some() {
                 match arch.crates.get(&dep.name) {
                     Some(target) if target.layer < rule.layer => {}
@@ -123,14 +111,8 @@ fn check() -> Result<(), Vec<String>> {
     }
     for name in arch.crates.keys() {
         if !members.iter().any(|p| &p.name == name) {
-            problems.push(format!(
-                "architecture.toml lists `{name}`, which is not a workspace crate: remove it"
-            ));
+            problems.push(format!("architecture.toml lists `{name}`, which is not a workspace crate: remove it"));
         }
     }
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems)
-    }
+    if problems.is_empty() { Ok(()) } else { Err(problems) }
 }

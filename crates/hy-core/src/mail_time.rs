@@ -53,11 +53,7 @@ fn read(text: &str, zone: FixedOffset) -> Option<DateTime<FixedOffset>> {
     let naive = NaiveDateTime::parse_from_str(&head, "%Y-%m-%d %H:%M:%S")
         .or_else(|_| NaiveDateTime::parse_from_str(&head, "%Y-%m-%d %H:%M"))
         .ok()
-        .or_else(|| {
-            NaiveDate::parse_from_str(&head, "%Y-%m-%d")
-                .ok()
-                .and_then(|d| d.and_hms_opt(0, 0, 0))
-        })?;
+        .or_else(|| NaiveDate::parse_from_str(&head, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)))?;
     zone.from_local_datetime(&naive).single()
 }
 
@@ -74,10 +70,7 @@ pub fn epoch_seconds(text: &str) -> i64 {
 /// 以 `zone` 写的服务器文本 → 存储用的利雅得文本；读不出的原样返回。
 pub fn stored(text: &str, zone: FixedOffset) -> String {
     match read(text, zone) {
-        Some(v) => v
-            .with_timezone(&store_zone())
-            .format("%Y-%m-%d %H:%M:%S")
-            .to_string(),
+        Some(v) => v.with_timezone(&store_zone()).format("%Y-%m-%d %H:%M:%S").to_string(),
         None => text.to_owned(),
     }
 }
@@ -98,10 +91,7 @@ pub fn account_zone(name: &str) -> Result<FixedOffset, AppError> {
 
 /// `(?:GMT|UTC)?([+-])(\d{1,2})(?::?(\d\d))?`，小时不超过 14。
 fn parse_offset(s: &str) -> Option<f64> {
-    let s = s
-        .strip_prefix("GMT")
-        .or_else(|| s.strip_prefix("UTC"))
-        .unwrap_or(s);
+    let s = s.strip_prefix("GMT").or_else(|| s.strip_prefix("UTC")).unwrap_or(s);
     let mut chars = s.chars();
     let sign = match chars.next()? {
         '+' => 1.0,
@@ -136,10 +126,7 @@ mod tests {
     fn stored_text_is_riyadh() {
         let m = moment("2026-10-17 09:30:00").unwrap_or_else(|| panic!("date"));
         assert_eq!(m.offset().local_minus_utc(), 3 * 3600);
-        assert_eq!(
-            epoch_seconds("2026-10-17 00:00:00"),
-            epoch_seconds("2026-10-17")
-        );
+        assert_eq!(epoch_seconds("2026-10-17 00:00:00"), epoch_seconds("2026-10-17"));
         assert_eq!(epoch_seconds("not a date"), 0);
         assert_eq!(
             moment("2026-10-17 09:30").map(|m| m.timestamp()),
@@ -150,10 +137,7 @@ mod tests {
     #[test]
     fn server_text_converts_to_store_zone() {
         let shanghai = account_zone("Asia/Shanghai").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            stored("2026-10-17 14:00:00", shanghai),
-            "2026-10-17 09:00:00"
-        );
+        assert_eq!(stored("2026-10-17 14:00:00", shanghai), "2026-10-17 09:00:00");
         assert_eq!(stored("garbage", shanghai), "garbage");
     }
 
@@ -164,13 +148,7 @@ mod tests {
         assert_eq!(secs("GMT+8"), Ok(28800));
         assert_eq!(secs("+05:30"), Ok(19800));
         assert_eq!(secs("UTC-0330"), Ok(-12600));
-        assert_eq!(
-            secs("+15").map_err(|e| e.code),
-            Err(ErrorCode::ScheduleZoneUnsupported)
-        );
-        assert_eq!(
-            secs("Europe/Berlin").map_err(|e| e.code),
-            Err(ErrorCode::ScheduleZoneUnsupported)
-        );
+        assert_eq!(secs("+15").map_err(|e| e.code), Err(ErrorCode::ScheduleZoneUnsupported));
+        assert_eq!(secs("Europe/Berlin").map_err(|e| e.code), Err(ErrorCode::ScheduleZoneUnsupported));
     }
 }

@@ -58,11 +58,7 @@ impl SearchFilters {
         let invalid = || AppError::new(ErrorCode::InvalidSearch);
         let get = |k: &str| value.get(k);
         let mut f = Self::default();
-        for (key, slot) in [
-            ("from", &mut f.from),
-            ("to", &mut f.to),
-            ("with", &mut f.with),
-        ] {
+        for (key, slot) in [("from", &mut f.from), ("to", &mut f.to), ("with", &mut f.with)] {
             if let Some(Value::String(text)) = get(key)
                 && !text.trim().is_empty()
             {
@@ -112,9 +108,7 @@ impl SearchFilters {
         let rcpt = fold(row.to);
         let since = self.since.as_deref().map(epoch_seconds);
         let until = self.until.as_deref().map(|d| epoch_seconds(d) + 86_400);
-        let contains = |hay: &str, needle: &Option<String>| {
-            needle.as_ref().is_none_or(|n| hay.contains(&fold(n)))
-        };
+        let contains = |hay: &str, needle: &Option<String>| needle.as_ref().is_none_or(|n| hay.contains(&fold(n)));
         let subject = fold(row.subject);
         contains(&sender, &self.from)
             && contains(&rcpt, &self.to)
@@ -152,31 +146,17 @@ mod tests {
         assert_eq!(f.from.as_deref(), Some("alice"));
         assert!(f.unread && !f.flagged);
         let bad = |v| SearchFilters::parse(&v).map_err(|e| e.code);
-        assert_eq!(
-            bad(json!({"since":"2026-13-01"})),
-            Err(ErrorCode::InvalidSearch)
-        );
-        assert_eq!(
-            bad(json!({"since":"2026-10-02","until":"2026-10-01"})),
-            Err(ErrorCode::InvalidSearch)
-        );
-        assert_eq!(
-            bad(json!({"from":"x".repeat(201)})),
-            Err(ErrorCode::InvalidSearch)
-        );
-        assert!(
-            SearchFilters::parse(&json!({}))
-                .map(|f| f.is_empty())
-                .unwrap_or(false)
-        );
+        assert_eq!(bad(json!({"since":"2026-13-01"})), Err(ErrorCode::InvalidSearch));
+        assert_eq!(bad(json!({"since":"2026-10-02","until":"2026-10-01"})), Err(ErrorCode::InvalidSearch));
+        assert_eq!(bad(json!({"from":"x".repeat(201)})), Err(ErrorCode::InvalidSearch));
+        assert!(SearchFilters::parse(&json!({})).map(|f| f.is_empty()).unwrap_or(false));
     }
 
     #[test]
     fn matches_rows() {
-        let f = SearchFilters::parse(
-            &json!({"with":"bob","since":"2026-10-17","until":"2026-10-17","scope":"subject"}),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+        let f =
+            SearchFilters::parse(&json!({"with":"bob","since":"2026-10-17","until":"2026-10-17","scope":"subject"}))
+                .unwrap_or_else(|e| panic!("{e}"));
         let row = Row {
             from: "Bob <bob@x.com>",
             to: "me@x.com",
@@ -186,12 +166,6 @@ mod tests {
         };
         assert!(f.matches("budget plan", &row));
         assert!(!f.matches("budget memo", &row));
-        assert!(!f.matches(
-            "",
-            &Row {
-                ts: epoch_seconds("2026-10-18 00:00:00"),
-                ..row
-            }
-        ));
+        assert!(!f.matches("", &Row { ts: epoch_seconds("2026-10-18 00:00:00"), ..row }));
     }
 }

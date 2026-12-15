@@ -8,7 +8,10 @@
 - 进度与任务池：`PROGRESS.md`、`TASKS.md`
 
 ```powershell
+pwsh -File scripts/check.ps1   # 一键：fmt、clippy、测试、架构检查（自动找 MinGW）
 cargo test                 # 全部测试
 cargo clippy --all-targets # lint（工作区统一规则，警告即失败）
 cargo xtask check          # 架构约束：crate 分层与依赖方向
 ```
+
+工具链：Rust stable（x86_64-pc-windows-gnu）+ WinLibs MinGW（`dlltool`、`gcc`）。

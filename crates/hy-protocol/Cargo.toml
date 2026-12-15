@@ -1,5 +1,6 @@
 [package]
 name = "hy-protocol"
+description = "Coremail 传输与类型化客户端：同源 HTTPS、登录、JSON-RPC、推送。"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +11,7 @@ hy-core = { version = "0.1.0", path = "../hy-core" }
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-ureq = { version = "3", default-features = false, features = ["native-tls", "cookies", "gzip"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "platform-verifier"] }
 url = "2.5.9"
 
 [lints]

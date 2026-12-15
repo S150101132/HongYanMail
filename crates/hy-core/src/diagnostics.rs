@@ -17,9 +17,7 @@ const OPERATIONS: &[&str] = &[
 ];
 
 fn is_token(s: &str) -> bool {
-    (1..=64).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// 只保留白名单字段和合法取值。
@@ -38,8 +36,7 @@ pub fn sanitize_event(event: &Value) -> Value {
         }
     }
     if let Some(n) = event.get("elapsed_ms").filter(|v| v.is_number())
-        && n.as_f64()
-            .is_some_and(|ms| (0.0..=86_400_000.0).contains(&ms))
+        && n.as_f64().is_some_and(|ms| (0.0..=86_400_000.0).contains(&ms))
     {
         out.insert("elapsed_ms".into(), n.clone());
     }
@@ -53,17 +50,10 @@ mod tests {
 
     #[test]
     fn only_fixed_fields_pass() {
-        let e = sanitize_event(
-            &json!({"operation":"login","error_code":"AUTH_REJECTED","url":"https://x","elapsed_ms":12,
-                                        "operation_id":"has space","capability":"x".repeat(65)}),
-        );
-        assert_eq!(
-            e,
-            json!({"operation":"login","error_code":"AUTH_REJECTED","elapsed_ms":12})
-        );
-        assert_eq!(
-            sanitize_event(&json!({"operation":"rm -rf","elapsed_ms":-1})),
-            json!({})
-        );
+        let e =
+            sanitize_event(&json!({"operation":"login","error_code":"AUTH_REJECTED","url":"https://x","elapsed_ms":12,
+                                        "operation_id":"has space","capability":"x".repeat(65)}));
+        assert_eq!(e, json!({"operation":"login","error_code":"AUTH_REJECTED","elapsed_ms":12}));
+        assert_eq!(sanitize_event(&json!({"operation":"rm -rf","elapsed_ms":-1})), json!({}));
     }
 }

@@ -263,19 +263,11 @@ pub struct AppError {
 
 impl AppError {
     pub fn new(code: ErrorCode) -> Self {
-        Self {
-            code,
-            operation_id: String::new(),
-            category: String::new(),
-        }
+        Self { code, operation_id: String::new(), category: String::new() }
     }
 
     pub fn with_category(code: ErrorCode, category: impl Into<String>) -> Self {
-        Self {
-            code,
-            operation_id: String::new(),
-            category: category.into(),
-        }
+        Self { code, operation_id: String::new(), category: category.into() }
     }
 }
 
@@ -309,8 +301,7 @@ fn looks_like_code(s: &str) -> bool {
     let b = s.as_bytes();
     (3..=64).contains(&b.len())
         && b[0].is_ascii_uppercase()
-        && b.iter()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
+        && b.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
 }
 
 /// 就地为结果中的每个固定代码补上文字（嵌套对象和数组也补，最深 6 层）。
@@ -334,10 +325,7 @@ fn fill(value: &mut serde_json::Value, depth: usize) {
                 };
                 let has_text = map.get(*text_key).is_some_and(truthy);
                 if !has_text {
-                    map.insert(
-                        (*text_key).to_owned(),
-                        Value::String(user_message(&code).to_owned()),
-                    );
+                    map.insert((*text_key).to_owned(), Value::String(user_message(&code).to_owned()));
                 }
             }
             for v in map.values_mut() {
@@ -414,10 +402,7 @@ mod tests {
     #[test]
     fn unknown_code_gets_generic_text() {
         assert_eq!(user_message("NOT_A_CODE_X"), GENERIC);
-        assert_eq!(
-            user_message("NETWORK_ERROR"),
-            "网络连接失败，请检查网络后重试。"
-        );
+        assert_eq!(user_message("NETWORK_ERROR"), "网络连接失败，请检查网络后重试。");
     }
 
     #[test]
@@ -426,10 +411,7 @@ mod tests {
                            "code":"lowercase","message":"", "error":"AUTH_REJECTED"});
         with_text(&mut v);
         assert_eq!(v["error"], "AUTH_REJECTED"); // errorCode does not overwrite an existing error field
-        assert_eq!(
-            v["items"][0]["failureMessage"],
-            "服务器明确拒绝了这封邮件。"
-        );
+        assert_eq!(v["items"][0]["failureMessage"], "服务器明确拒绝了这封邮件。");
         assert_eq!(v["message"], ErrorCode::AuthRejected.text()); // ('error','message') fills the empty message
         let mut w = json!({"errorCode":"NETWORK_ERROR"});
         with_text(&mut w);
@@ -442,13 +424,7 @@ mod tests {
             login_message("INTERNAL_ERROR", "login:OSError"),
             "登录连接失败，请重试。诊断码：login/OSError（不含密码）。"
         );
-        assert_eq!(
-            login_message("INTERNAL_ERROR", "x:y"),
-            "登录未完成，请重试。诊断码：INTERNAL_ERROR。"
-        );
-        assert_eq!(
-            login_message("WHATEVER", ""),
-            "登录未完成，服务器返回了尚未识别的错误。请稍后重试。"
-        );
+        assert_eq!(login_message("INTERNAL_ERROR", "x:y"), "登录未完成，请重试。诊断码：INTERNAL_ERROR。");
+        assert_eq!(login_message("WHATEVER", ""), "登录未完成，服务器返回了尚未识别的错误。请稍后重试。");
     }
 }

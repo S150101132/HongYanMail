@@ -12,8 +12,7 @@ pub const THREAD_SKIP: &[&str] = &["trash", "spam", "virus", "drafts"];
 pub const THREAD_MIN: usize = 6;
 
 static SUBJECT_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:re|fwd?|fw|回复|转发|答复)\s*(?:\[\d+\])?\s*[:：]\s*")
-        .expect("static regex")
+    Regex::new(r"(?i)^\s*(?:re|fwd?|fw|回复|转发|答复)\s*(?:\[\d+\])?\s*[:：]\s*").expect("static regex")
 });
 
 /// 反复去掉回复/转发前缀后的主题。
@@ -30,21 +29,13 @@ pub fn thread_subject(subject: &str) -> String {
 
 /// 归一化的主题：去前缀、合并空白、小写。
 pub fn thread_key(subject: &str) -> String {
-    thread_subject(subject)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    thread_subject(subject).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 /// 主题所属会话的键；太短无法判断时为空串，即这封邮件自成一个会话。
 pub fn conversation_key(subject: &str) -> String {
     let key = thread_key(subject);
-    if key.chars().count() >= THREAD_MIN {
-        key
-    } else {
-        String::new()
-    }
+    if key.chars().count() >= THREAD_MIN { key } else { String::new() }
 }
 
 /// 文件夹角色是否在会话范围之外。

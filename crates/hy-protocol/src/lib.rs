@@ -1,14 +1,10 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Coremail 私有协议：传输（`transport`）和类型化客户端。
+//!
+//! 只依赖 `hy-core`。上层只看到领域值和固定错误码，看不到 URL、sid、Cookie 或服务器 JSON 的形状。
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod ext_json;
+pub mod http;
+pub mod login_page;
+pub mod transport;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use transport::{Func, Outcome, Session};
