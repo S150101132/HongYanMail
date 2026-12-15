@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod mail_time;
 pub mod model;
+pub mod names;
 pub mod search;
 
 pub use error::{AppError, AppResult, ErrorCode};

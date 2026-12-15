@@ -1,51 +1,12 @@
 //! 传输层行为基线（对应原 tests/test_coremail_transport.py）。
 
+mod common;
+
+use common::*;
 use hy_core::ErrorCode;
-use hy_protocol::http::{Client, Failure, Method, Request, Response};
-use hy_protocol::{Func, Outcome, Session};
+use hy_protocol::http::{Failure, Method, Response};
+use hy_protocol::{Func, Outcome};
 use serde_json::json;
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-
-const BASE: &str = "https://newmail.inspur.com/coremail/";
-
-#[derive(Default)]
-struct Script {
-    responses: Mutex<VecDeque<Result<Response, Failure>>>,
-    requests: Mutex<Vec<Request>>,
-}
-
-impl Client for Script {
-    fn send(&self, request: &Request, _limit: u64) -> Result<Response, Failure> {
-        self.requests.lock().unwrap_or_else(|e| e.into_inner()).push(request.clone());
-        self.responses.lock().unwrap_or_else(|e| e.into_inner()).pop_front().unwrap_or(Err(Failure::Network))
-    }
-}
-
-fn ok(body: &str) -> Result<Response, Failure> {
-    Ok(Response { status: 200, headers: vec![], body: body.as_bytes().to_vec() })
-}
-
-fn redirect(to: &str) -> Result<Response, Failure> {
-    Ok(Response { status: 302, headers: vec![("Location".into(), to.into())], body: vec![] })
-}
-
-fn session(responses: Vec<Result<Response, Failure>>) -> (Session, Arc<Script>) {
-    let script = Arc::new(Script { responses: Mutex::new(responses.into()), ..Script::default() });
-    let s = Session::new(BASE, script.clone()).unwrap_or_else(|e| panic!("{e}"));
-    (s, script)
-}
-
-fn requests(script: &Script) -> Vec<Request> {
-    script.requests.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-fn form(request: &Request) -> Vec<(String, String)> {
-    url::form_urlencoded::parse(&request.body).into_owned().collect()
-}
-
-const SIMPLE_FORM: &str =
-    r#"<form class="j-login-form" action="index.jsp"><input name="password" type="password"></form>"#;
 
 #[test]
 fn public_form_is_submitted_with_fixed_device_and_blank_tokens() {
@@ -151,15 +112,6 @@ fn failure_page_with_code_is_not_followed() {
     let (s, script) = session(vec![ok(SIMPLE_FORM), ok(failure)]);
     assert_eq!(s.login("uid", "pw").map_err(|e| e.code), Err(ErrorCode::AuthChallenge));
     assert_eq!(requests(&script).len(), 2);
-}
-
-fn signed_in(responses: Vec<Result<Response, Failure>>) -> (Session, Arc<Script>) {
-    let mut all = vec![ok(SIMPLE_FORM), ok("X.s = 'test';")];
-    all.extend(responses);
-    let (s, script) = session(all);
-    s.login("uid", "pw").unwrap_or_else(|e| panic!("{e}"));
-    script.requests.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    (s, script)
 }
 
 #[test]
