@@ -195,3 +195,11 @@ fn backoff_doubles_to_the_cap_with_jitter() {
     b.reset();
     assert_eq!(b.next(0.0), 1.0);
 }
+
+#[test]
+fn probe_flood_still_times_out() {
+    let flood: Vec<&str> = std::iter::repeat_n("6", 3000).collect();
+    let (client, _, _, states, _) = run(polling(&[OPEN]), &flood, Some(creds(&["/t"])));
+    assert_eq!(next_waiting(&states).last(), Some(&(PushState::Waiting, Some(PushError::Timeout))));
+    client.stop();
+}

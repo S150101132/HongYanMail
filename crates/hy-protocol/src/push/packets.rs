@@ -109,11 +109,18 @@ pub fn decode_polling_payload(raw: &[u8]) -> PushResult<Vec<String>> {
 }
 
 /// Engine.IO 打开报文。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Handshake {
     pub sid: String,
     pub ping_interval: f64,
     pub ping_timeout: f64,
+}
+
+impl std::fmt::Debug for Handshake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 不输出 sid。
+        f.debug_struct("Handshake").field("ping_interval", &self.ping_interval).finish_non_exhaustive()
+    }
 }
 
 pub fn parse_open(data: &str) -> PushResult<Handshake> {

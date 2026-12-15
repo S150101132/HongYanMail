@@ -380,11 +380,7 @@ impl Session {
     }
 
     fn cookies_for(&self, path: &str) -> String {
-        let state = self.state();
-        let mut matching: Vec<&Cookie> = state.cookies.iter().filter(|c| c.matches(path)).collect();
-        // 路径更长的在前（RFC 6265 §5.4）。
-        matching.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
-        matching.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
+        cookie_header_for(&self.state(), path)
     }
 
     /// webmail 首页（推送设置在这里），最多 4 MiB。
@@ -399,8 +395,9 @@ impl Session {
     /// 推送握手用的 sid 和 Cookie 头：发往 `/socket.io/` 的 Cookie，没有 `Coremail.sid` 时补上
     /// （Cookie 被限定在 /coremail 下，2026-10-17 实测握手靠它认证）。
     pub(crate) fn push_cookie(&self) -> Option<(String, String)> {
-        let sid = self.sid()?;
-        let mut cookie = self.cookies_for("/socket.io/1/");
+        let state = self.state();
+        let sid = state.sid.clone()?;
+        let mut cookie = cookie_header_for(&state, "/socket.io/1/");
         if !cookie.split("; ").any(|c| c.starts_with("Coremail.sid=")) {
             if !cookie.is_empty() {
                 cookie.push_str("; ");
@@ -574,6 +571,13 @@ fn parse_cookie_date(v: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         .iter()
         .find_map(|f| chrono::NaiveDateTime::parse_from_str(rest, f).ok())
         .map(|d| d.and_utc())
+}
+
+fn cookie_header_for(state: &State, path: &str) -> String {
+    let mut matching: Vec<&Cookie> = state.cookies.iter().filter(|c| c.matches(path)).collect();
+    // 路径更长的在前（RFC 6265 §5.4）。
+    matching.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
+    matching.iter().map(|c| format!("{}={}", c.name, c.value)).collect::<Vec<_>>().join("; ")
 }
 
 fn trim_start(raw: &[u8]) -> &[u8] {

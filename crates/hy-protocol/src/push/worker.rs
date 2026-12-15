@@ -14,6 +14,7 @@ use std::time::Duration;
 
 /// 认证后等待 `ready` 的上限（秒）。
 const READY_TIMEOUT: f64 = 20.0;
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 
 /// 带全抖动的指数退避，成功后归零。
 #[derive(Debug)]
@@ -150,6 +151,9 @@ impl PushClient {
         if thread.as_ref().is_some_and(|t| !t.is_finished()) {
             return;
         }
+        if let Some(old) = thread.take() {
+            let _ = old.join(); // 已结束，立即返回。
+        }
         *lock(&self.shared.stopped) = false;
         let worker = Worker {
             credentials: self.credentials.clone(),
@@ -162,11 +166,21 @@ impl PushClient {
         *thread = std::thread::Builder::new().name("hongyan-push".into()).spawn(move || worker.run()).ok();
     }
 
-    /// 停止并等待线程退出（最多约一个读超时）。
+    /// 停止，最多等 3 秒让线程退出（网络调用卡住时不阻塞调用方；线程随后自行结束）。
+    /// 可以在回调里调用（不会等自己）。
     pub fn stop(&self) {
+        let mut thread = lock(&self.thread); // 与 start() 串行。
         *lock(&self.shared.stopped) = true;
         self.shared.wake.notify_all();
-        if let Some(t) = lock(&self.thread).take() {
+        let Some(t) = thread.take() else { return };
+        if t.thread().id() == std::thread::current().id() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + SHUTDOWN_WAIT;
+        while !t.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if t.is_finished() {
             let _ = t.join();
         }
     }
@@ -241,11 +255,17 @@ impl Worker {
         self.set(PushState::Connecting, None);
         let env = self.env.clone();
         let (channel, replay) =
-            match Channel::open(&creds, env.http.as_ref(), env.connect.as_ref(), &env.clock, (env.now_ms)()) {
+            match Channel::open(&creds, env.http.as_ref(), env.connect.as_ref(), &env.clock, (env.now_ms)(), &|| {
+                self.stopped()
+            }) {
                 Ok(v) => v,
                 Err(e) => return e,
             };
         let mut session = Session { channel, creds: &creds, ready_by: Some((env.clock)() + READY_TIMEOUT) };
+        if self.stopped() {
+            session.channel.socket.close();
+            return PushError::Stopped;
+        }
         let result = self.listen(&mut session, &replay);
         session.channel.socket.close();
         match result {

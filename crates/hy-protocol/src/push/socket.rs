@@ -29,9 +29,11 @@ fn io_failure(e: &tungstenite::Error) -> PushError {
 
 impl Connect for TlsConnect {
     fn connect(&self, host: &str, port: u16, path: &str, cookie: &str) -> PushResult<Box<dyn Socket>> {
-        let address =
-            (host, port).to_socket_addrs().map_err(|_| PushError::Network)?.next().ok_or(PushError::Network)?;
-        let tcp = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|_| PushError::Network)?;
+        let addresses = (host, port).to_socket_addrs().map_err(|_| PushError::Network)?;
+        let tcp = addresses
+            .into_iter()
+            .find_map(|a| TcpStream::connect_timeout(&a, CONNECT_TIMEOUT).ok())
+            .ok_or(PushError::Network)?;
         tcp.set_read_timeout(Some(CONNECT_TIMEOUT)).map_err(|_| PushError::Network)?;
         tcp.set_write_timeout(Some(CONNECT_TIMEOUT)).map_err(|_| PushError::Network)?;
         let tls = native_tls::TlsConnector::new().map_err(|_| PushError::Network)?;
@@ -55,9 +57,8 @@ impl Connect for TlsConnect {
                     {
                         PushError::AuthRejected
                     }
-                    tungstenite::HandshakeError::Failure(tungstenite::Error::Io(_) | tungstenite::Error::Tls(_)) => {
-                        PushError::Network
-                    }
+                    tungstenite::HandshakeError::Failure(tungstenite::Error::Io(_) | tungstenite::Error::Tls(_))
+                    | tungstenite::HandshakeError::Interrupted(_) => PushError::Network,
                     _ => PushError::HandshakeRejected,
                 },
             )?;
@@ -73,22 +74,25 @@ impl Socket for Tls {
         self.0.send(Message::text(text)).map_err(|e| io_failure(&e))
     }
 
+    /// 每次最多读一帧，再把控制权还给调用方（它要检查停止、心跳和期限）。
     fn recv_text(&mut self) -> PushResult<Option<String>> {
-        loop {
-            match self.0.read() {
-                Ok(Message::Text(t)) => return Ok(Some(t.as_str().to_owned())),
-                Ok(Message::Close(_)) => return Err(PushError::Closed),
-                // ping 由 tungstenite 排队回 pong；二进制报文不属于这个通道，忽略。
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                    return Ok(None);
-                }
-                Err(e) => return Err(io_failure(&e)),
+        match self.0.read() {
+            Ok(Message::Text(t)) => Ok(Some(t.as_str().to_owned())),
+            Ok(Message::Close(_)) => Err(PushError::Closed),
+            // tungstenite 已把 pong 排队；立即发出，写失败就断开重连。二进制报文不属于这个通道。
+            Ok(Message::Ping(_)) => self.0.flush().map(|()| None).map_err(|e| io_failure(&e)),
+            Ok(_) => Ok(None),
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Ok(None)
             }
+            Err(e) => Err(io_failure(&e)),
         }
     }
 
     fn close(&mut self) {
+        if let MaybeTlsStream::NativeTls(s) = self.0.get_ref() {
+            let _ = s.get_ref().set_write_timeout(Some(READ_TICK));
+        }
         let _ = self.0.close(None);
         let _ = self.0.flush();
     }

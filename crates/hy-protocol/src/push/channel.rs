@@ -53,6 +53,7 @@ impl Channel {
         connector: &dyn Connect,
         clock: &Clock,
         now_ms: i64,
+        stopped: &dyn Fn() -> bool,
     ) -> PushResult<(Self, Vec<String>)> {
         let (host, port) = origin(&creds.origin)?;
         let authority = if port == 443 { host.clone() } else { format!("{host}:{port}") };
@@ -83,15 +84,27 @@ impl Channel {
             return Err(PushError::HandshakeRejected);
         }
         let handshake = parse_open(data)?;
-        let path = format!("{SOCKET_PATH}websocket/?EIO=3&transport=websocket&sid={}", handshake.sid);
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("EIO", "3")
+            .append_pair("transport", "websocket")
+            .append_pair("sid", &handshake.sid)
+            .finish();
+        let path = format!("{SOCKET_PATH}websocket/?{query}");
         let mut socket = connector.connect(&host, port, &path, &creds.cookie)?;
         socket.send_text("2probe")?;
         let deadline = clock() + PROBE_TIMEOUT;
+        // 每一轮都检查期限和停止：服务器不停发别的报文也不会卡住。
         loop {
-            match socket.recv_text()? {
-                Some(t) if t == "3probe" => break,
-                None if clock() > deadline => return Err(PushError::Timeout),
-                _ => {}
+            if socket.recv_text()?.is_some_and(|t| t == "3probe") {
+                break;
+            }
+            if stopped() {
+                socket.close();
+                return Err(PushError::Stopped);
+            }
+            if clock() > deadline {
+                socket.close();
+                return Err(PushError::Timeout);
             }
         }
         socket.send_text("5")?;
