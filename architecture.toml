@@ -11,6 +11,10 @@ role = "领域词表与纯规则：错误码、邮件时间、会话、搜索筛
 layer = 1
 role = "Coremail 传输与类型化客户端：同源 HTTPS、登录、JSON-RPC、推送。"
 
+[crates.hy-vault]
+layer = 1
+role = "本机加密存储的唯一实现：DPAPI 保护的密钥、AES-256-GCM 记录、SQLite 库、DPAPI 文件。兼容原数据文件。"
+
 [crates.xtask]
 layer = 99
 role = "开发工具：架构检查。不被任何 crate 依赖。"
@@ -19,3 +23,9 @@ role = "开发工具：架构检查。不被任何 crate 依赖。"
 [forbidden]
 # 第 0 层不得联网、不得碰数据库或界面框架。
 "0" = ["reqwest", "ureq", "rusqlite", "tauri", "wry", "tokio"]
+
+# 允许出现 unsafe 的文件（工作区 lint 默认 deny）。每一项写明原因。
+[unsafe_code]
+allowed = [
+    "crates/hy-vault/src/dpapi.rs", # Win32 DPAPI 调用
+]

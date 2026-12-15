@@ -13,6 +13,14 @@ struct Architecture {
     crates: BTreeMap<String, CrateRule>,
     #[serde(default)]
     forbidden: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    unsafe_code: UnsafeRule,
+}
+
+#[derive(Deserialize, Default)]
+struct UnsafeRule {
+    #[serde(default)]
+    allowed: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -109,10 +117,37 @@ fn check() -> Result<(), Vec<String>> {
             }
         }
     }
+    check_unsafe(std::path::Path::new(&root), &arch.unsafe_code.allowed, &mut problems);
     for name in arch.crates.keys() {
         if !members.iter().any(|p| &p.name == name) {
             problems.push(format!("architecture.toml lists `{name}`, which is not a workspace crate: remove it"));
         }
     }
     if problems.is_empty() { Ok(()) } else { Err(problems) }
+}
+
+/// `unsafe` 只允许出现在 architecture.toml 登记的文件里（工作区 lint 已 deny，这里防止随手 allow）。
+fn check_unsafe(root: &std::path::Path, allowed: &[String], problems: &mut Vec<String>) {
+    let mut stack = vec![root.join("crates")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let uses = text.contains("allow(unsafe_code)") || text.contains("unsafe {") || text.contains("unsafe fn");
+            if uses && !allowed.contains(&rel) {
+                problems.push(format!(
+                    "`{rel}` uses unsafe code: keep unsafe in the files listed under [unsafe_code] allowed in architecture.toml, or add this file there with a reason"
+                ));
+            }
+        }
+    }
 }
