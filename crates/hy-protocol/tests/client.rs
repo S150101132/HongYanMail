@@ -6,23 +6,9 @@ use common::*;
 use hy_core::ErrorCode;
 use hy_core::model::FolderRole;
 use hy_core::search::SearchFilters;
-use hy_protocol::http::{Failure, Response};
+use hy_protocol::http::Failure;
 use hy_protocol::{Coremail, Mailbox};
-use serde_json::{Map, Value, json};
-
-fn client(responses: Vec<Result<Response, Failure>>) -> (Coremail, std::sync::Arc<Script>) {
-    let folders = ok(r#"{"code":"S_OK","var":[{"id":1,"name":"收件箱","flags":{"system":true}}]}"#);
-    let mut all = vec![ok(SIMPLE_FORM), ok("X.s = 'test';"), folders];
-    all.extend(responses);
-    let script = std::sync::Arc::new(Script { responses: std::sync::Mutex::new(all.into()), ..Script::default() });
-    let c = Coremail::login(BASE, "uid", "pw", script.clone()).unwrap_or_else(|e| panic!("{e}"));
-    script.requests.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    (c, script)
-}
-
-fn body(script: &Script, i: usize) -> Value {
-    serde_json::from_slice(&requests(script)[i].body).unwrap_or_default()
-}
+use serde_json::{Map, json};
 
 #[test]
 fn folders_are_flattened_with_parents_and_only_verified_roles() {

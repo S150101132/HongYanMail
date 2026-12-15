@@ -18,7 +18,7 @@ pub const DRAFTS: &str = "2";
 pub const TRASH: &str = "4";
 pub const SPAM: &str = "5";
 /// 列表每行附带的纯文本预览长度（实测可用）。
-const SUMMARY_WINDOW: i64 = 120;
+pub const SUMMARY_WINDOW: i64 = 120;
 /// 服务器允许的文件夹嵌套层数（index.jsp maxFolderNestLevel）。
 pub const MAX_FOLDER_DEPTH: usize = 5;
 /// 一次批量操作最多的邮件数。
@@ -53,7 +53,7 @@ impl Mailbox {
     }
 
     /// 加到 JSON 请求体里（webmail 在每个邮件接口的正文里带 mboxa）。
-    fn extend(&self, mut payload: Value) -> Value {
+    pub(crate) fn extend(&self, mut payload: Value) -> Value {
         if !self.0.is_empty()
             && let Some(map) = payload.as_object_mut()
         {
@@ -114,7 +114,7 @@ fn read_retry<T>(mut f: impl FnMut() -> AppResult<T>) -> AppResult<T> {
 }
 
 /// 文件夹 id：数字时以数字发给服务器（服务器两种都收，webmail 发数字）。
-fn fid_value(id: &str) -> Value {
+pub(crate) fn fid_value(id: &str) -> Value {
     if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
         id.parse::<i64>().map_or_else(|_| Value::String(id.to_owned()), Value::from)
     } else {
@@ -140,7 +140,7 @@ fn text(v: Option<&Value>) -> String {
     }
 }
 
-fn summary(item: &Map<String, Value>, folder_id: &str) -> MessageSummary {
+pub(crate) fn summary(item: &Map<String, Value>, folder_id: &str) -> MessageSummary {
     let flags = item.get("flags").and_then(Value::as_object).cloned().unwrap_or_default();
     let date = item.get("date").or_else(|| item.get("receivedDate"));
     let schedule_at = is_true_flag(flags.get("scheduleDelivery"))
@@ -221,17 +221,17 @@ impl Coremail {
         *lock(&self.zone) = None;
     }
 
-    fn read(&self, func: Func, payload: &Value) -> AppResult<Value> {
+    pub(crate) fn read_call(&self, func: Func, payload: &Value) -> AppResult<Value> {
         read_retry(|| self.session.call(func, payload))
     }
 
-    fn write(&self, func: Func, payload: &Value) -> AppResult<Value> {
+    pub(crate) fn write(&self, func: Func, payload: &Value) -> AppResult<Value> {
         self.session.call(func, payload)
     }
 
     /// 文件夹树（拍平，子文件夹带上级 id）。`stats:true` 带回邮件数和未读数（只读实测）。
     pub fn list_folders(&self, mailbox: &Mailbox) -> AppResult<Vec<Folder>> {
-        let response = self.read(Func::GetAllFolders, &mailbox.extend(json!({"stats": true})))?;
+        let response = self.read_call(Func::GetAllFolders, &mailbox.extend(json!({"stats": true})))?;
         let top = response.get("var").and_then(Value::as_array).ok_or_else(invalid)?;
         let mut out = Vec::new();
         // 子文件夹在上级的 children 里（2026-10-19 实测），本身没有上级 id 字段。
@@ -286,7 +286,7 @@ impl Coremail {
             "fid": fid_value(folder_id), "start": offset, "limit": limit, "mode": "count", "order": "date", "desc": true,
             "returnTotal": true, "returnTag": true, "summaryWindowSize": SUMMARY_WINDOW,
         }));
-        let response = self.read(Func::ListMessages, &payload)?;
+        let response = self.read_call(Func::ListMessages, &payload)?;
         let (rows, total) = match response.get("var") {
             Some(Value::Object(v)) => (v.get("messages"), v.get("total")),
             other => (other, response.get("total")),
@@ -313,7 +313,8 @@ impl Coremail {
 
     /// 大邮件的结构（`readMessage markRead:false`：只列各部分，不带内容，也不标已读；2026-11-03 只读实测）。
     pub fn read_structure(&self, message_id: &str, mailbox: &Mailbox) -> AppResult<Map<String, Value>> {
-        let response = self.read(Func::ReadMessage, &mailbox.extend(json!({"id": message_id, "markRead": false})))?;
+        let response =
+            self.read_call(Func::ReadMessage, &mailbox.extend(json!({"id": message_id, "markRead": false})))?;
         response.get("var").and_then(Value::as_object).cloned().ok_or_else(invalid)
     }
 
@@ -436,7 +437,7 @@ impl Coremail {
         if let Some(z) = *lock(&self.zone) {
             return Ok(z);
         }
-        let response = self.read(Func::GetAttrs, &json!({"optionalAttrIds": ["time_zone"]}))?;
+        let response = self.read_call(Func::GetAttrs, &json!({"optionalAttrIds": ["time_zone"]}))?;
         let name = response.get("var").and_then(|v| v.get("time_zone")).and_then(Value::as_str).unwrap_or_default();
         let zone = mail_time::account_zone(name)?;
         *lock(&self.zone) = Some(zone);
@@ -524,7 +525,7 @@ impl Coremail {
                 "fid": fid, "start": ids.len(), "limit": 100, "mode": "count", "order": "date", "desc": true,
                 "returnTotal": true, "summaryWindowSize": 0, "filter": {"flags": {"read": false}},
             }));
-            let response = self.read(Func::ListMessages, &payload)?;
+            let response = self.read_call(Func::ListMessages, &payload)?;
             let rows = match response.get("var") {
                 Some(Value::Object(v)) => v.get("messages"),
                 other => other,
@@ -602,7 +603,7 @@ impl Coremail {
 
     /// 白名单 `safelist` 和黑名单 `refuselist`（用户属性，逗号分隔；2026-10-19 只读实测）。
     pub fn sender_lists(&self) -> AppResult<SenderLists> {
-        let response = self.read(Func::GetAttrs, &json!({"optionalAttrIds": ["safelist", "refuselist"]}))?;
+        let response = self.read_call(Func::GetAttrs, &json!({"optionalAttrIds": ["safelist", "refuselist"]}))?;
         let var = response.get("var").and_then(Value::as_object).ok_or_else(invalid)?;
         let split = |k: &str| -> Vec<String> {
             var.get(k)
@@ -630,7 +631,7 @@ impl Coremail {
 
     /// 本账号可打开的共享/部门邮箱（`listSharedAccessMbox {showHidden, v:2}`；实测账号无共享邮箱，字段按 webmail）。
     pub fn shared_mailboxes(&self) -> AppResult<Vec<SharedMailbox>> {
-        let response = self.read(Func::ListSharedMailboxes, &json!({"showHidden": true, "v": 2}))?;
+        let response = self.read_call(Func::ListSharedMailboxes, &json!({"showHidden": true, "v": 2}))?;
         let rows = match response.get("var") {
             None | Some(Value::Null) => return Ok(Vec::new()),
             Some(Value::Array(rows)) => rows,

@@ -1,8 +1,9 @@
 //! 测试用脚本化 HTTP 客户端。
 #![allow(dead_code)]
 
-use hy_protocol::Session;
 use hy_protocol::http::{Client, Failure, Request, Response};
+use hy_protocol::{Coremail, Session};
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -54,4 +55,19 @@ pub fn signed_in(responses: Vec<Result<Response, Failure>>) -> (Session, Arc<Scr
     s.login("uid", "pw").unwrap_or_else(|e| panic!("{e}"));
     script.requests.lock().unwrap_or_else(|e| e.into_inner()).clear();
     (s, script)
+}
+
+/// 已登录的类型化客户端（登录和首次文件夹列表不计入请求）。
+pub fn client(responses: Vec<Result<Response, Failure>>) -> (Coremail, std::sync::Arc<Script>) {
+    let folders = ok(r#"{"code":"S_OK","var":[{"id":1,"name":"收件箱","flags":{"system":true}}]}"#);
+    let mut all = vec![ok(SIMPLE_FORM), ok("X.s = 'test';"), folders];
+    all.extend(responses);
+    let script = std::sync::Arc::new(Script { responses: std::sync::Mutex::new(all.into()), ..Script::default() });
+    let c = Coremail::login(BASE, "uid", "pw", script.clone()).unwrap_or_else(|e| panic!("{e}"));
+    script.requests.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    (c, script)
+}
+
+pub fn body(script: &Script, i: usize) -> Value {
+    serde_json::from_slice(&requests(script)[i].body).unwrap_or_default()
 }
