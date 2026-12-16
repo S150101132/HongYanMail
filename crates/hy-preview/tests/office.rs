@@ -531,6 +531,11 @@ fn svg_is_sanitised() {
         br##"<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:image-set('https://evil.invalid/p' 1x)"/></svg>"##,
         br##"<svg xmlns="http://www.w3.org/2000/svg"><a href="#x"><set attributeName="href" to="javascript:evil()"/></a></svg>"##,
         br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:img src="https://evil.invalid/p"/></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><style>.a{content:"/*"}svg{background:url(https://evil.invalid/p)}.b{content:"*/"}</style></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><rect style='--a:"/*";background:url(https://evil.invalid/p);--b:"*/"'/></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><style>@\Import "https://evil.invalid/a.css";</style></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><style>@\49mport "https://evil.invalid/a.css";</style></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><rect style="background:\Image-set('https://evil.invalid/p' 1x)"/></svg>"##,
     ] {
         let clean = sanitize_svg(hostile).unwrap_or_else(|e| panic!("{e}"));
         assert!(!clean.contains("evil"), "kept in {clean}");

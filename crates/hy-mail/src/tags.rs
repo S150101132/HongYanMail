@@ -98,9 +98,23 @@ impl Mail {
         if (add.is_empty() && remove.is_empty()) || unknown || add.iter().any(|t| remove.contains(t)) {
             return Err(ErrorCode::InvalidTag.into());
         }
+        let mut unique: Vec<String> = Vec::new();
+        for id in ids {
+            if !unique.contains(id) {
+                unique.push(id.clone());
+            }
+        }
+        // 前面的批已生效、后面的批失败时，已生效的照样记进缓存。
         let mut done = Vec::new();
-        for chunk in ids.chunks(100) {
-            done.extend(self.server.update_message_tags(chunk, add, remove)?);
+        let mut error = None;
+        for chunk in unique.chunks(100) {
+            match self.server.update_message_tags(chunk, add, remove) {
+                Ok(confirmed) => done.extend(confirmed),
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
+            }
         }
         for mid in &done {
             self.cache
@@ -114,7 +128,10 @@ impl Mail {
                 })
                 .map_err(stored)?;
         }
-        Ok(done)
+        match error {
+            Some(e) if done.is_empty() => Err(e),
+            _ => Ok(done),
+        }
     }
 
     /// 一个标签在各文件夹（除已删除）里的邮件，新的在前。放进缓存，但绝不当作完整窗口。
@@ -129,7 +146,7 @@ impl Mail {
             self.cache.put_summaries(fid, &batch, false).map_err(stored)?;
         }
         let count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
-        let more = page.total.map_or(count == TAG_PAGE, |t| offset + count < t);
+        let more = count > 0 && page.total.map_or(count == TAG_PAGE, |t| offset + count < t);
         Ok(TagView { rows, total: page.total, more })
     }
 

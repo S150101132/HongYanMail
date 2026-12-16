@@ -76,6 +76,33 @@ pub struct Applied {
     pub failed: usize,
 }
 
+/// 这些错误时停下（后面的每一批都会一样失败）。
+fn stops(code: ErrorCode) -> bool {
+    crate::read::OFFLINE.contains(&code) || matches!(code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated)
+}
+
+/// 撤销的一批：失败的记下；遇到断网或登录失效后其余的不再发。
+fn run(
+    failed: &mut BTreeSet<String>,
+    fatal: &mut Option<AppError>,
+    chunk: &[String],
+    call: impl FnOnce() -> AppResult<crate::manage::Outcome>,
+) {
+    if fatal.is_some() {
+        failed.extend(chunk.iter().cloned());
+        return;
+    }
+    match call() {
+        Ok(o) => failed.extend(o.failed),
+        Err(e) => {
+            failed.extend(chunk.iter().cloned());
+            if stops(e.code) {
+                *fatal = Some(e);
+            }
+        }
+    }
+}
+
 /// 执行前的样子：文件夹、已读、星标。
 type Before = HashMap<String, (String, bool, bool)>;
 
@@ -220,6 +247,7 @@ impl Rules {
     }
 
     /// 对收件箱里匹配的邮件（最多 500 封）执行规则的移动/已读/星标动作。
+    /// 只要有一个动作在服务器生效，这封邮件就记进撤销信息（即使后面的动作失败）。
     pub fn apply(&self, rule_id: &Value) -> AppResult<Applied> {
         let (rule, inbox, applicable) = self.for_apply(rule_id)?;
         if !applicable {
@@ -230,7 +258,11 @@ impl Rules {
             let offset = i64::try_from(rows.len()).unwrap_or(i64::MAX);
             let page = self.matches_page(rule_id, &inbox, offset, BATCH as i64)?;
             let got = page.items.len();
-            rows.extend(page.items.iter().map(Row::from_summary));
+            for row in page.items.iter().map(Row::from_summary) {
+                if !rows.iter().any(|r| r.id == row.id) {
+                    rows.push(row); // 翻页时列表变化可能重复出现同一封。
+                }
+            }
             if got < BATCH || page.total.is_some_and(|t| i64::try_from(rows.len()).unwrap_or(i64::MAX) >= t) {
                 break;
             }
@@ -239,12 +271,21 @@ impl Rules {
         if rows.is_empty() {
             return Ok(Applied::default());
         }
-        self.mail.cache.put_summaries(&inbox, &rows, false).map_err(crate::read::stored)?;
-        let before: Before =
-            rows.iter().map(|r| (r.id.clone(), (r.fid.clone(), r.flag("read"), r.flag("flagged")))).collect();
+        // 已缓存的行保留原来的预览和标签（这里的列表不带摘要）。
+        let fresh: Vec<Row> = rows.iter().filter(|r| self.mail.cache.summary(&r.id).is_none()).cloned().collect();
+        self.mail.cache.put_summaries(&inbox, &fresh, false).map_err(crate::read::stored)?;
+        let before: Before = rows
+            .iter()
+            .map(|r| {
+                let cached = self.mail.cache.summary(&r.id).unwrap_or_else(|| r.clone());
+                (r.id.clone(), (cached.fid.clone(), cached.flag("read"), cached.flag("flagged")))
+            })
+            .collect();
         let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
         let mut failed: BTreeSet<String> = BTreeSet::new();
-        for action in &rule.actions {
+        let mut touched: BTreeSet<String> = BTreeSet::new();
+        let mut fatal = None;
+        'actions: for action in &rule.actions {
             let todo: Vec<String> = ids.iter().filter(|m| !failed.contains(*m)).cloned().collect();
             for chunk in todo.chunks(BATCH) {
                 let outcome = match (action.kind.as_str(), &action.folder) {
@@ -254,51 +295,78 @@ impl Rules {
                     _ => self.mail.set_flags(chunk, None, Some(true)),
                 };
                 match outcome {
-                    Ok(o) => failed.extend(o.failed),
-                    Err(_) => failed.extend(chunk.iter().cloned()),
+                    Ok(o) => {
+                        touched.extend(o.done);
+                        failed.extend(o.failed);
+                    }
+                    Err(e) => {
+                        failed.extend(chunk.iter().cloned());
+                        if stops(e.code) {
+                            fatal = Some(e);
+                            break 'actions;
+                        }
+                    }
                 }
             }
         }
-        let done: Before = before.into_iter().filter(|(m, _)| !failed.contains(m)).collect();
-        let result = Applied { done: done.len(), failed: failed.len() };
-        *lock(&self.undo) = Some(done);
-        Ok(result)
+        if fatal.is_some() {
+            failed.extend(ids.iter().filter(|&m| !touched.contains(m)).cloned());
+        }
+        if !touched.is_empty() {
+            let undo: Before = before.into_iter().filter(|(m, _)| touched.contains(m)).collect();
+            *lock(&self.undo) = Some(undo);
+        }
+        match fatal {
+            Some(e) if touched.is_empty() => Err(e),
+            _ => Ok(Applied { done: ids.len() - failed.len(), failed: failed.len() }),
+        }
     }
 
     /// 撤销上一次“对已有邮件执行”：文件夹、已读、星标恢复原样。
-    pub fn undo_apply(&self) -> AppResult<usize> {
-        let undo = lock(&self.undo).take().filter(|u| !u.is_empty()).ok_or(ErrorCode::OperationNotAllowed)?;
+    /// 没恢复成功的留在撤销信息里，可以再撤销一次。
+    pub fn undo_apply(&self) -> AppResult<Applied> {
+        let undo = lock(&self.undo).clone().filter(|u| !u.is_empty()).ok_or(ErrorCode::OperationNotAllowed)?;
+        let mut failed: BTreeSet<String> = BTreeSet::new();
+        let mut fatal = None;
         let mut fids: Vec<&String> = undo.values().map(|(f, _, _)| f).collect();
         fids.sort_unstable();
         fids.dedup();
         for fid in fids {
+            // 缓存里没有这封时也移回去（移到原文件夹对已在那里的邮件无害）。
             let back: Vec<String> = undo
                 .iter()
-                .filter(|(m, (f, _, _))| f == fid && self.mail.cache.summary(m).is_some_and(|r| &r.fid != fid))
+                .filter(|(m, (f, _, _))| f == fid && self.mail.cache.summary(m).is_none_or(|r| &r.fid != fid))
                 .map(|(m, _)| m.clone())
                 .collect();
             for chunk in back.chunks(BATCH) {
-                self.mail.move_to(chunk, fid)?;
+                run(&mut failed, &mut fatal, chunk, || self.mail.move_to(chunk, fid));
             }
         }
-        for (key, pick) in [("read", 0usize), ("flagged", 1)] {
+        for key in ["read", "flagged"] {
             let ids: Vec<String> = undo
                 .iter()
                 .filter(|(m, (_, read, flagged))| {
-                    let was = if pick == 0 { *read } else { *flagged };
-                    !was && self.mail.cache.summary(m).is_some_and(|r| r.flag(key))
+                    let was = if key == "read" { *read } else { *flagged };
+                    !was && !failed.contains(*m) && self.mail.cache.summary(m).is_none_or(|r| r.flag(key))
                 })
                 .map(|(m, _)| m.clone())
                 .collect();
             for chunk in ids.chunks(BATCH) {
-                if pick == 0 {
-                    self.mail.set_flags(chunk, Some(false), None)?;
+                if key == "read" {
+                    run(&mut failed, &mut fatal, chunk, || self.mail.set_flags(chunk, Some(false), None));
                 } else {
-                    self.mail.set_flags(chunk, None, Some(false))?;
+                    run(&mut failed, &mut fatal, chunk, || self.mail.set_flags(chunk, None, Some(false)));
                 }
             }
         }
-        Ok(undo.len())
+        let left: Before =
+            undo.iter().filter(|(m, _)| failed.contains(*m)).map(|(m, v)| (m.clone(), v.clone())).collect();
+        let restored = undo.len() - left.len();
+        *lock(&self.undo) = (!left.is_empty()).then_some(left);
+        match fatal {
+            Some(e) if restored == 0 => Err(e),
+            _ => Ok(Applied { done: restored, failed: failed.len() }),
+        }
     }
 
     pub fn auto_reply(&self) -> AppResult<AutoReply> {

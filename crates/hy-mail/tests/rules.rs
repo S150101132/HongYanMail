@@ -109,13 +109,17 @@ fn applying_a_rule_can_be_undone() {
     let scratch = Scratch::new("applyrule");
     let mut hit = summary("m1", "1", Some(1));
     hit.flags.insert("read".into(), false.into());
-    let (rules, mail, _) = setup(&scratch, vec![hit]);
+    let (rules, mail, fake) = setup(&scratch, vec![hit]);
     let (_, id) = ok(rules.save(&input("老板"), None));
     let applied = ok(rules.apply(&id));
     assert_eq!((applied.done, applied.failed), (1, 0));
     let row = mail.cache().summary("m1");
     assert!(row.as_ref().is_some_and(|r| r.fid == "100" && r.flag("read")));
-    assert_eq!(ok(rules.undo_apply()), 1);
+    // 断网时撤销失败，撤销信息保留，可以再试。
+    fake.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(rules.undo_apply().err().map(|e| e.code), Some(ErrorCode::NetworkError));
+    fake.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(ok(rules.undo_apply()).done, 1);
     let row = mail.cache().summary("m1");
     assert!(row.as_ref().is_some_and(|r| r.fid == "1" && !r.flag("read")));
     assert_eq!(rules.undo_apply().err().map(|e| e.code), Some(ErrorCode::OperationNotAllowed));

@@ -32,7 +32,7 @@ const SVG_DROP: [&str; 15] = [
 const ATTR_DROP: [&str; 9] = ["src", "srcset", "action", "formaction", "to", "from", "values", "by", "attributename"];
 
 fn is_dropped_tag(name: &str) -> bool {
-    SVG_DROP.contains(&name)
+    SVG_DROP.iter().any(|t| t.eq_ignore_ascii_case(name))
 }
 
 /// 非 SVG 命名空间的元素（XHTML 等）整个丢掉；没有命名空间的未知元素无害，保留。
@@ -40,22 +40,13 @@ fn is_dropped(node: Node<'_, '_>) -> bool {
     is_dropped_tag(node.tag_name().name()) || node.tag_name().namespace().is_some_and(|u| u != SVG_NS)
 }
 
-/// CSS 归一化后再检查：去掉注释、解开转义（`\75rl(` → `url(`）、去掉空白、转小写。
+/// CSS 归一化后再检查：去掉注释（字符串里的 `/*` 不算）、解开转义（`\75rl(` → `url(`）、去掉空白、全部转小写。
 fn normalize_css(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
+    let mut quote: Option<char> = None;
     while let Some(c) = chars.next() {
         match c {
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut prev = '\0';
-                for c in chars.by_ref() {
-                    if prev == '*' && c == '/' {
-                        break;
-                    }
-                    prev = c;
-                }
-            }
             '\\' => {
                 let mut hex = String::new();
                 while hex.len() < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
@@ -70,11 +61,29 @@ fn normalize_css(text: &str) -> String {
                     out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
                 }
             }
-            c if c.is_whitespace() => {}
-            c => out.extend(c.to_lowercase()),
+            '"' | '\'' if quote.is_none() => {
+                quote = Some(c);
+                out.push(c);
+            }
+            c if quote == Some(c) => {
+                quote = None;
+                out.push(c);
+            }
+            '/' if quote.is_none() && chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = '\0';
+                for c in chars.by_ref() {
+                    if prev == '*' && c == '/' {
+                        break;
+                    }
+                    prev = c;
+                }
+            }
+            c if c.is_whitespace() && quote.is_none() => {}
+            c => out.push(c),
         }
     }
-    out
+    out.to_lowercase()
 }
 
 /// 能加载外部资源的 CSS：外部 url()、@import、image()/image-set()、expression()。
@@ -113,6 +122,10 @@ fn keep_attr(attr: Attribute<'_, '_>) -> bool {
         return false;
     }
     if attr.namespace().is_some_and(|u| u != XLINK_NS && u != XML_NS) {
+        return false;
+    }
+    // xml:base 会改变相对引用的解析基准。
+    if attr.namespace() == Some(XML_NS) && !matches!(name.as_str(), "lang" | "space" | "id") {
         return false;
     }
     if name == "href" && !(value.starts_with('#') || DATA_IMAGE.is_match(value)) {
@@ -281,7 +294,7 @@ pub fn sanitize_svg(data: &[u8]) -> Result<String, OfficeError> {
     let text = decode_xml_bytes(data)?;
     let doc = parse_xml(&text)?;
     let root = doc.root_element();
-    if root.tag_name().name() != "svg" {
+    if root.tag_name().name() != "svg" || root.tag_name().namespace().is_some_and(|u| u != SVG_NS) {
         return Err(OfficeError::NotSvg);
     }
     let ns = NsTable::collect(root);
