@@ -1,0 +1,23 @@
+{
+ "inner": "Content-Type: text/plain; charset=utf-8\r\n\r\nhello from fixtures\r\n",
+ "alice_fingerprint": "3a7e7385746a91528b2b64eacd6e23e3f670fec92841f9731fd36980ad3caf50",
+ "alice_subject": "1.2.840.113549.1.9.1=alice@example.invalid,CN=Alice Test",
+ "signed_then_encrypted": {
+  "format": "smime-enveloped-data+signed-data",
+  "status": "valid",
+  "mime": "Content-Type: text/plain; charset=utf-8\r\n\r\nhello from fixtures\r\n"
+ },
+ "signature": {
+  "status": "valid",
+  "code": "",
+  "issuer": "Alice Test",
+  "subject": "1.2.840.113549.1.9.1=alice@example.invalid,CN=Alice Test",
+  "emails": [
+   "alice@example.invalid"
+  ],
+  "emailMatch": true,
+  "timeValid": true,
+  "signedAt": "2026-12-16T04:57:58+00:00",
+  "digest": "sha256"
+ }
+}
