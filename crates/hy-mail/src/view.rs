@@ -216,7 +216,7 @@ impl Mail {
         } else {
             None
         };
-        let answers: BTreeMap<String, String> = self.cache.get("inviteAnswers").unwrap_or_default();
+        let answers: serde_json::Map<String, Value> = self.cache.get("inviteAnswers").unwrap_or_default();
         Ok(MessageView {
             id: mid.to_owned(),
             fid: row.as_ref().map(|r| r.fid.clone()),
@@ -256,7 +256,7 @@ impl Mail {
             tags: row.as_ref().map(|r| r.tags.clone()).unwrap_or_default(),
             invitation: invitation.map(|card| InvitationView {
                 card,
-                answer: answers.get(mid).cloned(),
+                answer: answers.get(mid).and_then(Value::as_str).map(str::to_owned),
                 can_answer: mailbox.is_none(),
             }),
             mailbox,

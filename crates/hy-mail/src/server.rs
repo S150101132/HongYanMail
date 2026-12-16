@@ -4,6 +4,8 @@ use hy_core::error::AppResult;
 use hy_core::model::{Folder, MessagePage};
 use hy_core::search::SearchFilters;
 use hy_protocol::client::{Coremail, Mailbox, SearchResult, SenderLists, SharedMailbox};
+use hy_protocol::delivery::InviteAnswer;
+use hy_protocol::settings::{Tag, TagOp};
 use serde_json::{Map, Value};
 
 pub trait MailServer: Send + Sync {
@@ -17,6 +19,11 @@ pub trait MailServer: Send + Sync {
     fn shared_mailboxes(&self) -> AppResult<Vec<SharedMailbox>>;
     /// 改标记；返回服务器确认的 id。
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>>;
+    fn list_tags(&self) -> AppResult<Vec<Tag>>;
+    fn manage_tags(&self, op: TagOp, payload: &[Value]) -> AppResult<()>;
+    fn update_message_tags(&self, ids: &[String], add: &[String], remove: &[String]) -> AppResult<Vec<String>>;
+    fn tagged_messages(&self, tag_id: &str, offset: i64, limit: i64) -> AppResult<MessagePage>;
+    fn respond_invitation(&self, message_id: &str, answer: InviteAnswer) -> AppResult<()>;
     /// 公司目录里的证书：地址（小写）→ base64 DER。
     fn public_certificates(&self, emails: &[String]) -> AppResult<std::collections::BTreeMap<String, String>>;
     /// 移动；返回服务器确认的 id。
@@ -56,6 +63,21 @@ impl MailServer for Coremail {
     }
     fn public_certificates(&self, emails: &[String]) -> AppResult<std::collections::BTreeMap<String, String>> {
         Coremail::public_certificates(self, emails)
+    }
+    fn list_tags(&self) -> AppResult<Vec<Tag>> {
+        Coremail::list_tags(self, &Mailbox::own())
+    }
+    fn manage_tags(&self, op: TagOp, payload: &[Value]) -> AppResult<()> {
+        Coremail::manage_tags(self, op, payload)
+    }
+    fn update_message_tags(&self, ids: &[String], add: &[String], remove: &[String]) -> AppResult<Vec<String>> {
+        Coremail::update_message_tags(self, ids, add, remove, &Mailbox::own())
+    }
+    fn tagged_messages(&self, tag_id: &str, offset: i64, limit: i64) -> AppResult<MessagePage> {
+        Coremail::tagged_messages(self, tag_id, offset, limit)
+    }
+    fn respond_invitation(&self, message_id: &str, answer: InviteAnswer) -> AppResult<()> {
+        Coremail::respond_invitation(self, message_id, answer)
     }
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         Coremail::set_flags(self, ids, flags, mailbox)

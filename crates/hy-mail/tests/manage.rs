@@ -228,3 +228,33 @@ fn spam_report_retries_unconfirmed_and_reports_failure() {
     let both = ok(mail.report_spam(&ids(&["a", "b"]), true, false, &Own::default()));
     assert_eq!((both.outcome.done, both.outcome.failed), (ids(&["b"]), ids(&["a"])));
 }
+
+#[test]
+fn tags_are_created_checked_and_applied() {
+    let scratch = Scratch::new("tags");
+    let (mail, fake, _) = mail(&scratch, standard());
+    ok(mail.folders(true));
+    ok(mail.messages("1", 0, 50, false));
+    let (tags, id) = ok(mail.save_tag("客户", "#e64545", None));
+    assert_eq!(tags.tags.len(), 1);
+    assert_eq!(mail.save_tag("客户", "#e64545", None).err().map(|e| e.code), Some(ErrorCode::TagExists));
+    assert_eq!(
+        mail.tag_messages(&ids(&["a"]), &ids(&["nope"]), &[]).err().map(|e| e.code),
+        Some(ErrorCode::InvalidTag)
+    );
+    ok(mail.tag_messages(&ids(&["a"]), std::slice::from_ref(&id), &[]));
+    assert_eq!(mail.cache().summary("a").map(|r| r.tags), Some(vec![id.clone()]));
+    assert!(ok(mail.delete_tag(&id)).tags.is_empty());
+    assert!(fake.calls().iter().any(|c| c.starts_with("tagmail a +")));
+}
+
+#[test]
+fn only_real_invitations_can_be_answered() {
+    let scratch = Scratch::new("invite");
+    let mut fake = standard();
+    fake.mime.insert("a".into(), b"Subject: plain\r\nContent-Type: text/plain\r\n\r\nno invite\r\n".to_vec());
+    let (mail, fake, _) = mail(&scratch, fake);
+    assert_eq!(mail.respond_invitation("a", "accept").err().map(|e| e.code), Some(ErrorCode::InviteUnavailable));
+    assert_eq!(mail.respond_invitation("a", "maybe").err().map(|e| e.code), Some(ErrorCode::InvalidMailAction));
+    assert!(!fake.calls().iter().any(|c| c.starts_with("respond")));
+}

@@ -7,6 +7,8 @@ use hy_core::search::SearchFilters;
 use hy_crypto::CryptoService;
 use hy_mail::{Mail, MailCache, MailServer};
 use hy_protocol::client::{Mailbox, SearchResult, SenderLists, SharedMailbox};
+use hy_protocol::delivery::InviteAnswer;
+use hy_protocol::settings::{Tag, TagOp};
 use hy_vault::{Protector, VaultResult};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -60,6 +62,7 @@ pub struct Fake {
     pub lists: Mutex<SenderLists>,
     pub found: Vec<MessageSummary>,
     pub certs: HashMap<String, String>,
+    pub tags: Mutex<Vec<Tag>>,
 }
 
 impl Fake {
@@ -109,6 +112,38 @@ impl MailServer for Fake {
     fn public_certificates(&self, emails: &[String]) -> AppResult<std::collections::BTreeMap<String, String>> {
         self.check(format!("certs {}", emails.join(",")))?;
         Ok(self.certs.iter().filter(|(k, _)| emails.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect())
+    }
+    fn list_tags(&self) -> AppResult<Vec<Tag>> {
+        self.check("tags".into())?;
+        Ok(self.tags.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+    fn manage_tags(&self, op: TagOp, payload: &[Value]) -> AppResult<()> {
+        self.check(format!("managetags {op:?}"))?;
+        let mut tags = self.tags.lock().unwrap_or_else(|e| e.into_inner());
+        for item in payload {
+            match op {
+                TagOp::Delete => tags.retain(|t| Some(t.id.as_str()) != item.as_str()),
+                _ => {
+                    let id = item[0].as_str().unwrap_or_default().to_owned();
+                    let name = item[1]["name"].as_str().unwrap_or_default().to_owned();
+                    let color = item[1]["color"].as_str().unwrap_or_default().to_owned();
+                    tags.retain(|t| t.id != id);
+                    tags.push(Tag { id, name, color, named: true });
+                }
+            }
+        }
+        Ok(())
+    }
+    fn update_message_tags(&self, ids: &[String], add: &[String], remove: &[String]) -> AppResult<Vec<String>> {
+        self.check(format!("tagmail {} +{} -{}", ids.join(","), add.join(","), remove.join(",")))?;
+        Ok(ids.to_vec())
+    }
+    fn tagged_messages(&self, tag_id: &str, _offset: i64, _limit: i64) -> AppResult<MessagePage> {
+        self.check(format!("tagged {tag_id}"))?;
+        Ok(MessagePage { total: Some(self.found.len() as i64), items: self.found.clone() })
+    }
+    fn respond_invitation(&self, message_id: &str, answer: InviteAnswer) -> AppResult<()> {
+        self.check(format!("respond {message_id} {answer:?}"))
     }
     fn move_messages(&self, ids: &[String], folder_id: &str, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         self.check(format!("move {} {folder_id}{}", ids.join(","), mailbox.as_str()))?;

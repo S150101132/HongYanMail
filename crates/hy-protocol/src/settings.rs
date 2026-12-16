@@ -91,7 +91,7 @@ pub fn stored_color(hex: &str) -> AppResult<String> {
     if HEX.is_match(&value) { Ok(value) } else { Err(ErrorCode::InvalidTag.into()) }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
     pub id: String,
     pub name: String,
