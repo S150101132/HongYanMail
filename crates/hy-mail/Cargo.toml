@@ -10,10 +10,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64 = "0.23"
+charset = "0.1.5"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
 hy-mime = { version = "0.1.0", path = "../hy-mime" }
+hy-preview = { version = "0.1.0", path = "../hy-preview" }
 hy-protocol = { version = "0.1.0", path = "../hy-protocol" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
 mailparse = "0.19"

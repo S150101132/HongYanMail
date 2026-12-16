@@ -2,6 +2,7 @@
 //!
 //! 只依赖下层的协议、存储、MIME 与 S/MIME crate；不认识界面和桥接。
 
+pub mod attachments;
 pub mod cache;
 pub mod folders;
 pub mod manage;

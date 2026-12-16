@@ -813,10 +813,12 @@ name = "hy-mail"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "charset",
  "chrono",
  "hy-core",
  "hy-crypto",
  "hy-mime",
+ "hy-preview",
  "hy-protocol",
  "hy-vault",
  "mailparse",

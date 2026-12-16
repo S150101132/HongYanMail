@@ -181,3 +181,23 @@ fn outer_headers_are_authoritative() {
     assert!(!doc.doc.headers.contains_key("reply-to") && !doc.doc.headers.contains_key("cc"));
     assert_eq!(doc.doc.headers.get("from").map(|v| v[0].as_str()), Some("Boss <boss@example.invalid>"));
 }
+
+#[test]
+fn attachments_are_served_and_previewed() {
+    let scratch = Scratch::new("attach");
+    let mut fake = Fake::default();
+    let raw = "From: a@example.invalid\r\nSubject: files\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+               --b\r\nContent-Type: text/plain\r\n\r\nsee attached\r\n\
+               --b\r\nContent-Type: text/plain; name=\"notes.md\"\r\nContent-Disposition: attachment; filename=\"notes.md\"\r\n\r\n# notes\r\n\
+               --b--\r\n";
+    fake.mime.insert("5".into(), raw.as_bytes().to_vec());
+    let (mail, _, _) = mail(&scratch, fake);
+    let doc = ok(mail.document("5"));
+    let part = doc.doc.attachments.first().map(|a| a.part_id.clone()).unwrap_or_default();
+    let file = ok(mail.attachment("5", &part));
+    assert_eq!(file.name, "notes.md");
+    let preview = ok(mail.attachment_preview("5", &part, None));
+    assert!(matches!(preview, hy_mail::attachments::Preview::Text { ref text, .. } if text.starts_with("# notes")));
+    assert_eq!(mail.attachment("5", "nope").err().map(|e| e.code), Some(ErrorCode::MessageUnavailable));
+    assert_eq!(mail.attachment("5", "invite.ics").err().map(|e| e.code), Some(ErrorCode::MessageUnavailable));
+}
