@@ -12,10 +12,17 @@
 | B6 | hy-protocol | 推送通道（Socket.IO v2 / Engine.IO v3） | ✓ |
 | B7 | hy-vault | DPAPI + AES-GCM + SQLite 唯一实现，兼容读取原数据文件 | ✓ |
 | B8 | hy-mime + hy-preview | 解析、清洗、纯文本、iCalendar；附件预览（xlsx/docx/pptx/SVG） | ✓ |
-| B9 | hy-crypto | CMS 解密/加密/签名/验签、PFX | ✱ |
-| B10 | hy-mail | 同步/缓存/阅读用例 | ○ |
+| B9 | hy-crypto | CMS 解密/加密/签名/验签、PFX | ✓ |
+| B10 | hy-mail | 缓存/列表/阅读、邮件操作、搜索与会话、附件预览、阅读窗格、标签、邀请、规则与自动回复 | ✱ |
 | B11 | hy-mail | 写信/发送/发件箱/草稿 | ○ |
 | B12 | hy-llm + AI 用例 | 客户端、摘要、问鸿雁、理解层 | ○ |
 | B13 | hy-tasks | 任务中心 | ○ |
 | B14 | hy-app + hy-desktop | bridge 分派 + 宿主，原 web UI 跑起来 | ○ |
 | B15 | hy-mcp | 本机只读 MCP | ○ |
+
+## 已知缺口（迁移到应用层时补上）
+
+- 打开附件（写入 opened/ 并调用系统程序）、导入/导出 .eml、打印：涉及文件与系统调用，放 hy-app / hy-desktop（B14）。
+- 本地存档（arc: 邮件）、AI 访问判断、自动保存附件：阅读窗格视图由 hy-app 在 `Mail::message_view` 之上补齐。
+- 打开时“稍后标已读”（UI 先显示、后台再告诉服务器）：hy-app 用 `Mail::mark_read_on_open` 在后台线程实现。
+- 读信用例对超深 MIME/HTML 的体积与层级上限（见观察）。
