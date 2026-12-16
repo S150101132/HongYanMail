@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 ammonia = "4.2.6"
+base64 = "0.23"
 charset = "0.1.5"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 html5ever = "0.40"

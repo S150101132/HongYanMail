@@ -4,6 +4,7 @@
 //! 清洗换成 `ammonia`（与原系统的 bleach 同样基于 HTML5 解析器的白名单清洗）。
 
 pub mod icalendar;
+pub mod outgoing;
 pub mod parse;
 pub mod sanitize;
 pub mod text;
