@@ -54,7 +54,9 @@ pub const PUBLIC_DOMAINS: &[&str] = &[
 const PERSON_FIELDS: [&str; 11] =
     ["name", "email", "dept", "title", "mobile", "phone", "fax", "address", "employeeNo", "office", "manager"];
 /// 不当作联系人的自动发信地址：本地部分以这些词开头（后面是词边界）。
-const AUTOMATED: [&str; 16] = [
+const AUTOMATED: &[&str] = &[
+    "no_reply",
+    "do_not_reply",
     "noreply",
     "no-reply",
     "donotreply",
@@ -194,11 +196,9 @@ pub fn domain_of(email: &str) -> String {
 fn automated(email: &str) -> bool {
     let local = email.split('@').next().unwrap_or("").to_lowercase();
     email.contains('@')
-        && AUTOMATED.iter().any(|w| {
-            local
-                .strip_prefix(w)
-                .is_some_and(|rest| rest.chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_')))
-        })
+        && AUTOMATED
+            .iter()
+            .any(|w| local.strip_prefix(w).is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric())))
 }
 
 fn hashed(prefix: &str, value: &str) -> String {
@@ -319,7 +319,7 @@ impl Contacts {
             total: own.data.total,
             direct: own.data.total,
             departments: subs.len(),
-            partial: false,
+            partial: own.data.total > own.data.rows.len(),
             at: own.at,
             cached: own.cached,
         };
@@ -337,8 +337,12 @@ impl Contacts {
             result.partial |= part.data.total > part.data.rows.len();
             result.cached &= part.cached;
             for r in part.data.rows {
-                if result.rows.len() < SUBTREE_PEOPLE && seen.insert(r.person.email.to_lowercase()) {
-                    result.rows.push(Member { unit: Some(unit.clone()), ..r });
+                if seen.insert(r.person.email.to_lowercase()) {
+                    if result.rows.len() < SUBTREE_PEOPLE {
+                        result.rows.push(Member { unit: Some(unit.clone()), ..r });
+                    } else {
+                        result.partial = true;
+                    }
                 }
             }
         }
@@ -406,11 +410,12 @@ impl Contacts {
         if sent.is_empty() {
             sent.insert("3".into());
         }
-        let junk: HashSet<String> = folders
+        let mut junk: HashSet<String> = folders
             .iter()
             .filter(|f| matches!(f.role, Some(FolderRole::Spam | FolderRole::Virus)))
             .map(|f| f.id.clone())
             .collect();
+        junk.extend(["5".to_owned(), "6".to_owned()]); // 系统垃圾箱、病毒箱：文件夹列表还没加载时也排除。
         let mine: HashSet<String> = own.addresses.iter().map(|a| a.to_lowercase()).collect();
         let mut index: HashMap<String, Recent> = HashMap::new();
         for (from, to, fid, ts) in entries {
@@ -420,7 +425,7 @@ impl Contacts {
             let outgoing = sent.contains(&fid);
             for p in people(if outgoing { &to } else { &from }) {
                 let key = p.email.to_lowercase();
-                if key.is_empty() || mine.contains(&key) {
+                if !hy_core::address::is_address(&key) || mine.contains(&key) || automated(&key) {
                     continue;
                 }
                 let entry = index.entry(key).or_insert_with(|| Recent {
@@ -459,7 +464,8 @@ impl Contacts {
             && let Ok(found) = self.server.match_contacts(query.trim(), limit)
         {
             for p in found {
-                if !out.iter().any(|s| s.email.eq_ignore_ascii_case(&p.email)) {
+                let mine = own.addresses.iter().any(|a| a.trim().eq_ignore_ascii_case(p.email.trim()));
+                if !mine && !out.iter().any(|s| s.email.eq_ignore_ascii_case(&p.email)) {
                     out.push(Suggestion { name: p.name, email: p.email, source: "directory" });
                 }
             }
@@ -567,7 +573,11 @@ impl Contacts {
         }
         let mut companies: HashMap<String, String> = self.mail.cache.get("contactCompanies").unwrap_or_default();
         for d in domains {
-            companies.insert(d.clone(), company.clone());
+            let d = d.trim().to_lowercase();
+            if d.is_empty() {
+                return Err(ErrorCode::InvalidContact.into());
+            }
+            companies.insert(d, company.clone());
         }
         self.mail.cache.set("contactCompanies", &companies).map_err(stored)?;
         Ok(self.personal_contacts(false, own))
@@ -603,6 +613,7 @@ mod tests {
     fn domains_and_automated_senders() {
         assert_eq!(domain_of("A@Mail.Example.COM"), "mail.example.com");
         assert_eq!(domain_of("bad@localhost"), "");
+        assert!(automated("no_reply@x.com") && automated("noreply_bot@x.com"));
         assert!(automated("no-reply@x.com") && automated("Notifications.bot@x.com") && automated("system@x.com"));
         assert!(!automated("ecosystem@x.com") && !automated("systematic@x.com") && !automated("li@x.com"));
         assert_eq!(hashed("members:", "a").len(), "members:".len() + 24);

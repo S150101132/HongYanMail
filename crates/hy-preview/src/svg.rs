@@ -43,6 +43,8 @@ fn is_dropped(node: Node<'_, '_>) -> bool {
 /// CSS 归一化后再检查：去掉注释（字符串里的 `/*` 不算）、解开转义（`\75rl(` → `url(`）、去掉空白、全部转小写。
 fn normalize_css(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // CSS 语法：CRLF、CR、换页都算换行。
+    let text = text.replace("\r\n", "\n").replace(['\r', '\u{c}'], "\n");
     let mut chars = text.chars().peekable();
     let mut quote: Option<char> = None;
     while let Some(c) = chars.next() {
@@ -65,6 +67,8 @@ fn normalize_css(text: &str) -> String {
                 quote = Some(c);
                 out.push(c);
             }
+            // 字符串里未转义的换行结束这个字符串（bad-string）。
+            '\n' if quote.is_some() => quote = None,
             c if quote == Some(c) => {
                 quote = None;
                 out.push(c);

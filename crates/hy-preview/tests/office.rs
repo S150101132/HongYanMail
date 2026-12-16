@@ -533,6 +533,7 @@ fn svg_is_sanitised() {
         br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:img src="https://evil.invalid/p"/></svg>"##,
         br##"<svg xmlns="http://www.w3.org/2000/svg"><style>.a{content:"/*"}svg{background:url(https://evil.invalid/p)}.b{content:"*/"}</style></svg>"##,
         br##"<svg xmlns="http://www.w3.org/2000/svg"><rect style='--a:"/*";background:url(https://evil.invalid/p);--b:"*/"'/></svg>"##,
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>.a{content:\"\n}.b{content:\"/*\"}svg{background:url(https://evil.invalid/p)}.c{content:\"*/\"}</style></svg>",
         br##"<svg xmlns="http://www.w3.org/2000/svg"><style>@\Import "https://evil.invalid/a.css";</style></svg>"##,
         br##"<svg xmlns="http://www.w3.org/2000/svg"><style>@\49mport "https://evil.invalid/a.css";</style></svg>"##,
         br##"<svg xmlns="http://www.w3.org/2000/svg"><rect style="background:\Image-set('https://evil.invalid/p' 1x)"/></svg>"##,

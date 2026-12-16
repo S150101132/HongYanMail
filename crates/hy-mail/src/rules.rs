@@ -254,16 +254,17 @@ impl Rules {
             return Err(ErrorCode::RuleNotApplicable.into());
         }
         let mut rows: Vec<Row> = Vec::new();
+        let mut offset: i64 = 0;
         while rows.len() < RULE_APPLY_LIMIT {
-            let offset = i64::try_from(rows.len()).unwrap_or(i64::MAX);
             let page = self.matches_page(rule_id, &inbox, offset, BATCH as i64)?;
             let got = page.items.len();
+            offset += i64::try_from(got).unwrap_or(i64::MAX);
             for row in page.items.iter().map(Row::from_summary) {
                 if !rows.iter().any(|r| r.id == row.id) {
                     rows.push(row); // 翻页时列表变化可能重复出现同一封。
                 }
             }
-            if got < BATCH || page.total.is_some_and(|t| i64::try_from(rows.len()).unwrap_or(i64::MAX) >= t) {
+            if got < BATCH || page.total.is_some_and(|t| offset >= t) {
                 break;
             }
         }
@@ -271,16 +272,20 @@ impl Rules {
         if rows.is_empty() {
             return Ok(Applied::default());
         }
-        // 已缓存的行保留原来的预览和标签（这里的列表不带摘要）。
+        // 撤销信息取服务器刚返回的状态（缓存可能过时）；已缓存的行只更新文件夹和标记，保留预览和标签。
+        let before: Before =
+            rows.iter().map(|r| (r.id.clone(), (r.fid.clone(), r.flag("read"), r.flag("flagged")))).collect();
         let fresh: Vec<Row> = rows.iter().filter(|r| self.mail.cache.summary(&r.id).is_none()).cloned().collect();
         self.mail.cache.put_summaries(&inbox, &fresh, false).map_err(crate::read::stored)?;
-        let before: Before = rows
-            .iter()
-            .map(|r| {
-                let cached = self.mail.cache.summary(&r.id).unwrap_or_else(|| r.clone());
-                (r.id.clone(), (cached.fid.clone(), cached.flag("read"), cached.flag("flagged")))
-            })
-            .collect();
+        for r in rows.iter().filter(|r| !fresh.iter().any(|f| f.id == r.id)) {
+            self.mail
+                .cache
+                .modify(&r.id, |c| {
+                    c.fid.clone_from(&r.fid);
+                    c.flags.clone_from(&r.flags);
+                })
+                .map_err(crate::read::stored)?;
+        }
         let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
         let mut failed: BTreeSet<String> = BTreeSet::new();
         let mut touched: BTreeSet<String> = BTreeSet::new();

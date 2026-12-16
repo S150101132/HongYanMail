@@ -379,7 +379,13 @@ impl MailCache {
     /// 每行的往来信息（发件人、收件人、文件夹、时间），供“最近联系人”索引用；第一项是行数。
     pub fn addresses(&self) -> (usize, Vec<(String, String, String, f64)>) {
         let state = self.state();
-        let rows = state.rows.values().map(|r| (r.from.clone(), r.to.clone(), r.fid.clone(), r.ts)).collect();
+        // 只算自己的邮箱：共享邮箱的邮件（含它的垃圾箱）不进个人往来。
+        let rows = state
+            .rows
+            .values()
+            .filter(|r| r.mailbox.is_none())
+            .map(|r| (r.from.clone(), r.to.clone(), r.fid.clone(), r.ts))
+            .collect();
         (state.rows.len(), rows)
     }
 
