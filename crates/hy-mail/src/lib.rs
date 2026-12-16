@@ -5,12 +5,15 @@
 pub mod attachments;
 pub mod cache;
 pub mod contacts;
+pub mod draft;
 pub mod folders;
 pub mod manage;
 pub mod read;
+pub mod records;
 pub mod rules;
 pub mod search;
 pub mod server;
+pub mod smime;
 pub mod tags;
 pub mod view;
 

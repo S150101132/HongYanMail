@@ -815,6 +815,7 @@ dependencies = [
  "base64 0.23.1",
  "charset",
  "chrono",
+ "fastrand",
  "hy-core",
  "hy-crypto",
  "hy-mime",
