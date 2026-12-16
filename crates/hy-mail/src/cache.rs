@@ -376,6 +376,21 @@ impl MailCache {
         self.state().rows.values().filter(|r| predicate(r)).cloned().collect()
     }
 
+    /// 每行的往来信息（发件人、收件人、文件夹、时间），供“最近联系人”索引用；第一项是行数。
+    pub fn addresses(&self) -> (usize, Vec<(String, String, String, f64)>) {
+        let state = self.state();
+        let rows = state.rows.values().map(|r| (r.from.clone(), r.to.clone(), r.fid.clone(), r.ts)).collect();
+        (state.rows.len(), rows)
+    }
+
+    pub fn len(&self) -> usize {
+        self.state().rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     // ------------------------------------------------------------ 正文
 
     /// 缓存的原始邮件；读不开的删掉（下次重新下载）。

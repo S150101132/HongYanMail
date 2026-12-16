@@ -4,6 +4,7 @@
 
 pub mod attachments;
 pub mod cache;
+pub mod contacts;
 pub mod folders;
 pub mod manage;
 pub mod read;

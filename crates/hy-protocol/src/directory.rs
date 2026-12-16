@@ -7,15 +7,17 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 /// 组织树节点。`id` 是 webmail 为任意深度部门构造的 dn：`<根 id>/<部门 id>`。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Department {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub children: Vec<Department>,
 }
 
 /// 通讯录里的一个人。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Person {
     pub name: String,
     pub email: String,
@@ -39,7 +41,7 @@ pub struct PersonDetails {
 }
 
 /// 补全候选。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Candidate {
     pub name: String,
     pub email: String,
