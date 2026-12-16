@@ -254,7 +254,8 @@ impl CryptoService {
                     plain = Some(bytes);
                     break;
                 }
-                Err(CryptoError::DecryptFailed) => last = CryptoError::DecryptFailed,
+                // 这把钥对不上（或它对应的条目用了不支持的密钥传输算法）：试下一把。
+                Err(e @ (CryptoError::DecryptFailed | CryptoError::EncryptedAlgorithmUnsupported)) => last = e,
                 Err(other) => return Err(other),
             }
         }

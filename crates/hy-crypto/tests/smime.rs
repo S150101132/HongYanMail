@@ -209,3 +209,36 @@ fn smime_entity(der_bytes: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+#[test]
+fn hostile_nesting_is_refused_without_crashing() {
+    use hy_crypto::der;
+    let service = alice_service();
+    // 加密内容是一万层构造型 [0]：必须报错，不能递归耗尽栈。
+    let mut nested = der::tlv(der::OCTET_STRING, b"x");
+    for _ in 0..10_000 {
+        nested = der::tlv(der::CONTEXT_0, &nested);
+    }
+    let alice = Cert::from_der(&fixture("alice.cer")).unwrap_or_else(|e| panic!("{e:?}"));
+    let rid = der::seq(&[&alice.issuer_der(), &der::uint(&alice.serial())]);
+    let ktri = der::seq(&[
+        &der::uint(&[0]),
+        &rid,
+        &der::algorithm("1.2.840.113549.1.1.1", Some(&der::null())),
+        &der::octets(&[1; 256]),
+    ]);
+    let eci =
+        der::seq(&[&der::oid(envelope::DATA), &der::algorithm(AES256_CBC, Some(&der::octets(&[0; 16]))), &nested]);
+    let env = der::seq(&[&der::uint(&[0]), &der::set_of(vec![ktri]), &eci]);
+    let hostile = der::seq(&[&der::oid(envelope::ENVELOPED_DATA), &der::tlv(der::CONTEXT_0, &env)]);
+    assert!(service.decrypt(&smime_entity(&hostile), "", now()).is_err());
+    // 深层嵌套的 MIME（签名剥离时解析）同样不能崩。
+    let mut mime = b"Content-Type: text/plain\r\n\r\nx".to_vec();
+    for i in 0..2_000 {
+        let mut outer = format!("Content-Type: multipart/mixed; boundary=\"b{i}x\"\r\n\r\n--b{i}x\r\n").into_bytes();
+        outer.extend_from_slice(&mime);
+        outer.extend_from_slice(format!("\r\n--b{i}x--\r\n").as_bytes());
+        mime = outer;
+    }
+    assert!(hy_crypto::unwrap_signed(&mime, "", now()).is_ok_and(|r| r.is_none()));
+}

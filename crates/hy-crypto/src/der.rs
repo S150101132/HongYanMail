@@ -19,6 +19,7 @@ pub const GENERALIZED_TIME: u8 = 0x18;
 pub const SEQUENCE: u8 = 0x30;
 pub const SET: u8 = 0x31;
 pub const CONTEXT_0: u8 = 0xA0;
+pub const CONTEXT_1: u8 = 0xA1;
 pub const CONTEXT_2: u8 = 0xA2;
 pub const CONTEXT_PRIMITIVE_0: u8 = 0x80;
 pub const CONTEXT_PRIMITIVE_2: u8 = 0x82;
@@ -70,18 +71,33 @@ pub fn expect(body: &[u8], tag: u8) -> DerResult<&[u8]> {
     if tlv.tag == tag { Ok(tlv.body) } else { Err(DerError) }
 }
 
-/// OID 的点分写法。
+/// OID 的点分写法。子标识溢出、末字节仍带续位都按格式错误处理。
 pub fn decode_oid(body: &[u8]) -> DerResult<String> {
-    let (&first, rest) = body.split_first().ok_or(DerError)?;
-    let mut parts = vec![(first / 40).to_string(), (first % 40).to_string()];
+    let mut arcs: Vec<u128> = Vec::new();
     let mut value: u128 = 0;
-    for byte in rest {
+    let mut pending = false;
+    for byte in body {
+        if value >> 121 != 0 {
+            return Err(DerError);
+        }
         value = (value << 7) | u128::from(byte & 0x7F);
-        if byte & 0x80 == 0 {
-            parts.push(value.to_string());
+        pending = byte & 0x80 != 0;
+        if !pending {
+            arcs.push(value);
             value = 0;
         }
     }
+    let (&first, rest) = arcs.split_first().ok_or(DerError)?;
+    if pending {
+        return Err(DerError);
+    }
+    let (root, second) = match first {
+        0..40 => (0, first),
+        40..80 => (1, first - 40),
+        _ => (2, first - 80),
+    };
+    let mut parts = vec![root.to_string(), second.to_string()];
+    parts.extend(rest.iter().map(u128::to_string));
     Ok(parts.join("."))
 }
 
@@ -93,16 +109,26 @@ pub fn unwrap_explicit(body: &[u8]) -> &[u8] {
     }
 }
 
-/// 隐式 [0]/[2] 包装里的原始 OCTET STRING 片段连起来（构造型的递归展开）。
+/// 构造型分段最多展开的层数；更深的是恶意构造（递归会耗尽栈）。
+const MAX_OCTET_DEPTH: usize = 32;
+
+/// 隐式 [0]/[2] 包装里的原始 OCTET STRING 片段连起来（构造型逐层展开，限深）。
 pub fn collect_octets(body: &[u8]) -> DerResult<Vec<u8>> {
-    let mut out = Vec::new();
-    for tlv in children(body)? {
-        if tlv.tag & 0x20 != 0 && !matches!(tlv.tag, OCTET_STRING | CONTEXT_PRIMITIVE_0 | CONTEXT_PRIMITIVE_2) {
-            out.extend(collect_octets(tlv.body)?);
-        } else {
-            out.extend_from_slice(tlv.body);
+    fn walk(body: &[u8], depth: usize, out: &mut Vec<u8>) -> DerResult<()> {
+        if depth > MAX_OCTET_DEPTH {
+            return Err(DerError);
         }
+        for tlv in children(body)? {
+            if tlv.tag & 0x20 != 0 && !matches!(tlv.tag, OCTET_STRING | CONTEXT_PRIMITIVE_0 | CONTEXT_PRIMITIVE_2) {
+                walk(tlv.body, depth + 1, out)?;
+            } else {
+                out.extend_from_slice(tlv.body);
+            }
+        }
+        Ok(())
     }
+    let mut out = Vec::new();
+    walk(body, 0, &mut out)?;
     Ok(out)
 }
 
@@ -186,6 +212,25 @@ pub fn null() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deep_constructed_octets_are_refused_not_recursed() {
+        let mut nested = tlv(OCTET_STRING, b"x");
+        for _ in 0..10_000 {
+            nested = tlv(CONTEXT_0, &nested);
+        }
+        assert_eq!(collect_octets(&nested), Err(DerError));
+        let shallow = tlv(CONTEXT_0, &tlv(CONTEXT_0, &tlv(OCTET_STRING, b"ab")));
+        assert_eq!(collect_octets(&shallow).ok(), Some(b"ab".to_vec()));
+    }
+
+    #[test]
+    fn oid_edge_cases() {
+        assert_eq!(decode_oid(&[0x2A, 0x86, 0x48]).ok().as_deref(), Some("1.2.840"));
+        assert_eq!(decode_oid(&[0x88, 0x37]).ok().as_deref(), Some("2.999"));
+        assert_eq!(decode_oid(&[0x2A, 0x86]), Err(DerError), "dangling continuation");
+        assert_eq!(decode_oid(&[0xFF; 30]), Err(DerError), "overflow");
+    }
 
     #[test]
     fn round_trips() {

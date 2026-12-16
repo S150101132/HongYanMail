@@ -113,8 +113,14 @@ pub fn parse_enveloped_data(der_bytes: &[u8]) -> CryptoResult<Enveloped<'_>> {
     if inner.len() < 3 {
         return Err(CryptoError::InvalidEncryptedMessage);
     }
-    let recipients = recipient_entries(&inner[1])?;
-    let (algorithm, iv, ciphertext) = parse_encrypted_content_info(inner[inner.len() - 1].body)?;
+    // 标准里可选的 originatorInfo [0]（在 recipientInfos 前）和 unprotectedAttrs [1]（在最后）。
+    let recipients_index = if inner[1].tag == der::CONTEXT_0 && inner[2].tag == der::SET { 2 } else { 1 };
+    let content_index = if inner[inner.len() - 1].tag == der::CONTEXT_1 { inner.len() - 2 } else { inner.len() - 1 };
+    if content_index <= recipients_index {
+        return Err(CryptoError::InvalidEncryptedMessage);
+    }
+    let recipients = recipient_entries(&inner[recipients_index])?;
+    let (algorithm, iv, ciphertext) = parse_encrypted_content_info(inner[content_index].body)?;
     Ok(Enveloped { recipients, algorithm, iv, ciphertext })
 }
 
@@ -305,10 +311,12 @@ pub fn encrypt_envelope_der(data: &[u8], recipients: &[CertificateInfo], now: Da
     let mut infos = Vec::new();
     for info in recipients {
         let cert = validate_recipient(info, now)?;
-        if seen.contains(&info.fingerprint) {
+        // 按证书本身去重，不信调用方给的指纹。
+        let fingerprint = cert.fingerprint();
+        if seen.contains(&fingerprint) {
             continue;
         }
-        seen.push(info.fingerprint.clone());
+        seen.push(fingerprint);
         let public = cert.rsa_public_key().ok_or(CryptoError::EncryptFailed)?;
         let wrapped = public.pkcs1v15_encrypt(&key).map_err(|_| CryptoError::EncryptFailed)?;
         let rid = der::seq(&[&cert.issuer_der(), &der::uint(&cert.serial())]);

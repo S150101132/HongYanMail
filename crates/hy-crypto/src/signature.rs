@@ -355,6 +355,9 @@ fn parse_time(tlv: &Tlv<'_>) -> Option<DateTime<Utc>> {
 fn ecdsa_verify(cert: &Cert, hash: &[u8], signature: &[u8]) -> Option<bool> {
     use p256::ecdsa::signature::hazmat::PrehashVerifier;
     let spki = cert.inner.tbs_certificate().subject_public_key_info();
+    if spki.algorithm.oid.to_string() != ECDSA_SIGNATURES[0] {
+        return None;
+    }
     let curve = spki
         .algorithm
         .parameters
@@ -365,13 +368,12 @@ fn ecdsa_verify(cert: &Cert, hash: &[u8], signature: &[u8]) -> Option<bool> {
     match curve.as_str() {
         P256 => {
             let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(point).ok()?;
-            let sig = p256::ecdsa::Signature::from_der(signature).ok()?;
-            Some(key.verify_prehash(hash, &sig).is_ok())
+            // 签名字节读不懂 = 签名不成立（与原系统一致），不是“算法不支持”。
+            Some(p256::ecdsa::Signature::from_der(signature).is_ok_and(|sig| key.verify_prehash(hash, &sig).is_ok()))
         }
         P384 => {
             let key = p384::ecdsa::VerifyingKey::from_sec1_bytes(point).ok()?;
-            let sig = p384::ecdsa::Signature::from_der(signature).ok()?;
-            Some(key.verify_prehash(hash, &sig).is_ok())
+            Some(p384::ecdsa::Signature::from_der(signature).is_ok_and(|sig| key.verify_prehash(hash, &sig).is_ok()))
         }
         _ => None,
     }
@@ -426,12 +428,20 @@ fn verify_signer(
             for attribute in der::children(attrs.body).map_err(bad)? {
                 let items = der::children(attribute.body).map_err(bad)?;
                 if let [oid, values] = items.as_slice()
+                    && attribute.tag == der::SEQUENCE
                     && oid.tag == der::OID
                     && values.tag == der::SET
                     && let Some(first) = der::children(values.body).map_err(bad)?.first().copied()
                 {
                     match der::decode_oid(oid.body).map_err(bad)?.as_str() {
-                        MESSAGE_DIGEST => message_digest = Some(first),
+                        // 摘要属性必须唯一、单值、是 OCTET STRING，否则整个签名按格式错误处理。
+                        MESSAGE_DIGEST => {
+                            let single = der::children(values.body).map_err(bad)?.len() == 1;
+                            if message_digest.is_some() || !single || first.tag != der::OCTET_STRING {
+                                return Err(CryptoError::InvalidSignedMessage);
+                            }
+                            message_digest = Some(first);
+                        }
                         SIGNING_TIME if matches!(first.tag, der::UTC_TIME | der::GENERALIZED_TIME) => {
                             report.signed_at = parse_time(&first);
                         }

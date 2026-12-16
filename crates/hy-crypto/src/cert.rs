@@ -108,7 +108,8 @@ impl Cert {
         if trimmed.is_empty() { "0".into() } else { trimmed.into() }
     }
 
-    pub(crate) fn issuer_der(&self) -> Vec<u8> {
+    /// 签发者名称的 DER 编码。
+    pub fn issuer_der(&self) -> Vec<u8> {
         self.inner.tbs_certificate().issuer().to_der().unwrap_or_default()
     }
 
@@ -147,8 +148,9 @@ impl Cert {
         self.public_key_algorithm() == RSA_ENCRYPTION
     }
 
-    fn key_usage(&self) -> Option<KeyUsage> {
-        self.inner.tbs_certificate().get_extension::<KeyUsage>().ok().flatten().map(|(_, ku)| ku)
+    /// 密钥用途扩展：`Ok(None)` 没有这个扩展；`Err` 有但读不懂（按不允许处理，不放行）。
+    fn key_usage(&self) -> Result<Option<KeyUsage>, ()> {
+        self.inner.tbs_certificate().get_extension::<KeyUsage>().map(|e| e.map(|(_, ku)| ku)).map_err(drop)
     }
 
     pub fn subject_key_identifier(&self) -> Option<Vec<u8>> {
@@ -179,17 +181,18 @@ impl Cert {
 
     /// RSA、用途允许密钥加密、扩展用途含邮件保护（有这些扩展时），且在有效期内。
     pub fn can_encrypt(&self, now: DateTime<Utc>) -> bool {
-        let usage_ok = self.key_usage().is_none_or(|ku| ku.key_encipherment());
+        let usage_ok = self.key_usage().is_ok_and(|ku| ku.is_none_or(|ku| ku.key_encipherment()));
         let eku_ok = match self.inner.tbs_certificate().get_extension::<ExtendedKeyUsage>() {
             Ok(Some((_, eku))) => eku.0.iter().any(|oid| oid.to_string() == EMAIL_PROTECTION),
-            _ => true,
+            Ok(None) => true,
+            Err(_) => false,
         };
         self.is_rsa() && usage_ok && eku_ok && self.not_before() <= now && now <= self.not_after()
     }
 
     /// 没有密钥用途扩展时视为可以签名。
     pub fn can_sign(&self) -> bool {
-        self.key_usage().is_none_or(|ku| ku.digital_signature() || ku.non_repudiation())
+        self.key_usage().is_ok_and(|ku| ku.is_none_or(|ku| ku.digital_signature() || ku.non_repudiation()))
     }
 
     pub fn describe(&self, trust_status: TrustStatus, now: DateTime<Utc>) -> CertificateInfo {
@@ -208,10 +211,11 @@ impl Cert {
 
 /// 加密发送前检查收件人证书：在有效期、用途允许、来源可信。
 pub fn validate_recipient(info: &CertificateInfo, now: DateTime<Utc>) -> Result<Cert, CryptoError> {
-    if !(info.not_before <= now && now <= info.not_after) {
+    // 日期以证书本身为准，不信调用方给的描述。
+    let cert = Cert::from_der(&info.certificate_der)?;
+    if !(cert.not_before() <= now && now <= cert.not_after()) {
         return Err(CryptoError::RecipientCertExpired);
     }
-    let cert = Cert::from_der(&info.certificate_der)?;
     if !cert.can_encrypt(now) {
         return Err(CryptoError::RecipientCertUsage);
     }
