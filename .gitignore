@@ -2,3 +2,5 @@
 *.pfx
 PASSWD.txt
 HongyanData/
+# 测试夹具：脚本生成的一次性测试证书，口令写在 make_fixtures.py 里
+!crates/hy-crypto/tests/fixtures/*.pfx

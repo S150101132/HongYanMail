@@ -88,6 +88,15 @@ fn sign_then_encrypt_like_the_official_client() {
 }
 
 #[test]
+fn decrypts_the_original_aes256_envelope() {
+    let service = alice_service();
+    let der_bytes = fixture("to-alice-aes256.der");
+    assert_eq!(envelope::declared_content_algorithm(&der_bytes).as_deref(), Some(AES256_CBC));
+    let result = service.decrypt(&smime_entity(&der_bytes), "", now()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(result.mime_bytes, expected()["inner"].as_str().unwrap_or_default().as_bytes());
+}
+
+#[test]
 fn wrong_key_is_decrypt_failed() {
     let bob = CryptoService::new();
     bob.unlock_bytes(&fixture("bob.pfx"), PASSWORD, "", now()).unwrap_or_else(|e| panic!("{e:?}"));
