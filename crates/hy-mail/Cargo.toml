@@ -1,0 +1,27 @@
+[package]
+name = "hy-mail"
+description = "Mail use cases of 鸿雁: encrypted local cache, folders, listing, reading, sending."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
+hy-mime = { version = "0.1.0", path = "../hy-mime" }
+hy-protocol = { version = "0.1.0", path = "../hy-protocol" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
+mailparse = "0.19"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+rusqlite = "0.44"
+serde_json = "1.0.157"

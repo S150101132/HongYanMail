@@ -119,3 +119,11 @@ fn deeply_nested_rich_html_does_not_overflow_the_stack() {
     let out = hy_mime::sanitize_rich_html(&page, &hy_mime::CidResources::new(), false);
     assert!(out.contains("a{color:red}"));
 }
+
+#[test]
+fn unlabeled_bodies_fall_back_like_the_original() {
+    assert_eq!(hy_mime::decode_unlabeled("中文".as_bytes()), "中文");
+    // “中文”的 GB18030 与 Big5 编码。
+    assert_eq!(hy_mime::decode_unlabeled(b"\xd6\xd0\xce\xc4"), "中文");
+    assert!(hy_mime::decode_unlabeled(b"<meta charset=big5>\xa4\xa4\xa4\xe5").ends_with("中文"));
+}

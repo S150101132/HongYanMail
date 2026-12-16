@@ -32,7 +32,7 @@ pub fn domain(address: &str) -> Option<String> {
 }
 
 /// 一个邮箱：显示名（可能为空）和地址（未校验，可能为空）。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mailbox {
     pub name: String,
     pub address: String,

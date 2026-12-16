@@ -13,7 +13,8 @@ use std::sync::LazyLock;
 pub const MAX_RAW_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_DEPTH: usize = 30;
-const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// 正文可以内嵌显示的图片类型。
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// 有些发件人引用时丢了文件名（reply_..._att4.blob）：这类名字换成内容本身显示的扩展名，图标、预览和打开才都正常。
 const GENERIC_EXTENSIONS: [&str; 6] = ["", ".blob", ".bin", ".dat", ".tmp", ".octet-stream"];
 const UNNAMED: &str = "未命名附件";
@@ -106,6 +107,25 @@ fn decode_text(part: &ParsedMail<'_>, payload: &[u8]) -> String {
     match declared.and_then(|c| charset::Charset::for_label(c.as_bytes())) {
         Some(cs) => cs.decode(payload).0.into_owned(),
         None => String::from_utf8_lossy(payload).into_owned(),
+    }
+}
+
+/// 没有字符集标注的正文（服务器按部分取正文时会丢掉 charset）：先试 UTF-8，再用 HTML 里写的字符集，
+/// 都没有就按 GB18030（中文邮件最常见的）。
+pub fn decode_unlabeled(data: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(data) {
+        return text.to_owned();
+    }
+    let head = &data[..data.len().min(4096)];
+    let named = regex::bytes::Regex::new(r#"charset=["']?([A-Za-z0-9_-]{2,20})"#)
+        .ok()
+        .and_then(|re| re.captures(head))
+        .and_then(|c| c.get(1))
+        .and_then(|m| charset::Charset::for_label(m.as_bytes()));
+    let fallback = charset::Charset::for_label(b"gb18030");
+    match named.or(fallback) {
+        Some(cs) => cs.decode(data).0.into_owned(),
+        None => String::from_utf8_lossy(data).into_owned(),
     }
 }
 

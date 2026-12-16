@@ -809,6 +809,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hy-mail"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hy-core",
+ "hy-crypto",
+ "hy-mime",
+ "hy-protocol",
+ "hy-vault",
+ "mailparse",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hy-mime"
 version = "0.1.0"
 dependencies = [

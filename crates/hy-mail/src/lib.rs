@@ -1,0 +1,12 @@
+//! 邮件用例：本机加密缓存、文件夹、列表、读信、发信（原 `app/backend.py` 的邮件部分）。
+//!
+//! 只依赖下层的协议、存储、MIME 与 S/MIME crate；不认识界面和桥接。
+
+pub mod cache;
+pub mod folders;
+pub mod read;
+pub mod server;
+
+pub use cache::{MailCache, Row};
+pub use read::{Document, Reader};
+pub use server::MailServer;
