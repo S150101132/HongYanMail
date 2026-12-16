@@ -812,6 +812,7 @@ dependencies = [
 name = "hy-mail"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "hy-core",
  "hy-crypto",

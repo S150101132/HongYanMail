@@ -52,7 +52,7 @@ pub struct Fake {
     pub too_large: Vec<String>,
     pub structure: Map<String, Value>,
     pub parts: HashMap<String, Vec<u8>>,
-    pub shared: Vec<SharedMailbox>,
+    pub shared: Mutex<Vec<SharedMailbox>>,
     pub downloads: AtomicUsize,
     pub calls: Mutex<Vec<String>>,
     pub unread: Vec<String>,
@@ -99,7 +99,7 @@ impl MailServer for Fake {
     }
     fn shared_mailboxes(&self) -> AppResult<Vec<SharedMailbox>> {
         self.check("shared".into())?;
-        Ok(self.shared.clone())
+        Ok(self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         self.check(format!("flags {} {}{}", ids.join(","), Value::Object(flags.clone()), mailbox.as_str()))?;

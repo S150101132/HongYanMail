@@ -238,6 +238,7 @@ impl MailCache {
             if let Some(prev) = state.forget(&row.id) {
                 state.by_fid.remove(&prev.fid);
             }
+            state.by_fid.remove(&row.fid);
             state.rows.insert(row.id.clone(), row.clone());
         }
         Ok(())
@@ -283,15 +284,22 @@ impl MailCache {
         Ok(())
     }
 
-    /// 忘掉不在 `keep` 里的共享邮箱的行和正文（不再共享给本人）。
-    pub fn drop_mailboxes(&self, keep: &HashSet<String>) -> VaultResult<()> {
+    /// 忘掉不再共享给本人的邮箱的行和正文。`revoked` 是取消了的邮箱 id：
+    /// 它们的正文按 `@box` 后缀删除，摘要行已不在的正文也不会留下。
+    pub fn drop_mailboxes(&self, keep: &HashSet<String>, revoked: &[String]) -> VaultResult<()> {
         let mut state = self.state();
-        let gone: Vec<String> = state
+        let mut gone: Vec<String> = state
             .rows
             .values()
             .filter(|r| r.mailbox.as_ref().is_some_and(|b| !keep.contains(b)))
             .map(|r| r.id.clone())
             .collect();
+        for b in revoked.iter().filter(|b| !keep.contains(*b)) {
+            let suffix = format!("@{b}");
+            gone.extend(state.body_ids.iter().filter(|m| m.ends_with(&suffix) && m.len() > suffix.len()).cloned());
+        }
+        gone.sort();
+        gone.dedup();
         if gone.is_empty() {
             return Ok(());
         }
@@ -408,14 +416,16 @@ impl MailCache {
         };
         let size = i64::try_from(raw.len()).unwrap_or(i64::MAX);
         let at = now();
-        db.execute("INSERT OR REPLACE INTO bodies VALUES (?1,?2,?3,?4)", params![mid, size, at, blob]).map_err(io)?;
-        state.body_ids.insert(mid.to_owned());
-        state.body_atime.insert(mid.to_owned(), at);
         let mut total = (total - old + size).max(0);
+        let mut evicted = Vec::new();
+        let mut db = db;
+        let tx = db.transaction().map_err(io)?;
+        tx.execute("INSERT OR REPLACE INTO bodies VALUES (?1,?2,?3,?4)", params![mid, size, at, blob]).map_err(io)?;
         if total > BODY_BUDGET {
+            // 最久没用的先删；刚放进去的这封不删（时钟回拨时它可能显得“最老”）。
             let oldest: Vec<(String, i64)> = {
-                let mut stmt = db.prepare("SELECT mid, size FROM bodies ORDER BY at").map_err(io)?;
-                stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))))
+                let mut stmt = tx.prepare("SELECT mid, size FROM bodies WHERE mid != ?1 ORDER BY at").map_err(io)?;
+                stmt.query_map(params![mid], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))))
                     .map_err(io)?
                     .flatten()
                     .collect()
@@ -424,11 +434,17 @@ impl MailCache {
                 if total <= BODY_BUDGET * 4 / 5 {
                     break;
                 }
-                db.execute("DELETE FROM bodies WHERE mid=?1", params![old_mid]).map_err(io)?;
-                state.body_ids.remove(&old_mid);
-                state.body_atime.remove(&old_mid);
+                tx.execute("DELETE FROM bodies WHERE mid=?1", params![old_mid]).map_err(io)?;
                 total = (total - old_size).max(0);
+                evicted.push(old_mid);
             }
+        }
+        tx.commit().map_err(io)?;
+        state.body_ids.insert(mid.to_owned());
+        state.body_atime.insert(mid.to_owned(), at);
+        for old_mid in evicted {
+            state.body_ids.remove(&old_mid);
+            state.body_atime.remove(&old_mid);
         }
         state.body_total = Some(total);
         Ok(())

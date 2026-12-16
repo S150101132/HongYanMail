@@ -85,7 +85,7 @@ fn delete_moves_to_trash_and_purge_is_trash_only() {
 fn shared_mail_needs_write_access_and_stays_in_its_mailbox() {
     let scratch = Scratch::new("sharedops");
     let mut fake = standard();
-    fake.shared = vec![
+    fake.shared = std::sync::Mutex::new(vec![
         SharedMailbox {
             id: "ro".into(),
             email: "ro@example.invalid".into(),
@@ -102,7 +102,7 @@ fn shared_mail_needs_write_access_and_stays_in_its_mailbox() {
             rw: true,
             recallable: false,
         },
-    ];
+    ]);
     let (mail, fake, _) = mail(&scratch, fake);
     ok(mail.shared_mailboxes(true));
     let code = |r: Result<hy_mail::manage::Outcome, hy_core::error::AppError>| r.err().map(|e| e.code);

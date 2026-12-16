@@ -140,10 +140,12 @@ fn shared_mailbox_rows_leave_with_the_share() {
     shared.mailbox = Some("ops".into());
     ok(cache.put_summaries("1@ops", &[shared], false));
     ok(cache.put_body("9@ops", b"raw"));
-    ok(cache.drop_mailboxes(&HashSet::from(["ops".to_owned()])));
+    ok(cache.put_body("8@ops", b"body whose row is gone"));
+    ok(cache.drop_mailboxes(&HashSet::from(["ops".to_owned()]), &[]));
     assert!(cache.has_body("9@ops"));
-    ok(cache.drop_mailboxes(&HashSet::new()));
+    ok(cache.drop_mailboxes(&HashSet::new(), &["ops".to_owned()]));
     assert!(cache.summary("9@ops").is_none() && !cache.has_body("9@ops"));
+    assert!(!cache.has_body("8@ops"), "orphan bodies of a revoked mailbox go too");
 }
 
 #[test]

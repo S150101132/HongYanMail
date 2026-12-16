@@ -89,7 +89,7 @@ impl Mail {
                 return Err(ErrorCode::SharedReadOnly.into());
             }
         }
-        let arg = folders::mailbox_arg(mailbox.as_deref());
+        let arg = folders::mailbox_arg(mailbox.as_deref())?;
         Ok((located.into_iter().map(|(r, _)| r).collect(), arg, mailbox))
     }
 
@@ -374,7 +374,7 @@ impl Mail {
         if !known {
             return Err(ErrorCode::InvalidFolder.into());
         }
-        let unread = self.server.unread_ids(&fid, &folders::mailbox_arg(mailbox.as_deref()), usize::MAX)?;
+        let unread = self.server.unread_ids(&fid, &folders::mailbox_arg(mailbox.as_deref())?, usize::MAX)?;
         let ids: Vec<String> =
             unread.into_iter().map(|m| mailbox.as_ref().map_or_else(|| m.clone(), |b| format!("{m}@{b}"))).collect();
         let (mut done, mut failed) = (Vec::new(), Vec::new());

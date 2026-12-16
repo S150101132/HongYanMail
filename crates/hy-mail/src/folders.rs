@@ -134,20 +134,22 @@ impl SharedView {
 }
 
 /// 把页面上的 id 拆成服务器 id 和共享邮箱。只认当前共享给本人的邮箱。
+/// 邮箱 id 可以互为后缀（`corp.com` 与 `ops@corp.com`），取最长的匹配。
 pub fn locate<'a>(value: &str, shared: impl IntoIterator<Item = &'a str>) -> (String, Option<String>) {
-    for b in shared {
-        if let Some(remote) = value.strip_suffix(b).and_then(|v| v.strip_suffix('@'))
-            && !remote.is_empty()
-        {
-            return (remote.to_owned(), Some(b.to_owned()));
-        }
-    }
-    (value.to_owned(), None)
+    shared
+        .into_iter()
+        .filter_map(|b| {
+            let remote = value.strip_suffix(b)?.strip_suffix('@')?;
+            (!remote.is_empty()).then(|| (remote.to_owned(), b))
+        })
+        .max_by_key(|(_, b)| b.len())
+        .map_or_else(|| (value.to_owned(), None), |(remote, b)| (remote, Some(b.to_owned())))
 }
 
 /// 共享邮箱 → 协议层的 `mboxa`。
-pub fn mailbox_arg(mailbox: Option<&str>) -> Mailbox {
-    mailbox.and_then(|b| Mailbox::parse(&format!("@{b}")).ok()).unwrap_or_else(Mailbox::own)
+/// 共享邮箱 → 协议层的 `mboxa`。不合法的邮箱 id 报错，绝不退回本人邮箱。
+pub fn mailbox_arg(mailbox: Option<&str>) -> hy_core::error::AppResult<Mailbox> {
+    mailbox.map_or_else(|| Ok(Mailbox::own()), |b| Mailbox::parse(&format!("@{b}")))
 }
 
 #[cfg(test)]
@@ -192,5 +194,7 @@ mod tests {
         assert_eq!(locate("12@other", shared), ("12@other".into(), None));
         assert_eq!(locate("@ops", shared), ("@ops".into(), None));
         assert_eq!(locate("12", shared), ("12".into(), None));
+        let overlapping = ["corp.com", "ops@corp.com"];
+        assert_eq!(locate("1@ops@corp.com", overlapping), ("1".into(), Some("ops@corp.com".into())));
     }
 }

@@ -76,7 +76,8 @@ fn true_name(name: &str, media_type: &str, payload: Option<&[u8]>) -> (String, S
     }
 }
 
-fn clean_name(filename: Option<&str>) -> String {
+/// 附件名去掉路径和控制字符，最长 255 字；空的叫“未命名附件”。
+pub fn clean_name(filename: Option<&str>) -> String {
     let base = filename.unwrap_or(UNNAMED).replace('\\', "/");
     let base = base.rsplit('/').next().unwrap_or("");
     let name: String = base.chars().filter(|c| !c.is_control()).take(255).collect();
@@ -117,8 +118,10 @@ pub fn decode_unlabeled(data: &[u8]) -> String {
         return text.to_owned();
     }
     let head = &data[..data.len().min(4096)];
-    let named = regex::bytes::Regex::new(r#"charset=["']?([A-Za-z0-9_-]{2,20})"#)
-        .ok()
+    static CHARSET: std::sync::LazyLock<Option<regex::bytes::Regex>> =
+        std::sync::LazyLock::new(|| regex::bytes::Regex::new(r#"(?i)charset\s*=\s*["']?([A-Za-z0-9_-]{2,20})"#).ok());
+    let named = CHARSET
+        .as_ref()
         .and_then(|re| re.captures(head))
         .and_then(|c| c.get(1))
         .and_then(|m| charset::Charset::for_label(m.as_bytes()));

@@ -47,6 +47,7 @@ impl Document {
         self.doc.html.as_ref().map_or(0, String::len)
             + self.doc.text.len()
             + self.doc.attachment_payloads.values().map(Vec::len).sum::<usize>()
+            + self.doc.cid_resources.values().map(|(_, b)| b.len()).sum::<usize>()
     }
 
     pub fn is_parted(&self) -> bool {
@@ -69,9 +70,12 @@ pub fn parse(raw: &[u8], mid: &str, crypto: &CryptoService) -> AppResult<Documen
         .unwrap_or_default();
     let inner = |content: &[u8], state: EncryptionState, signature: Option<SignatureReport>| {
         let mut doc = parse_mime(content, mid, true);
+        // 外层是服务器收到的头：外层没有的（例如 Reply-To、Cc）内层也不能自己加，否则回复可能被引到外部地址。
         for name in ["from", "to", "cc", "subject", "reply-to", "message-id", "references", "date"] {
             let values = header_values(name);
-            if !values.is_empty() {
+            if values.is_empty() {
+                doc.headers.remove(name);
+            } else {
                 doc.headers.insert(name.to_owned(), values);
             }
         }
@@ -85,7 +89,7 @@ pub fn parse(raw: &[u8], mid: &str, crypto: &CryptoService) -> AppResult<Documen
     {
         return Ok(inner(&content, EncryptionState::None, Some(report)));
     }
-    if hy_crypto::detect_envelope_format(raw).ok().flatten().is_some() {
+    if hy_crypto::detect_envelope_format(raw).ok().flatten() == Some(hy_crypto::EnvelopeFormat::SmimeEnvelopedData) {
         return match crypto.decrypt(raw, &sender, now) {
             Ok(result) => Ok(inner(&result.mime_bytes, EncryptionState::Decrypted, result.signature)),
             Err(ErrorCode::CertLocked) => {
@@ -205,7 +209,7 @@ impl Mail {
         if !refresh && let Some(known) = Some(lock(&self.folders).clone()).filter(|f| !f.is_empty()) {
             return Ok(known);
         }
-        let listed = match self.server.list_folders(&folders::mailbox_arg(None)) {
+        let listed = match self.server.list_folders(&folders::mailbox_arg(None)?) {
             Ok(list) => list,
             Err(e) if OFFLINE.contains(&e.code) => {
                 return self.cache.get::<Vec<FolderView>>("folders").filter(|f| !f.is_empty()).ok_or(e);
@@ -236,7 +240,7 @@ impl Mail {
         };
         let mut result = Vec::with_capacity(boxes.len());
         for info in &boxes {
-            let listed = match self.server.list_folders(&folders::mailbox_arg(Some(&info.id))) {
+            let listed = match self.server.list_folders(&folders::mailbox_arg(Some(&info.id))?) {
                 Ok(list) => Some(list),
                 Err(e) if matches!(e.code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated) => return Err(e),
                 Err(_) => None,
@@ -249,8 +253,13 @@ impl Mail {
         }
         self.cache.set("shared", &result).map_err(stored)?;
         let keep: HashSet<String> = result.iter().map(|s| s.id.clone()).collect();
-        self.cache.drop_mailboxes(&keep).map_err(stored)?;
+        let revoked: Vec<String> = known.iter().map(|k| k.id.clone()).filter(|id| !keep.contains(id)).collect();
         *lock(&self.shared) = result.clone();
+        self.cache.drop_mailboxes(&keep, &revoked).map_err(stored)?;
+        if !revoked.is_empty() {
+            // 取消共享后，已解析的那些邮件也不能再读（进行中的解析因代号变化不会收下）。
+            self.clear_documents();
+        }
         Ok(result)
     }
 
@@ -269,7 +278,7 @@ impl Mail {
 
     pub fn messages(&self, folder_id: &str, offset: i64, limit: i64, unread_only: bool) -> AppResult<Page> {
         let (fid, mailbox) = self.locate(folder_id);
-        let page = self.server.list_messages(&fid, offset, limit, &folders::mailbox_arg(mailbox.as_deref()))?;
+        let page = self.server.list_messages(&fid, offset, limit, &folders::mailbox_arg(mailbox.as_deref())?)?;
         let rows: Vec<Row> = page
             .items
             .iter()
@@ -293,6 +302,9 @@ impl Mail {
 
     /// 缓存的原始邮件，或下载一次放进缓存。
     pub fn raw(&self, mid: &str) -> AppResult<Vec<u8>> {
+        if let Some(raw) = self.cache.get_body(mid).map_err(stored)? {
+            return Ok(raw);
+        }
         let shard =
             mid.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(usize::from(b))) % self.body_locks.len();
         let _guard = lock(&self.body_locks[shard]);
@@ -300,8 +312,11 @@ impl Mail {
             return Ok(raw);
         }
         let (remote, mailbox) = self.locate(mid);
-        let raw = self.server.fetch_mime(&remote, &folders::mailbox_arg(mailbox.as_deref()))?;
-        self.cache.put_body(mid, &raw).map_err(stored)?;
+        let raw = self.server.fetch_mime(&remote, &folders::mailbox_arg(mailbox.as_deref())?)?;
+        // 下载期间邮箱被取消共享：不写进缓存。
+        if self.locate(mid).1 == mailbox {
+            self.cache.put_body(mid, &raw).map_err(stored)?;
+        }
         Ok(raw)
     }
 
@@ -354,10 +369,16 @@ impl Mail {
     /// 附件打开或保存时才取。加密邮件只能整封读，所以仍然拒绝。
     fn parted_document(&self, mid: &str) -> AppResult<Document> {
         let (remote, mailbox) = self.locate(mid);
-        let mailbox = folders::mailbox_arg(mailbox.as_deref());
+        let mailbox = folders::mailbox_arg(mailbox.as_deref())?;
         let structure = self.server.read_structure(&remote, &mailbox)?;
-        let part_id =
-            |key: &str| structure.get(key).and_then(Value::as_object).and_then(|o| o.get("id")).map(value_text);
+        let part_id = |key: &str| {
+            structure
+                .get(key)
+                .and_then(Value::as_object)
+                .and_then(|o| o.get("id"))
+                .map(value_text)
+                .filter(|p| !p.is_empty())
+        };
         let fetch = |part: &str| self.server.fetch_part(&remote, part, &mailbox);
         let source =
             part_id("html").map(|p| fetch(&p)).transpose()?.map(|b| hy_mime::decode_unlabeled(&b)).unwrap_or_default();
@@ -372,15 +393,15 @@ impl Mail {
         for item in
             structure.get("attachments").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object)
         {
-            let Some(id) = item.get("id").map(value_text) else { continue };
+            let Some(id) = item.get("id").map(value_text).filter(|i| !i.is_empty()) else { continue };
             let kind =
                 item.get("contentType").and_then(Value::as_str).unwrap_or("application/octet-stream").to_lowercase();
             let size = item.get("estimateSize").and_then(Value::as_i64);
             let cid = hy_mime::normalize_cid(item.get("contentId").and_then(Value::as_str).unwrap_or(""));
-            let name = item.get("filename").and_then(Value::as_str).filter(|n| !n.is_empty()).unwrap_or("未命名附件");
+            let name = hy_mime::clean_name(item.get("filename").and_then(Value::as_str).filter(|n| !n.is_empty()));
             let listed = AttachmentInfo {
                 part_id: id.clone(),
-                name: name.to_owned(),
+                name,
                 media_type: kind.clone(),
                 size: size.and_then(|s| usize::try_from(s).ok()),
             };
@@ -483,12 +504,15 @@ fn value_text(v: &Value) -> String {
 /// 正文 HTML 里引用的 cid:（规范化后）。
 fn cid_references(html: &str) -> HashSet<String> {
     let mut found = HashSet::new();
-    let mut rest = html;
-    while let Some(i) = rest.find("cid:") {
-        rest = &rest[i + 4..];
+    // ASCII 小写不改变字节位置，所以可以在小写副本里找、在原文里取。
+    let lower = html.to_ascii_lowercase();
+    let mut offset = 0;
+    while let Some(i) = lower[offset..].find("cid:") {
+        offset += i + 4;
+        let rest = &html[offset..];
         let end = rest.find(|c: char| matches!(c, '"' | '\'' | '>' | ')') || c.is_whitespace()).unwrap_or(rest.len());
         found.insert(hy_mime::normalize_cid(&rest[..end]));
-        rest = &rest[end..];
+        offset += end;
     }
     found
 }

@@ -35,14 +35,14 @@ fn folders_fall_back_to_the_cache_offline() {
 fn shared_mailbox_mail_lives_under_qualified_ids() {
     let scratch = Scratch::new("shared");
     let mut fake = Fake::default();
-    fake.shared = vec![SharedMailbox {
+    fake.shared = std::sync::Mutex::new(vec![SharedMailbox {
         id: "ops".into(),
         email: "ops@example.invalid".into(),
         name: "Ops".into(),
         send: true,
         rw: false,
         recallable: false,
-    }];
+    }]);
     fake.folders.insert(
         "@ops".into(),
         vec![folder("1", "收件箱", Some(FolderRole::Inbox), 4), folder("3", "已发送", Some(FolderRole::Sent), 9)],
@@ -139,4 +139,45 @@ fn prefetch_downloads_missing_bodies_only() {
     assert_eq!(reader.prefetch(&ids, 12), 2);
     assert_eq!(fake.downloads.load(Ordering::SeqCst), 3);
     assert_eq!(reader.prefetch(&ids, 12), 0);
+}
+
+#[test]
+fn revoked_shared_mail_is_gone_from_memory_and_disk() {
+    let scratch = Scratch::new("revoke");
+    let mut fake = Fake::default();
+    fake.shared = std::sync::Mutex::new(vec![SharedMailbox {
+        id: "ops".into(),
+        email: "ops@example.invalid".into(),
+        name: "Ops".into(),
+        send: false,
+        rw: true,
+        recallable: false,
+    }]);
+    fake.mime.insert("77".into(), PLAIN.to_vec());
+    let (mail, fake, _) = mail(&scratch, fake);
+    ok(mail.shared_mailboxes(true));
+    ok(mail.document("77@ops"));
+    assert!(mail.cache().has_body("77@ops"));
+    fake.shared.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    assert!(ok(mail.shared_mailboxes(true)).is_empty());
+    assert!(!mail.cache().has_body("77@ops"), "body dropped from disk");
+    // 内存里的已解析结果也没了：再读就当作本人邮件的 id 去下载，服务器上没有这封。
+    assert!(mail.document("77@ops").is_err());
+}
+
+#[test]
+fn outer_headers_are_authoritative() {
+    use base64::Engine;
+    // 内层伪造了 Reply-To 和 Cc；签名不成立也照样显示内容，但头必须以外层为准。
+    let signature = base64::engine::general_purpose::STANDARD.encode(crypto_fixture("signed-detached.der"));
+    let raw = format!(
+        "From: Boss <boss@example.invalid>\r\nTo: me@example.invalid\r\nSubject: Report\r\n\
+         Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=\"sigx\"\r\n\r\n\
+         --sigx\r\nContent-Type: text/plain\r\nReply-To: evil@example.invalid\r\nCc: evil@example.invalid\r\n\r\nplease reply\r\n\
+         --sigx\r\nContent-Type: application/pkcs7-signature\r\nContent-Transfer-Encoding: base64\r\n\r\n{signature}\r\n--sigx--\r\n"
+    );
+    let doc = ok(hy_mail::read::parse(raw.as_bytes(), "x", &hy_crypto::CryptoService::new()));
+    assert!(doc.signature.is_some(), "the signed layer was unwrapped");
+    assert!(!doc.doc.headers.contains_key("reply-to") && !doc.doc.headers.contains_key("cc"));
+    assert_eq!(doc.doc.headers.get("from").map(|v| v[0].as_str()), Some("Boss <boss@example.invalid>"));
 }
