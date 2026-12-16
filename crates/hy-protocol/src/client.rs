@@ -603,7 +603,8 @@ impl Coremail {
     /// 删除空的用户文件夹。上层先把邮件移走，服务器从不连带删除邮件。
     pub fn delete_folder(&self, folder_id: &str, mailbox: &Mailbox) -> AppResult<()> {
         let folder = self.user_folder(folder_id, mailbox)?;
-        if folder.message_count() != 0 {
+        // 数量未知也不删：服务器会连邮件一起删掉。
+        if folder.counts.get("messageCount").and_then(Value::as_i64) != Some(0) {
             return Err(ErrorCode::FolderNotEmpty.into());
         }
         self.write(Func::DeleteFolders, &mailbox.extend(json!({"ids": [numeric_fid(&folder.remote_id)?]})))?;

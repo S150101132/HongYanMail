@@ -180,3 +180,51 @@ fn threads_and_search() {
         Some(ErrorCode::InvalidSearch)
     );
 }
+
+#[test]
+fn a_folder_with_unknown_count_is_never_deleted_with_its_mail() {
+    let scratch = Scratch::new("unknowncount");
+    let mut fake = standard();
+    let mut project = folder("100", "项目", None, 0);
+    project.counts.remove("messageCount");
+    fake.folders.insert(String::new(), vec![folder("1", "收件箱", Some(FolderRole::Inbox), 0), project]);
+    fake.pages.insert("100".into(), vec![summary("p", "100", Some(1))]);
+    let (mail, fake, _) = mail(&scratch, fake);
+    assert_eq!(mail.delete_folder("100", None).err().map(|e| e.code), Some(ErrorCode::FolderNotEmpty));
+    assert!(!fake.calls().iter().any(|c| c.starts_with("rmdir")));
+}
+
+#[test]
+fn own_domain_cannot_be_blocked_and_duplicates_count_once() {
+    let scratch = Scratch::new("owndomain");
+    let (mail, fake, _) = mail(&scratch, standard());
+    ok(mail.folders(true));
+    ok(mail.messages("1", 0, 50, false));
+    let me = ids(&["Me@Example.Invalid"]);
+    let own = Own { addresses: &me, internal_domains: &[] };
+    assert_eq!(
+        mail.add_senders(SenderList::Refuse, &ids(&["@example.invalid"]), &own).err().map(|e| e.code),
+        Some(ErrorCode::SenderIsSelf)
+    );
+    let outcome = ok(mail.set_flags(&ids(&["a", "a"]), Some(true), None));
+    assert_eq!(outcome.done, ["a"]);
+    assert_eq!(outcome.folders.iter().find(|f| f.id == "1").map(|f| f.unread), Some(1));
+    // 服务器一封都没确认：报错，不当作成功。
+    drop(fake);
+}
+
+#[test]
+fn spam_report_retries_unconfirmed_and_reports_failure() {
+    let scratch = Scratch::new("spamretry");
+    let mut fake = standard();
+    fake.refuse = ids(&["a"]);
+    let (mail, _, _) = mail(&scratch, fake);
+    ok(mail.folders(true));
+    ok(mail.messages("1", 0, 50, false));
+    assert_eq!(
+        mail.report_spam(&ids(&["a"]), true, false, &Own::default()).err().map(|e| e.code),
+        Some(ErrorCode::MailUpdateUnconfirmed)
+    );
+    let both = ok(mail.report_spam(&ids(&["a", "b"]), true, false, &Own::default()));
+    assert_eq!((both.outcome.done, both.outcome.failed), (ids(&["b"]), ids(&["a"])));
+}

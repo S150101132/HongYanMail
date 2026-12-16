@@ -187,11 +187,12 @@ impl std::fmt::Debug for Mail {
 impl Mail {
     pub fn new(server: Arc<dyn MailServer>, cache: Arc<MailCache>, crypto: Arc<CryptoService>) -> Self {
         let shared = cache.get::<Vec<SharedView>>("shared").unwrap_or_default();
+        let folders = cache.get::<Vec<FolderView>>("folders").unwrap_or_default();
         Self {
             server,
             cache,
             crypto,
-            folders: Mutex::new(Vec::new()),
+            folders: Mutex::new(folders),
             shared: Mutex::new(shared),
             docs: Mutex::new(Docs::default()),
             body_locks: std::array::from_fn(|_| Mutex::new(())),

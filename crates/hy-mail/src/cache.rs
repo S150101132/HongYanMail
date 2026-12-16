@@ -284,6 +284,22 @@ impl MailCache {
         Ok(())
     }
 
+    /// 彻底删除的邮件：摘要和正文都不留。
+    pub fn purge(&self, mid: &str) -> VaultResult<()> {
+        let mut state = self.state();
+        {
+            let db = self.store.db();
+            db.execute("DELETE FROM messages WHERE mid=?1", params![mid]).map_err(io)?;
+            db.execute("DELETE FROM bodies WHERE mid=?1", params![mid]).map_err(io)?;
+        }
+        state.forget(mid);
+        if state.body_ids.remove(mid) {
+            state.body_atime.remove(mid);
+            state.body_total = None;
+        }
+        Ok(())
+    }
+
     /// 忘掉不再共享给本人的邮箱的行和正文。`revoked` 是取消了的邮箱 id：
     /// 它们的正文按 `@box` 后缀删除，摘要行已不在的正文也不会留下。
     pub fn drop_mailboxes(&self, keep: &HashSet<String>, revoked: &[String]) -> VaultResult<()> {
@@ -294,10 +310,19 @@ impl MailCache {
             .filter(|r| r.mailbox.as_ref().is_some_and(|b| !keep.contains(b)))
             .map(|r| r.id.clone())
             .collect();
-        for b in revoked.iter().filter(|b| !keep.contains(*b)) {
-            let suffix = format!("@{b}");
-            gone.extend(state.body_ids.iter().filter(|m| m.ends_with(&suffix) && m.len() > suffix.len()).cloned());
-        }
+        // 正文按所属邮箱判断（邮箱 id 可能互为后缀，取最长匹配），只删取消了的邮箱的。
+        let known: Vec<&str> = keep.iter().map(String::as_str).chain(revoked.iter().map(String::as_str)).collect();
+        gone.extend(
+            state
+                .body_ids
+                .iter()
+                .filter(|m| {
+                    crate::folders::locate(m, known.iter().copied())
+                        .1
+                        .is_some_and(|b| revoked.contains(&b) && !keep.contains(&b))
+                })
+                .cloned(),
+        );
         gone.sort();
         gone.dedup();
         if gone.is_empty() {

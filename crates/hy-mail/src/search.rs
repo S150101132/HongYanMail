@@ -86,6 +86,9 @@ impl Mail {
             return (key, mailbox, vec![row]);
         }
         let skip = self.skipped_folders();
+        if skip.contains(&row.fid) {
+            return (String::new(), mailbox, vec![row]); // 已删除、垃圾里的邮件单独显示。
+        }
         let rows = self
             .cache
             .matching(|r| r.mailbox == mailbox && !skip.contains(&r.fid) && conversation_key(&r.subject) == key);
@@ -103,7 +106,7 @@ impl Mail {
             .take(COUNT_LIMIT)
             .filter_map(|mid| {
                 let row = self.cache.summary(mid)?;
-                let key = conversation_key(&row.subject);
+                let key = if skip.contains(&row.fid) { String::new() } else { conversation_key(&row.subject) };
                 let n = if key.is_empty() { 1 } else { counts.get(&(row.mailbox, key)).copied().unwrap_or(1) };
                 Some((mid.clone(), n))
             })
@@ -120,7 +123,12 @@ impl Mail {
                 .take(200)
                 .collect();
             let filters = SearchFilters { subject_only: true, ..SearchFilters::default() };
-            if let Ok(found) = self.server.search(&subject, 0, 100, &filters) {
+            let found = match self.server.search(&subject, 0, 100, &filters) {
+                Ok(found) => Some(found),
+                Err(e) if matches!(e.code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated) => return Err(e),
+                Err(_) => None, // 离线：用缓存里的部分。
+            };
+            if let Some(found) = found {
                 let fresh: Vec<Row> = found
                     .messages
                     .iter()

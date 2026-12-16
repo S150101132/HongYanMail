@@ -27,6 +27,19 @@ impl FolderRole {
         }
     }
 
+    /// Coremail 系统文件夹的固定 id（1 收件箱 … 6 病毒）。
+    pub fn system(id: &str) -> Option<Self> {
+        Some(match id {
+            "1" => Self::Inbox,
+            "2" => Self::Drafts,
+            "3" => Self::Sent,
+            "4" => Self::Trash,
+            "5" => Self::Spam,
+            "6" => Self::Virus,
+            _ => return None,
+        })
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "inbox" => Self::Inbox,

@@ -75,6 +75,17 @@ pub struct Own<'a> {
     pub internal_domains: &'a [String],
 }
 
+/// 去掉重复 id，保持顺序（重复的会让计数多减）。
+fn unique(ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
 impl Mail {
     /// 一批 id 都属于同一个邮箱：返回 (服务器 id, 邮箱参数, 邮箱)。共享邮箱要求写权限。
     fn same_mailbox(&self, ids: &[String]) -> AppResult<(Vec<String>, Mailbox, Option<String>)> {
@@ -101,10 +112,13 @@ impl Mail {
     ) -> AppResult<(Vec<usize>, Vec<usize>)> {
         let mut confirmed: Vec<String> = Vec::new();
         if remote.len() > 1 {
-            match call(remote) {
-                Ok(ids) => confirmed = ids,
-                Err(e) if e.code == ErrorCode::MailUpdateUnconfirmed => {}
-                Err(e) => return Err(e),
+            // 服务器一次最多 100 封。
+            for chunk in remote.chunks(BATCH) {
+                match call(chunk) {
+                    Ok(ids) => confirmed.extend(ids),
+                    Err(e) if e.code == ErrorCode::MailUpdateUnconfirmed => {}
+                    Err(e) => return Err(e),
+                }
             }
         }
         let (mut done, mut failed, mut last) = (Vec::new(), Vec::new(), None);
@@ -180,6 +194,7 @@ impl Mail {
 
     /// 标已读/未读、加/去旗标。
     pub fn set_flags(&self, ids: &[String], read: Option<bool>, flagged: Option<bool>) -> AppResult<Outcome> {
+        let ids = &unique(ids);
         let mut flags = Map::new();
         for (k, v) in [("read", read), ("flagged", flagged)] {
             if let Some(v) = v {
@@ -195,7 +210,7 @@ impl Mail {
         for m in &done {
             let before = self.cache.summary(m);
             if let (Some(row), Some(read)) = (&before, read)
-                && row.flags.get("read").is_some_and(|was| *was != read)
+                && row.flag("read") != read
             {
                 self.adjust(&row.fid, if read { -1 } else { 1 }, 0);
             }
@@ -213,6 +228,7 @@ impl Mail {
 
     /// 移到另一个文件夹（同一邮箱内）。
     pub fn move_to(&self, ids: &[String], folder_id: &str) -> AppResult<Outcome> {
+        let ids = &unique(ids);
         if ids.is_empty() {
             return Err(ErrorCode::OperationNotAllowed.into());
         }
@@ -236,7 +252,7 @@ impl Mail {
             && !row.fid.is_empty()
             && row.fid != folder_id
         {
-            let unread = i64::from(row.flags.get("read") == Some(&false));
+            let unread = i64::from(!row.flag("read"));
             self.adjust(&row.fid, -unread, -1);
             self.adjust(folder_id, unread, 1);
         }
@@ -271,21 +287,18 @@ impl Mail {
     /// 举报垃圾邮件（移到垃圾邮件）或“这不是垃圾邮件”（回收件箱）。只限本人邮箱。
     /// `block` 时把发件人加入黑名单（垃圾）或白名单（不是垃圾）；名单这一步失败不影响已移动的邮件。
     pub fn report_spam(&self, ids: &[String], spam: bool, block: bool, own: &Own<'_>) -> AppResult<SpamOutcome> {
+        let ids = &unique(ids);
         if ids.is_empty() || ids.iter().any(|m| self.locate(m).1.is_some()) {
             return Err(ErrorCode::SpamNotAllowed.into());
         }
         let target =
             if spam { self.role_id(FolderRole::Spam, None, "5") } else { self.role_id(FolderRole::Inbox, None, "1") };
         let before: Vec<Option<crate::Row>> = ids.iter().map(|m| self.cache.summary(m)).collect();
-        let mut done = Vec::new();
-        for chunk in ids.chunks(BATCH) {
-            done.extend(self.server.report_spam(chunk, spam)?);
-        }
+        let (done, failed) = Self::split(ids, self.apply(ids, |batch| self.server.report_spam(batch, spam))?);
         for m in &done {
             self.moved(m, &target)?;
         }
         self.save_counts()?;
-        let failed = ids.iter().filter(|m| !done.contains(m)).cloned().collect();
         let mut senders: Vec<String> = ids
             .iter()
             .zip(&before)
@@ -317,6 +330,7 @@ impl Mail {
 
     /// 彻底删除：只限本人邮箱里已删除和垃圾邮件中的邮件（页面每次两次确认）。
     pub fn purge(&self, ids: &[String]) -> AppResult<Outcome> {
+        let ids = &unique(ids);
         let allowed = self.purgeable();
         let before: Vec<Option<crate::Row>> = ids.iter().map(|m| self.cache.summary(m)).collect();
         let refused = ids.is_empty()
@@ -327,23 +341,38 @@ impl Mail {
         if refused {
             return Err(ErrorCode::PurgeNotAllowed.into());
         }
-        let mut done = Vec::new();
-        for chunk in ids.chunks(BATCH) {
-            done.extend(self.server.delete_messages(chunk, &Mailbox::own())?);
-        }
-        for (m, row) in ids.iter().zip(&before) {
-            if !done.contains(m) {
-                continue;
+        // 每批删完立刻更新本地：后面的批失败时，已删掉的不会还留在缓存里。
+        let mut done: Vec<String> = Vec::new();
+        let mut error = None;
+        for (chunk, rows) in ids.chunks(BATCH).zip(before.chunks(BATCH)) {
+            let confirmed = match self.server.delete_messages(chunk, &Mailbox::own()) {
+                Ok(c) => c,
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
+            };
+            for (m, row) in chunk.iter().zip(rows) {
+                if !confirmed.contains(m) {
+                    continue;
+                }
+                if let Some(row) = row {
+                    self.adjust(&row.fid, -i64::from(!row.flag("read")), -1);
+                }
+                self.cache.purge(m).map_err(stored)?;
+                self.forget_document(m);
+                done.push(m.clone());
             }
-            if let Some(row) = row {
-                self.adjust(&row.fid, -i64::from(row.flags.get("read") == Some(&false)), -1);
-            }
-            self.cache.remove(m).map_err(stored)?;
-            self.forget_document(m);
         }
         self.save_counts()?;
-        let failed = ids.iter().filter(|m| !done.contains(m)).cloned().collect();
-        Ok(self.outcome(done, failed))
+        match error {
+            Some(e) if done.is_empty() => Err(e),
+            _ if done.is_empty() => Err(ErrorCode::MailUpdateUnconfirmed.into()),
+            _ => {
+                let failed = ids.iter().filter(|m| !done.contains(m)).cloned().collect();
+                Ok(self.outcome(done, failed))
+            }
+        }
     }
 
     /// 清空已删除或垃圾邮件（全部彻底删除）。返回删掉的封数（服务器计数）。
@@ -354,7 +383,7 @@ impl Mail {
         }
         self.server.empty_folder(&folder.id, &Mailbox::own())?;
         for mid in self.cache.known_ids(&folder.id) {
-            self.cache.remove(&mid).map_err(stored)?;
+            self.cache.purge(&mid).map_err(stored)?;
             self.forget_document(&mid);
         }
         self.folders(true)?;
@@ -378,10 +407,18 @@ impl Mail {
         let ids: Vec<String> =
             unread.into_iter().map(|m| mailbox.as_ref().map_or_else(|| m.clone(), |b| format!("{m}@{b}"))).collect();
         let (mut done, mut failed) = (Vec::new(), Vec::new());
-        for chunk in ids.chunks(BATCH) {
-            let r = self.set_flags(chunk, Some(true), None)?;
-            done.extend(r.done);
-            failed.extend(r.failed);
+        for (i, chunk) in ids.chunks(BATCH).enumerate() {
+            match self.set_flags(chunk, Some(true), None) {
+                Ok(r) => {
+                    done.extend(r.done);
+                    failed.extend(r.failed);
+                }
+                Err(e) if done.is_empty() => return Err(e),
+                Err(_) => {
+                    failed.extend(ids.iter().skip(i * BATCH).cloned());
+                    break;
+                }
+            }
         }
         if mailbox.is_some() {
             self.shared_mailboxes(true)?;
@@ -450,17 +487,17 @@ impl Mail {
             return Err(ErrorCode::FolderHasChildren.into());
         }
         let mut moved = 0;
-        if folder.total.unwrap_or(0) > 0 {
+        if self.has_mail(&folder)? {
             let target = match empty_to {
                 Some(FolderRole::Trash) => self.role_id(FolderRole::Trash, None, "4"),
                 Some(FolderRole::Inbox) => self.role_id(FolderRole::Inbox, None, "1"),
                 _ => return Err(ErrorCode::FolderNotEmpty.into()),
             };
-            let ids = self.folder_ids(&folder.id, folder.total.unwrap_or(0))?;
+            let ids = self.folder_ids(&folder.id, folder.total.unwrap_or(0).max(BATCH as i64))?;
             for chunk in ids.chunks(BATCH) {
                 moved += self.move_to(chunk, &target)?.done.len();
             }
-            if self.user_folder(&folder.id)?.total.unwrap_or(0) > 0 {
+            if self.has_mail(&self.user_folder(&folder.id)?)? {
                 return Err(ErrorCode::FolderNotEmpty.into());
             }
         }
@@ -470,6 +507,14 @@ impl Mail {
         }
         self.folders(true)?;
         Ok(moved)
+    }
+
+    /// 文件夹里还有没有邮件。服务器没报数量时去列一封看看，绝不当作空的。
+    fn has_mail(&self, folder: &FolderView) -> AppResult<bool> {
+        match folder.total {
+            Some(n) => Ok(n > 0),
+            None => Ok(!self.server.list_messages(&folder.id, 0, 1, &Mailbox::own())?.items.is_empty()),
+        }
     }
 
     fn folder_ids(&self, folder_id: &str, total: i64) -> AppResult<Vec<String>> {
@@ -504,8 +549,12 @@ impl Mail {
         if value.len() > 254 || !address::is_sender_pattern(&value) {
             return Err(ErrorCode::InvalidSender.into());
         }
-        let is_self = own.addresses.iter().any(|a| a.to_lowercase() == value)
-            || value.strip_prefix("*@").is_some_and(|d| own.internal_domains.iter().any(|i| i.to_lowercase() == d));
+        let own_domains = own.addresses.iter().filter_map(|a| address::domain(a.trim()));
+        let mut domains: Vec<String> =
+            own.internal_domains.iter().map(|d| d.trim().to_lowercase()).chain(own_domains).collect();
+        domains.iter_mut().for_each(|d| *d = d.to_lowercase());
+        let is_self = own.addresses.iter().any(|a| a.trim().to_lowercase() == value)
+            || value.strip_prefix("*@").is_some_and(|d| domains.iter().any(|i| i == d));
         if kind == SenderList::Refuse && is_self {
             return Err(ErrorCode::SenderIsSelf.into());
         }
@@ -523,10 +572,11 @@ impl Mail {
         }
         let lists = self.server.sender_lists()?;
         let mut changed = lists.clone();
-        kind.of_mut(&mut changed).extend(entries.iter().filter(|e| !kind.of(&lists).contains(e)).cloned());
-        let other_changed = entries.iter().any(|e| kind.other().of(&lists).contains(e));
+        let listed = |list: &[String], e: &str| list.iter().any(|x| x.to_lowercase() == e);
+        kind.of_mut(&mut changed).extend(entries.iter().filter(|e| !listed(kind.of(&lists), e)).cloned());
+        let other_changed = entries.iter().any(|e| listed(kind.other().of(&lists), e));
         if other_changed {
-            kind.other().of_mut(&mut changed).retain(|e| !entries.contains(e));
+            kind.other().of_mut(&mut changed).retain(|x| !entries.contains(&x.to_lowercase()));
         }
         if kind.of(&changed).len() > SENDER_LIST_LIMIT {
             return Err(ErrorCode::SenderListLimit.into());

@@ -9,6 +9,7 @@ pub mod manage;
 pub mod read;
 pub mod search;
 pub mod server;
+pub mod view;
 
 pub use cache::{MailCache, Row};
 pub use read::{Document, Mail};

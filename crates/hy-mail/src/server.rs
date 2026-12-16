@@ -17,6 +17,8 @@ pub trait MailServer: Send + Sync {
     fn shared_mailboxes(&self) -> AppResult<Vec<SharedMailbox>>;
     /// 改标记；返回服务器确认的 id。
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>>;
+    /// 公司目录里的证书：地址（小写）→ base64 DER。
+    fn public_certificates(&self, emails: &[String]) -> AppResult<std::collections::BTreeMap<String, String>>;
     /// 移动；返回服务器确认的 id。
     fn move_messages(&self, ids: &[String], folder_id: &str, mailbox: &Mailbox) -> AppResult<Vec<String>>;
     /// 举报垃圾邮件 / 这不是垃圾邮件；返回确认的 id。只用于本人邮箱。
@@ -51,6 +53,9 @@ impl MailServer for Coremail {
     }
     fn shared_mailboxes(&self) -> AppResult<Vec<SharedMailbox>> {
         Coremail::shared_mailboxes(self)
+    }
+    fn public_certificates(&self, emails: &[String]) -> AppResult<std::collections::BTreeMap<String, String>> {
+        Coremail::public_certificates(self, emails)
     }
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         Coremail::set_flags(self, ids, flags, mailbox)

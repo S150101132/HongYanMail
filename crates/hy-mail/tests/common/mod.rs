@@ -59,6 +59,7 @@ pub struct Fake {
     pub refuse: Vec<String>,
     pub lists: Mutex<SenderLists>,
     pub found: Vec<MessageSummary>,
+    pub certs: HashMap<String, String>,
 }
 
 impl Fake {
@@ -104,6 +105,10 @@ impl MailServer for Fake {
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         self.check(format!("flags {} {}{}", ids.join(","), Value::Object(flags.clone()), mailbox.as_str()))?;
         Ok(self.confirm(ids))
+    }
+    fn public_certificates(&self, emails: &[String]) -> AppResult<std::collections::BTreeMap<String, String>> {
+        self.check(format!("certs {}", emails.join(",")))?;
+        Ok(self.certs.iter().filter(|(k, _)| emails.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
     fn move_messages(&self, ids: &[String], folder_id: &str, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         self.check(format!("move {} {folder_id}{}", ids.join(","), mailbox.as_str()))?;

@@ -29,12 +29,14 @@ impl FolderView {
     pub fn new(folder: &Folder, mailbox: Option<&str>) -> Self {
         let count = |key: &str| folder.counts.get(key).and_then(serde_json::Value::as_i64);
         let qualify = |id: &str| mailbox.map_or_else(|| id.to_owned(), |b| format!("{id}@{b}"));
+        // 服务器不报角色的系统文件夹按固定 id 认（与原系统 SYSTEM_ROLES 一致）。
+        let role = folder.role.or_else(|| FolderRole::system(&folder.remote_id));
         Self {
             id: qualify(&folder.remote_id),
             name: folder.name.clone(),
-            role: folder.role,
+            role,
             parent: folder.parent.as_deref().map(qualify),
-            system: folder.system || folder.role.is_some(),
+            system: folder.system || role.is_some(),
             depth: 0,
             total: count("messageCount"),
             unread: count("unreadMessageCount").unwrap_or(0),

@@ -201,3 +201,26 @@ fn attachments_are_served_and_previewed() {
     assert_eq!(mail.attachment("5", "nope").err().map(|e| e.code), Some(ErrorCode::MessageUnavailable));
     assert_eq!(mail.attachment("5", "invite.ics").err().map(|e| e.code), Some(ErrorCode::MessageUnavailable));
 }
+
+#[test]
+fn message_view_shows_people_attachments_and_marks_read_once() {
+    let scratch = Scratch::new("view");
+    let mut fake = Fake::default();
+    fake.folders.insert(String::new(), vec![folder("1", "收件箱", Some(FolderRole::Inbox), 1)]);
+    let mut row = summary("5", "1", Some(10));
+    row.flags.insert("read".into(), false.into());
+    fake.pages.insert("1".into(), vec![row]);
+    let raw = "From: \"Li, Si\" <li@example.invalid>\r\nTo: me@example.invalid\r\nSubject: hello\r\n\
+               Content-Type: text/html\r\n\r\n<p>hi</p><img src=\"https://t.example/x.gif\">\r\n";
+    fake.mime.insert("5".into(), raw.as_bytes().to_vec());
+    let (mail, fake, _) = mail(&scratch, fake);
+    ok(mail.folders(true));
+    ok(mail.messages("1", 0, 50, false));
+    let view = ok(mail.message_view("5"));
+    assert_eq!(view.from.first().map(|p| p.name.as_str()), Some("Li, Si"));
+    assert_eq!(view.subject, "hello");
+    assert!(view.has_remote_images && !view.server_draft && view.invitation.is_none());
+    assert!(mail.mark_read_on_open("5"));
+    assert!(!mail.mark_read_on_open("5"), "already read: nothing sent");
+    assert_eq!(fake.calls().iter().filter(|c| c.starts_with("flags 5 ")).count(), 1);
+}
