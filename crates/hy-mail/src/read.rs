@@ -24,14 +24,14 @@ pub const DOC_BUDGET: usize = 200 * 1024 * 1024;
 pub const PARTED: &str = "server-parts";
 /// 预取时只解析这么大以内的邮件。
 const WARM_LIMIT: usize = 5 * 1024 * 1024;
-const OFFLINE: [ErrorCode; 2] = [ErrorCode::NetworkError, ErrorCode::TlsError];
+pub(crate) const OFFLINE: [ErrorCode; 2] = [ErrorCode::NetworkError, ErrorCode::TlsError];
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 打开之后的缓存读写失败（磁盘、权限）。
-fn stored(_: hy_vault::VaultError) -> AppError {
+pub(crate) fn stored(_: hy_vault::VaultError) -> AppError {
     AppError::new(ErrorCode::LocalStorageUnavailable)
 }
 
@@ -163,24 +163,24 @@ pub struct Page {
 }
 
 /// 一个账号的邮件读取。所有方法可从多个线程调用；网络调用不持锁。
-pub struct Reader {
-    server: Arc<dyn MailServer>,
-    cache: Arc<MailCache>,
+pub struct Mail {
+    pub(crate) server: Arc<dyn MailServer>,
+    pub(crate) cache: Arc<MailCache>,
     crypto: Arc<CryptoService>,
-    folders: Mutex<Vec<FolderView>>,
-    shared: Mutex<Vec<SharedView>>,
+    pub(crate) folders: Mutex<Vec<FolderView>>,
+    pub(crate) shared: Mutex<Vec<SharedView>>,
     docs: Mutex<Docs>,
     /// 打开与预取可能同时要同一封新邮件：后到的等先到的，不重复下载。
     body_locks: [Mutex<()>; 16],
 }
 
-impl std::fmt::Debug for Reader {
+impl std::fmt::Debug for Mail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Reader").finish_non_exhaustive()
+        f.debug_struct("Mail").finish_non_exhaustive()
     }
 }
 
-impl Reader {
+impl Mail {
     pub fn new(server: Arc<dyn MailServer>, cache: Arc<MailCache>, crypto: Arc<CryptoService>) -> Self {
         let shared = cache.get::<Vec<SharedView>>("shared").unwrap_or_default();
         Self {
@@ -333,6 +333,13 @@ impl Reader {
             }
         }
         Ok(document)
+    }
+
+    /// 一封邮件的已解析结果作废（彻底删除后）。
+    pub(crate) fn forget_document(&self, mid: &str) {
+        let mut docs = lock(&self.docs);
+        docs.order.retain(|m| m != mid);
+        docs.map.remove(mid);
     }
 
     /// 已解析的邮件作废（退出登录、证书变化）。

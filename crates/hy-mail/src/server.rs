@@ -2,7 +2,8 @@
 
 use hy_core::error::AppResult;
 use hy_core::model::{Folder, MessagePage};
-use hy_protocol::client::{Coremail, Mailbox, SharedMailbox};
+use hy_core::search::SearchFilters;
+use hy_protocol::client::{Coremail, Mailbox, SearchResult, SenderLists, SharedMailbox};
 use serde_json::{Map, Value};
 
 pub trait MailServer: Send + Sync {
@@ -16,6 +17,20 @@ pub trait MailServer: Send + Sync {
     fn shared_mailboxes(&self) -> AppResult<Vec<SharedMailbox>>;
     /// 改标记；返回服务器确认的 id。
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>>;
+    /// 移动；返回服务器确认的 id。
+    fn move_messages(&self, ids: &[String], folder_id: &str, mailbox: &Mailbox) -> AppResult<Vec<String>>;
+    /// 举报垃圾邮件 / 这不是垃圾邮件；返回确认的 id。只用于本人邮箱。
+    fn report_spam(&self, ids: &[String], spam: bool) -> AppResult<Vec<String>>;
+    /// 彻底删除；返回确认的 id。
+    fn delete_messages(&self, ids: &[String], mailbox: &Mailbox) -> AppResult<Vec<String>>;
+    fn empty_folder(&self, folder_id: &str, mailbox: &Mailbox) -> AppResult<()>;
+    fn unread_ids(&self, folder_id: &str, mailbox: &Mailbox, limit: usize) -> AppResult<Vec<String>>;
+    fn create_folder(&self, name: &str, parent: Option<&str>, mailbox: &Mailbox) -> AppResult<String>;
+    fn rename_folder(&self, folder_id: &str, name: &str, mailbox: &Mailbox) -> AppResult<()>;
+    fn delete_folder(&self, folder_id: &str, mailbox: &Mailbox) -> AppResult<()>;
+    fn sender_lists(&self) -> AppResult<SenderLists>;
+    fn set_sender_lists(&self, safelist: Option<&[String]>, refuselist: Option<&[String]>) -> AppResult<()>;
+    fn search(&self, pattern: &str, offset: i64, limit: i64, filters: &SearchFilters) -> AppResult<SearchResult>;
 }
 
 impl MailServer for Coremail {
@@ -39,5 +54,38 @@ impl MailServer for Coremail {
     }
     fn set_flags(&self, ids: &[String], flags: &Map<String, Value>, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         Coremail::set_flags(self, ids, flags, mailbox)
+    }
+    fn move_messages(&self, ids: &[String], folder_id: &str, mailbox: &Mailbox) -> AppResult<Vec<String>> {
+        Coremail::move_messages(self, ids, folder_id, mailbox)
+    }
+    fn report_spam(&self, ids: &[String], spam: bool) -> AppResult<Vec<String>> {
+        Coremail::report_spam(self, ids, spam)
+    }
+    fn delete_messages(&self, ids: &[String], mailbox: &Mailbox) -> AppResult<Vec<String>> {
+        Coremail::delete_messages(self, ids, mailbox)
+    }
+    fn empty_folder(&self, folder_id: &str, mailbox: &Mailbox) -> AppResult<()> {
+        Coremail::empty_folder(self, folder_id, mailbox)
+    }
+    fn unread_ids(&self, folder_id: &str, mailbox: &Mailbox, limit: usize) -> AppResult<Vec<String>> {
+        Coremail::unread_ids(self, folder_id, mailbox, limit)
+    }
+    fn create_folder(&self, name: &str, parent: Option<&str>, mailbox: &Mailbox) -> AppResult<String> {
+        Coremail::create_folder(self, name, parent, mailbox)
+    }
+    fn rename_folder(&self, folder_id: &str, name: &str, mailbox: &Mailbox) -> AppResult<()> {
+        Coremail::rename_folder(self, folder_id, name, mailbox)
+    }
+    fn delete_folder(&self, folder_id: &str, mailbox: &Mailbox) -> AppResult<()> {
+        Coremail::delete_folder(self, folder_id, mailbox)
+    }
+    fn sender_lists(&self) -> AppResult<SenderLists> {
+        Coremail::sender_lists(self)
+    }
+    fn set_sender_lists(&self, safelist: Option<&[String]>, refuselist: Option<&[String]>) -> AppResult<()> {
+        Coremail::set_sender_lists(self, safelist, refuselist)
+    }
+    fn search(&self, pattern: &str, offset: i64, limit: i64, filters: &SearchFilters) -> AppResult<SearchResult> {
+        Coremail::search(self, pattern, offset, limit, filters, false)
     }
 }

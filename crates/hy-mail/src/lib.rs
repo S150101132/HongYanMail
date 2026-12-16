@@ -4,9 +4,11 @@
 
 pub mod cache;
 pub mod folders;
+pub mod manage;
 pub mod read;
+pub mod search;
 pub mod server;
 
 pub use cache::{MailCache, Row};
-pub use read::{Document, Reader};
+pub use read::{Document, Mail};
 pub use server::MailServer;
