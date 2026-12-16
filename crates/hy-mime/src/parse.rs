@@ -137,7 +137,10 @@ impl<'m> Walk<'m> {
             if self.total > MAX_DECODED_BYTES {
                 return Err(Stop::TooLarge);
             }
-            self.bodies.insert(part as *const _, p.clone());
+            // 只有正文候选才留一份，附件和图片不复制。
+            if !attached && !hidden && matches!(part.ctype.mimetype.as_str(), "text/plain" | "text/html") {
+                self.bodies.insert(part as *const _, p.clone());
+            }
         }
         let cid = header(part, "Content-ID").map(|c| normalize_cid(&c)).filter(|c| !c.is_empty());
         let image = IMAGE_TYPES.contains(&part.ctype.mimetype.as_str());
@@ -263,6 +266,7 @@ pub fn parse_mime(raw: &[u8], remote_id: &str, rich: bool) -> MessageDocument {
         Ok(()) => {}
     }
     let (text, html) = walk.body(&message, rich);
+    let html = html.filter(|h| !h.is_empty());
     let mut attachments = walk.attachments;
     if let Some(h) = &html
         && !walk.inline_cids.is_empty()

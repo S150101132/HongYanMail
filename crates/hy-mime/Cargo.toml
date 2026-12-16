@@ -10,8 +10,10 @@ publish.workspace = true
 ammonia = "4.2.6"
 charset = "0.1.5"
 chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+html5ever = "0.40"
 hy-core = { version = "0.1.0", path = "../hy-core" }
 mailparse = "0.19.0"
+markup5ever_rcdom = "0.40.1"
 percent-encoding = "2.3.2"
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }

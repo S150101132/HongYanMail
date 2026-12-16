@@ -90,3 +90,32 @@ fn forwarded_mail_is_one_attachment_with_its_original_bytes() {
     assert!(inner.starts_with("Subject: inner\r\n") && inner.contains("inner body"), "{inner:?}");
     assert_eq!(d.text.trim(), "see below");
 }
+
+#[test]
+fn html_attachments_lose_scripts() {
+    use hy_mime::{CidResources, sanitize_rich_html};
+    let page = concat!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>周报</title><script>alert("x")</script>"#,
+        r#"<style>h1{color:#2563eb} td{border:1px solid #ccc;padding:4px 8px}</style></head>"#,
+        r#"<body onload="steal()"><h1>项目周报（合成演示数据）</h1><p>本周完成附件预览，<b>下周</b>打包测试。</p>"#,
+        r#"<table><tr><td>进度</td><td>80%</td></tr></table><p><img src="https://tracker.example.invalid/pixel.gif" alt="远程图片"></p>"#,
+        r#"<iframe src="https://example.invalid"></iframe></body></html>"#
+    );
+    let none = CidResources::new();
+    let html = sanitize_rich_html(page, &none, true);
+    for bad in ["alert", "<script", "onload", "<iframe", "<title", "周报</"] {
+        assert!(!html.contains(bad), "{bad} in {html}");
+    }
+    assert!(html.contains("<h1>项目周报"));
+    let data = r#"<img src="data:image/png;base64,AAAA">"#;
+    assert!(sanitize_rich_html(data, &none, true).contains("<img"));
+    assert!(!sanitize_rich_html(data, &none, false).contains("data:"));
+    assert!(!sanitize_rich_html(r#"<img src="data:text/html;base64,AAAA">"#, &none, true).contains("data:text"));
+}
+
+#[test]
+fn deeply_nested_rich_html_does_not_overflow_the_stack() {
+    let page = format!("<style>a{{color:red}}</style>{}x{}", "<div>".repeat(6_000), "</div>".repeat(6_000));
+    let out = hy_mime::sanitize_rich_html(&page, &hy_mime::CidResources::new(), false);
+    assert!(out.contains("a{color:red}"));
+}
