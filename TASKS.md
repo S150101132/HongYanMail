@@ -11,8 +11,8 @@
 | B5 | hy-protocol | 写信提交、上传、草稿、定时、撤回、投递状态、规则/标签/自动回复、通讯录、证书目录 | ✓ |
 | B6 | hy-protocol | 推送通道（Socket.IO v2 / Engine.IO v3） | ✓ |
 | B7 | hy-vault | DPAPI + AES-GCM + SQLite 唯一实现，兼容读取原数据文件 | ✓ |
-| B8 | hy-mime | 解析、清洗、纯文本、iCalendar | ○ |
-| B9 | hy-crypto | CMS 解密/加密/签名/验签、PFX | ○ |
+| B8 | hy-mime + hy-preview | 解析、清洗、纯文本、iCalendar；附件预览（xlsx/docx/pptx/SVG） | ✓ |
+| B9 | hy-crypto | CMS 解密/加密/签名/验签、PFX | ✱ |
 | B10 | hy-mail | 同步/缓存/阅读用例 | ○ |
 | B11 | hy-mail | 写信/发送/发件箱/草稿 | ○ |
 | B12 | hy-llm + AI 用例 | 客户端、摘要、问鸿雁、理解层 | ○ |
