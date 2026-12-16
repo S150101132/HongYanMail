@@ -281,7 +281,8 @@ pub fn preview_kind(name: &str, data: &[u8]) -> Option<PreviewKind> {
     {
         return Some(PreviewKind::Office(*office));
     }
-    if data[..data.len().min(8192)].contains(&0) {
+    let utf16 = head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff");
+    if !utf16 && data[..data.len().min(8192)].contains(&0) {
         return None;
     }
     if lower.ends_with(".svg") {

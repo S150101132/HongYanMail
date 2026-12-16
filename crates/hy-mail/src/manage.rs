@@ -75,6 +75,11 @@ pub struct Own<'a> {
     pub internal_domains: &'a [String],
 }
 
+/// 这些错误时不再逐封重试（每封都会一样失败）。
+fn stops(code: ErrorCode) -> bool {
+    crate::read::OFFLINE.contains(&code) || matches!(code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated)
+}
+
 /// 去掉重复 id，保持顺序（重复的会让计数多减）。
 fn unique(ids: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(ids.len());
@@ -110,14 +115,22 @@ impl Mail {
         remote: &[String],
         call: impl Fn(&[String]) -> AppResult<Vec<String>>,
     ) -> AppResult<(Vec<usize>, Vec<usize>)> {
+        let index = |ids: &[String]| -> Vec<usize> {
+            remote.iter().enumerate().filter(|(_, id)| ids.contains(id)).map(|(i, _)| i).collect()
+        };
         let mut confirmed: Vec<String> = Vec::new();
         if remote.len() > 1 {
-            // 服务器一次最多 100 封。
+            // 服务器一次最多 100 封。前面的批已生效、后面的批失败时，返回部分结果让调用方记账，不能丢掉。
             for chunk in remote.chunks(BATCH) {
                 match call(chunk) {
                     Ok(ids) => confirmed.extend(ids),
                     Err(e) if e.code == ErrorCode::MailUpdateUnconfirmed => {}
-                    Err(e) => return Err(e),
+                    Err(e) if confirmed.is_empty() => return Err(e),
+                    Err(_) => {
+                        let done = index(&confirmed);
+                        let failed = (0..remote.len()).filter(|i| !done.contains(i)).collect();
+                        return Ok((done, failed));
+                    }
                 }
             }
         }
@@ -125,6 +138,10 @@ impl Mail {
         for (i, id) in remote.iter().enumerate() {
             if confirmed.contains(id) {
                 done.push(i);
+                continue;
+            }
+            if last.as_ref().is_some_and(|e: &AppError| stops(e.code)) {
+                failed.push(i); // 断网或登录失效：剩下的不再逐封重试。
                 continue;
             }
             match call(std::slice::from_ref(id)) {
@@ -493,7 +510,7 @@ impl Mail {
                 Some(FolderRole::Inbox) => self.role_id(FolderRole::Inbox, None, "1"),
                 _ => return Err(ErrorCode::FolderNotEmpty.into()),
             };
-            let ids = self.folder_ids(&folder.id, folder.total.unwrap_or(0).max(BATCH as i64))?;
+            let ids = self.folder_ids(&folder.id, folder.total.unwrap_or(100_000))?;
             for chunk in ids.chunks(BATCH) {
                 moved += self.move_to(chunk, &target)?.done.len();
             }

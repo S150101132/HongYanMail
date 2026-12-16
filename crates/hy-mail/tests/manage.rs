@@ -258,3 +258,20 @@ fn only_real_invitations_can_be_answered() {
     assert_eq!(mail.respond_invitation("a", "maybe").err().map(|e| e.code), Some(ErrorCode::InvalidMailAction));
     assert!(!fake.calls().iter().any(|c| c.starts_with("respond")));
 }
+
+#[test]
+fn a_later_batch_failing_keeps_the_earlier_batch() {
+    let scratch = Scratch::new("laterbatch");
+    let mut fake = standard();
+    let many: Vec<_> = (0..150).map(|i| summary(&format!("m{i}"), "1", Some(1))).collect();
+    fake.pages.insert("1".into(), many);
+    fake.moves_before_offline = 1;
+    let (mail, fake, _) = mail(&scratch, fake);
+    ok(mail.folders(true));
+    ok(mail.messages("1", 0, 200, false));
+    let all: Vec<String> = (0..150).map(|i| format!("m{i}")).collect();
+    let outcome = ok(mail.move_to(&all, "100"));
+    assert_eq!((outcome.done.len(), outcome.failed.len()), (100, 50));
+    assert_eq!(mail.cache().known_ids("100").len(), 100, "the moved batch is booked locally");
+    assert_eq!(fake.calls().iter().filter(|c| c.starts_with("move")).count(), 2, "no one-by-one retries while offline");
+}

@@ -63,6 +63,9 @@ pub struct Fake {
     pub found: Vec<MessageSummary>,
     pub certs: HashMap<String, String>,
     pub tags: Mutex<Vec<Tag>>,
+    /// 移动调用超过这么多次后断网（0 = 不断）。
+    pub moves_before_offline: usize,
+    pub moves: AtomicUsize,
 }
 
 impl Fake {
@@ -147,6 +150,10 @@ impl MailServer for Fake {
     }
     fn move_messages(&self, ids: &[String], folder_id: &str, mailbox: &Mailbox) -> AppResult<Vec<String>> {
         self.check(format!("move {} {folder_id}{}", ids.join(","), mailbox.as_str()))?;
+        let n = self.moves.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.moves_before_offline > 0 && n > self.moves_before_offline {
+            return Err(AppError::new(ErrorCode::NetworkError));
+        }
         Ok(self.confirm(ids))
     }
     fn report_spam(&self, ids: &[String], spam: bool) -> AppResult<Vec<String>> {

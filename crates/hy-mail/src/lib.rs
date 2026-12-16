@@ -7,6 +7,7 @@ pub mod cache;
 pub mod folders;
 pub mod manage;
 pub mod read;
+pub mod rules;
 pub mod search;
 pub mod server;
 pub mod tags;

@@ -523,4 +523,16 @@ fn svg_is_sanitised() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(!styled.contains("evil.invalid"));
     assert!(styled.contains("url(#g)"));
+
+    // 评审给出的绕过：CSS 转义/注释、SMIL 改写 href、外来命名空间的元素。
+    for hostile in [
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><style>svg{background:\75rl(https://evil.invalid/p)}</style></svg>"##.as_slice(),
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><style>svg{background:u/**/rl(https://evil.invalid/p)}</style></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:image-set('https://evil.invalid/p' 1x)"/></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><a href="#x"><set attributeName="href" to="javascript:evil()"/></a></svg>"##,
+        br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><h:img src="https://evil.invalid/p"/></svg>"##,
+    ] {
+        let clean = sanitize_svg(hostile).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!clean.contains("evil"), "kept in {clean}");
+    }
 }

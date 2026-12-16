@@ -10,11 +10,77 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
-const SVG_DROP: [&str; 9] =
-    ["script", "foreignObject", "iframe", "object", "embed", "audio", "video", "handler", "listener"];
+/// 脚本、嵌入内容，以及能在运行时改写属性（例如把 href 改成 javascript:）的 SMIL 动画。
+const SVG_DROP: [&str; 15] = [
+    "script",
+    "foreignObject",
+    "iframe",
+    "object",
+    "embed",
+    "audio",
+    "video",
+    "handler",
+    "listener",
+    "set",
+    "animate",
+    "animateMotion",
+    "animateTransform",
+    "animateColor",
+    "discard",
+];
+/// 即使在 SVG 里也不保留的属性（加载外部资源或驱动动画）。
+const ATTR_DROP: [&str; 9] = ["src", "srcset", "action", "formaction", "to", "from", "values", "by", "attributename"];
 
 fn is_dropped_tag(name: &str) -> bool {
     SVG_DROP.contains(&name)
+}
+
+/// 非 SVG 命名空间的元素（XHTML 等）整个丢掉；没有命名空间的未知元素无害，保留。
+fn is_dropped(node: Node<'_, '_>) -> bool {
+    is_dropped_tag(node.tag_name().name()) || node.tag_name().namespace().is_some_and(|u| u != SVG_NS)
+}
+
+/// CSS 归一化后再检查：去掉注释、解开转义（`\75rl(` → `url(`）、去掉空白、转小写。
+fn normalize_css(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = '\0';
+                for c in chars.by_ref() {
+                    if prev == '*' && c == '/' {
+                        break;
+                    }
+                    prev = c;
+                }
+            }
+            '\\' => {
+                let mut hex = String::new();
+                while hex.len() < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
+                    hex.extend(chars.next());
+                }
+                if hex.is_empty() {
+                    out.extend(chars.next());
+                } else {
+                    if chars.peek().is_some_and(|c| c.is_whitespace()) {
+                        chars.next();
+                    }
+                    out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+                }
+            }
+            c if c.is_whitespace() => {}
+            c => out.extend(c.to_lowercase()),
+        }
+    }
+    out
+}
+
+/// 能加载外部资源的 CSS：外部 url()、@import、image()/image-set()、expression()。
+fn bad_css(text: &str) -> bool {
+    let css = normalize_css(text);
+    ["@import", "image(", "image-set(", "expression("].iter().any(|p| css.contains(p)) || has_external_url(&css)
 }
 
 /// 检测是否存在指向文档外部的 `url(...)`（仅放行 `url(#id)` 片段引用）。
@@ -43,20 +109,16 @@ fn keep_attr(attr: Attribute<'_, '_>) -> bool {
         LazyLock::new(|| compile_regex(r"(?i)^data:image/(png|jpeg|gif|webp);base64,"));
     let name = attr.name().to_ascii_lowercase();
     let value = attr.value().trim();
-    if name.starts_with("on") {
+    if name.starts_with("on") || ATTR_DROP.contains(&name.as_str()) {
+        return false;
+    }
+    if attr.namespace().is_some_and(|u| u != XLINK_NS && u != XML_NS) {
         return false;
     }
     if name == "href" && !(value.starts_with('#') || DATA_IMAGE.is_match(value)) {
         return false;
     }
-    if value.to_ascii_lowercase().contains("url(") && has_external_url(value) {
-        return false;
-    }
-    true
-}
-
-fn bad_style(text: &str) -> bool {
-    text.to_ascii_lowercase().contains("@import") || has_external_url(text)
+    !bad_css(value)
 }
 
 fn escape_xml_text(s: &str, out: &mut String) {
@@ -113,7 +175,7 @@ impl<'a> NsTable<'a> {
     }
 
     fn walk<'input>(&mut self, node: Node<'a, 'input>) {
-        if !node.is_element() || is_dropped_tag(node.tag_name().name()) {
+        if !node.is_element() || is_dropped(node) {
             return;
         }
         if let Some(uri) = node.tag_name().namespace() {
@@ -147,7 +209,7 @@ impl<'a> NsTable<'a> {
 
 fn write_element(node: Node<'_, '_>, ns: &NsTable<'_>, is_root: bool, out: &mut String) {
     let local = node.tag_name().name();
-    if is_dropped_tag(local) {
+    if is_dropped(node) {
         return;
     }
     let qname = match node.tag_name().namespace().and_then(|u| ns.prefix(u, false)) {
@@ -186,7 +248,7 @@ fn write_element(node: Node<'_, '_>, ns: &NsTable<'_>, is_root: bool, out: &mut 
         for child in node.children().filter(Node::is_text) {
             css.push_str(child.text().unwrap_or(""));
         }
-        if css.is_empty() || bad_style(&css) {
+        if css.is_empty() || bad_css(&css) {
             out.push_str(" />");
         } else {
             out.push('>');
@@ -196,9 +258,9 @@ fn write_element(node: Node<'_, '_>, ns: &NsTable<'_>, is_root: bool, out: &mut 
         return;
     }
 
-    let has_content = node.children().any(|c| {
-        (c.is_element() && !is_dropped_tag(c.tag_name().name())) || (c.is_text() && !c.text().unwrap_or("").is_empty())
-    });
+    let has_content = node
+        .children()
+        .any(|c| (c.is_element() && !is_dropped(c)) || (c.is_text() && !c.text().unwrap_or("").is_empty()));
     if !has_content {
         out.push_str(" />");
         return;

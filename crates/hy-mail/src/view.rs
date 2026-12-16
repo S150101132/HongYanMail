@@ -119,9 +119,9 @@ pub fn cid_to_data(html: &str, resources: &HashMap<String, (String, Vec<u8>)>) -
         let after = &rest[i + 4..];
         let quote = after.chars().next().filter(|q| *q == '"' || *q == '\'');
         let found = quote.and_then(|q| {
-            let inner = after[1..].strip_prefix("cid:")?;
+            let inner = after.get(1..5).filter(|p| p.eq_ignore_ascii_case("cid:")).map(|_| &after[5..])?;
             let end = inner.find(q)?;
-            let (kind, bytes) = resources.get(&inner[..end])?;
+            let (kind, bytes) = resources.get(&hy_mime::normalize_cid(&inner[..end]))?;
             Some((format!("{q}data:{kind};base64,{}{q}", STANDARD.encode(bytes)), 1 + 4 + end + 1))
         });
         match found {
