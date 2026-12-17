@@ -18,8 +18,8 @@ fn content(draft: &Draft) -> Content<'_> {
     Content { body: &draft.body, is_html: draft.is_html, attachments: &draft.attachments }
 }
 
-fn entity(draft: &Draft, seven_bit: bool) -> AppResult<Vec<u8>> {
-    inner_entity(&content(draft), seven_bit, &mut |_| format!("{}@hongyan.invalid", random_hex(16)))
+fn entity(draft: &Draft, force_base64: bool) -> AppResult<Vec<u8>> {
+    inner_entity(&content(draft), force_base64, &mut |_| format!("{}@hongyan.invalid", random_hex(16)))
 }
 
 /// 外层头部：From（显示名）、To、Cc、主题、日期、Message-ID、引用头、回执。
@@ -138,6 +138,7 @@ impl SmimeBuilder {
     }
 
     pub fn build(&self, draft: &Draft) -> AppResult<Vec<u8>> {
+        draft.check()?;
         let now = Utc::now();
         let signer = if draft.signature_required { Some(self.signer(draft, now)?) } else { None };
         if !draft.encryption_required {

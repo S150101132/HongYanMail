@@ -32,7 +32,10 @@ impl Delivery for FakeDelivery {
         }
         Ok(json!({"code": "S_OK"}))
     }
-    fn submit_encrypted(&self, payload: &[u8], _: &Draft) -> AppResult<Value> {
+    fn prepare_encrypted(&self, _: &Draft) -> AppResult<Prepared> {
+        Ok(Prepared::new("c2"))
+    }
+    fn submit_encrypted(&self, _: &Prepared, payload: &[u8], _: &Draft) -> AppResult<Value> {
         assert!(payload.starts_with(b"SMIME"));
         self.delivered.fetch_add(1, Ordering::SeqCst);
         Ok(json!({"code": "S_OK"}))
@@ -90,10 +93,17 @@ fn failures_before_submitting_can_be_retried_unsure_ones_cannot() {
     let unsure = ok(ob.request_send(&draft(1)));
     assert_eq!(unsure.state, "Unknown");
     assert_eq!(ok(ob.request_send(&draft(1))).local_id, unsure.local_id, "never resent by itself");
+    *fake.fail_deliver.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    assert_eq!(
+        ok(ob.request_send(&draft(2))).local_id,
+        unsure.local_id,
+        "a new version waits until the user checked 已发送"
+    );
     assert_eq!(ob.review_jobs().len(), 1);
     ok(ob.dismiss(&unsure.local_id));
     assert!(ob.review_jobs().is_empty());
     assert_eq!(ob.dismiss(&unsure.local_id).err().map(|e| e.code), Some(ErrorCode::InvalidMailAction));
+    assert_eq!(ok(ob.request_send(&draft(3))).state, "Accepted");
     let mut nobody = draft(5);
     nobody.to.clear();
     assert_eq!(ok(ob.request_send(&nobody)).failure_code.as_deref(), Some("RECIPIENT_REQUIRED"));
@@ -110,10 +120,19 @@ fn an_interrupted_send_is_unknown_after_restart() {
     };
     ok(std::fs::write(dir.join("j1.bin"), job("j1", "Submitting").to_string()));
     ok(std::fs::write(dir.join("j2.bin"), job("j2", "Preparing").to_string()));
+    let mut legacy = job("j3", "Reviewed");
+    legacy["envelope_recipients"] = Value::Null;
+    legacy["draft"]["local_id"] = json!("d9");
+    legacy["draft"]["reply_mailbox"] = Value::Null;
+    legacy["draft"]["server_draft_id"] = Value::Null;
+    ok(std::fs::write(dir.join("j3.bin"), legacy.to_string()));
+    ok(std::fs::write(dir.join("j4.bin"), b"not json"));
     let fake = Arc::new(FakeDelivery::default());
     let ob = outbox(&scratch, &fake);
     assert_eq!(ok(ob.load("j1")).state, "Unknown");
     assert_eq!(ok(ob.load("j2")).state, "Failed");
+    assert_eq!(ok(ob.load("j3")).state, "Reviewed", "legacy nulls load");
+    assert_eq!(ob.unreadable(), ["j4"]);
     assert_eq!(ok(ob.request_send(&draft(1))).local_id, "j1", "the unsure version is not sent again");
     assert_eq!(fake.delivered.load(Ordering::SeqCst), 0);
 }

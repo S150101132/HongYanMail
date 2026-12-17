@@ -33,7 +33,10 @@ impl Delivery for Net {
         self.sent.fetch_add(1, Ordering::SeqCst);
         Ok(json!({"code": "S_OK"}))
     }
-    fn submit_encrypted(&self, _: &[u8], _: &Draft) -> AppResult<Value> {
+    fn prepare_encrypted(&self, _: &Draft) -> AppResult<Prepared> {
+        Ok(Prepared::new("c"))
+    }
+    fn submit_encrypted(&self, _: &Prepared, _: &[u8], _: &Draft) -> AppResult<Value> {
         Ok(json!({}))
     }
 }
@@ -122,6 +125,20 @@ fn offline_sends_wait_in_the_outbox_and_go_out_in_order() {
     let results = ok(sending.flush());
     assert_eq!(results.iter().map(|r| r.state.as_str()).collect::<Vec<_>>(), ["Accepted", "Accepted"]);
     assert!(ok(sending.view()).queued.is_empty());
+}
+
+#[test]
+fn an_undone_send_never_goes_out_from_the_offline_outbox() {
+    let scratch = Scratch::new("sending-undo-queued");
+    let (sending, net, drafts) = setup(&scratch);
+    net.offline.store(true, Ordering::SeqCst);
+    assert_eq!(ok(sending.send(draft("u1"), 0, false)).state, "Queued");
+    net.offline.store(false, Ordering::SeqCst);
+    let held = ok(sending.send(ok(drafts.load("u1")), 5, false));
+    assert_eq!(held.state, "Held");
+    ok(sending.cancel("u1"));
+    assert!(ok(sending.flush()).is_empty());
+    assert_eq!(net.sent.load(Ordering::SeqCst), 0);
 }
 
 #[test]

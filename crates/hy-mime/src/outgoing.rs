@@ -99,7 +99,10 @@ pub fn has_inline(html: &str) -> bool {
 
 /// 头部值：纯 ASCII 原样，否则 RFC 2047 B 编码（UTF-8），每个编码字不超过 75 字符，用 CRLF+空格 连接。
 pub fn encode_word(value: &str) -> String {
-    if value.is_ascii() && !value.contains("=?") {
+    // 换行绝不进头部（防止注入新头部）；其他控制字符走编码。
+    let value = value.replace(['\r', '\n'], " ");
+    let value = value.as_str();
+    if printable(value) && !value.contains("=?") {
         return value.to_owned();
     }
     let mut words = Vec::new();
@@ -132,8 +135,13 @@ pub fn format_address(name: &str, address: &str) -> String {
 }
 
 /// 参数值：ASCII 用引号，否则 RFC 2231 `name*=utf-8''…`。
+/// 可见 ASCII 和空格。
+fn printable(value: &str) -> bool {
+    value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+}
+
 fn param(name: &str, value: &str) -> String {
-    if value.is_ascii() && !value.contains(['"', '\\']) {
+    if printable(value) && !value.contains(['"', '\\']) {
         return format!("{name}=\"{value}\"");
     }
     let encoded: String = value
@@ -190,9 +198,8 @@ impl Part {
     /// 文本部件。`base64`：签名内容必须防中转改写，强制 base64；否则纯 ASCII 短行用 7bit，其余 base64。
     pub fn text(text: &str, subtype: &str, base64: bool) -> Self {
         let body = crlf(text);
-        let seven_bit = !base64 && body.is_ascii() && body.split("\r\n").all(|l| l.len() <= 76);
-        let (cte, bytes) =
-            if seven_bit { ("7bit", body.into_bytes()) } else { ("base64", base64_lines(body.as_bytes())) };
+        let plain = !base64 && body.is_ascii() && body.split("\r\n").all(|l| l.len() <= 76);
+        let (cte, bytes) = if plain { ("7bit", body.into_bytes()) } else { ("base64", base64_lines(body.as_bytes())) };
         Self {
             headers: vec![
                 ("Content-Type".into(), format!("text/{subtype}; charset=\"utf-8\"")),
@@ -283,6 +290,9 @@ impl Part {
 /// 写头部；超过 78 字符的在空白处折行（编码字之间本身已带 CRLF+空格）。
 pub fn write_headers(out: &mut Vec<u8>, headers: &[(String, String)]) {
     for (name, value) in headers {
+        // 只保留本模块写出的折行（CRLF 后跟空格）；其他裸 CR/LF 一律换成空格，不能开出新头部。
+        let value = value.replace("\r\n ", "\u{0}").replace(['\r', '\n'], " ").replace('\u{0}', "\r\n ");
+        let name: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != ':').collect();
         let line = format!("{name}: {value}");
         let mut written = 0;
         for (i, piece) in line.split("\r\n").enumerate() {
@@ -320,7 +330,7 @@ pub struct Content<'a> {
 /// `cid`：给第 N 张内嵌图片生成 Content-ID（不带尖括号）。
 pub fn inner_entity(
     content: &Content<'_>,
-    seven_bit: bool,
+    force_base64: bool,
     cid: &mut dyn FnMut(usize) -> String,
 ) -> Result<Vec<u8>, AppError> {
     let body = if content.is_html {
@@ -329,7 +339,7 @@ pub fn inner_entity(
         let html = fill_inline(&template, &cids.iter().map(|c| format!("cid:{c}")).collect::<Vec<_>>());
         let text = html_to_text(&template);
         let text = if text.trim().is_empty() { " ".to_owned() } else { text };
-        let html_part = Part::text(&html, "html", seven_bit);
+        let html_part = Part::text(&html, "html", force_base64);
         let html_part = if images.is_empty() {
             html_part
         } else {
@@ -342,9 +352,9 @@ pub fn inner_entity(
             }
             Part::multi("related", related)
         };
-        Part::multi("alternative", vec![Part::text(&text, "plain", seven_bit), html_part])
+        Part::multi("alternative", vec![Part::text(&text, "plain", force_base64), html_part])
     } else {
-        Part::text(content.body, "plain", seven_bit)
+        Part::text(content.body, "plain", force_base64)
     };
     if content.attachments.is_empty() {
         return Ok(body.to_bytes());

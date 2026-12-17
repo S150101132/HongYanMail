@@ -38,9 +38,10 @@ impl std::fmt::Debug for Certificates {
     }
 }
 
-/// 证书写的是这个地址（主题邮箱或备用名）。
-fn names(der: &[u8], address: &str) -> bool {
-    Cert::from_der(der).is_ok_and(|c| c.emails().iter().any(|e| e.eq_ignore_ascii_case(address)))
+/// 证书写的是这个地址（主题邮箱或备用名），而且现在能用来加密（未过期、用途允许）。
+fn usable(der: &[u8], address: &str) -> bool {
+    Cert::from_der(der)
+        .is_ok_and(|c| c.can_encrypt(chrono::Utc::now()) && c.emails().iter().any(|e| e.eq_ignore_ascii_case(address)))
 }
 
 impl Certificates {
@@ -75,7 +76,10 @@ impl Certificates {
         let mut cache = lock(&self.cache);
         for a in missing {
             let key = a.to_lowercase();
-            let der = fetched.get(&key).and_then(|b| STANDARD.decode(b).ok()).filter(|der| names(der, &key));
+            let der = fetched
+                .get(&key)
+                .and_then(|b| STANDARD.decode(b.split_whitespace().collect::<String>()).ok())
+                .filter(|der| usable(der, &key));
             cache.insert(key.clone(), (der.clone(), now + if der.is_some() { HIT } else { MISS }));
             if let Some(der) = der {
                 found.insert(key, der);

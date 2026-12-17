@@ -103,3 +103,18 @@ fn signed_content_is_seven_bit() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(String::from_utf8_lossy(&plain).ends_with("hello\r\nworld"));
 }
+
+#[test]
+fn line_breaks_never_open_new_headers() {
+    let mut out = Vec::new();
+    let headers = vec![
+        ("Subject".to_owned(), hy_mime::outgoing::encode_word("Hi\r\nBcc: leak@external.com")),
+        ("X-Test".to_owned(), "a\nBcc: x@y.com\r\n\r\nbody".to_owned()),
+    ];
+    write_headers(&mut out, &headers);
+    let text = String::from_utf8_lossy(&out);
+    assert!(!text.lines().any(|l| l.starts_with("Bcc")), "{text}");
+    assert_eq!(text.matches("\r\n").count(), 2, "{text}");
+    let part = hy_mime::outgoing::Part::binary("text/plain", b"x", "attachment", "a.txt\r\nX-Injected: 1").to_bytes();
+    assert!(!String::from_utf8_lossy(&part).lines().any(|l| l.starts_with("X-Injected")));
+}

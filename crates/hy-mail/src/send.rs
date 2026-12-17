@@ -77,6 +77,14 @@ impl std::fmt::Debug for Submitter {
 
 const TRASH: &str = "4";
 
+/// 预编码提交只收 ASCII 的邮件。
+pub fn ascii_letter(payload: &[u8]) -> AppResult<&str> {
+    match std::str::from_utf8(payload) {
+        Ok(letter) if !letter.is_empty() && letter.is_ascii() => Ok(letter),
+        _ => Err(ErrorCode::InvalidEncryptedPayload.into()),
+    }
+}
+
 impl Submitter {
     pub fn new(server: Arc<dyn ComposeServer>, mail: Arc<Mail>) -> Self {
         Self { server, mail }
@@ -138,6 +146,10 @@ impl Submitter {
         let (template, images) =
             if draft.is_html { extract_inline(&draft.body)? } else { (draft.body.clone(), Vec::new()) };
         let compose_id = self.session(draft, &attrs)?;
+        if draft.is_html {
+            // 不支持的 data: 图片已从模板里去掉：正文一律用模板。
+            attrs.insert("content".into(), Value::String(template.clone()));
+        }
         if !draft.attachments.is_empty() || !images.is_empty() {
             let mut items = Vec::new();
             for a in &draft.attachments {
@@ -158,6 +170,9 @@ impl Submitter {
 
     /// 发送（或定时：邮件留在草稿箱，服务器到时发出，以回执里的 scheduledSent 为准）。
     pub fn deliver(&self, prepared: &Prepared, draft: &Draft) -> AppResult<Value> {
+        if draft.is_smime() {
+            return Err(ErrorCode::EncryptedSubmissionUnverified.into());
+        }
         let mut attrs = prepared.attrs.clone();
         let action = match &draft.schedule_at {
             Some(at) => {
@@ -178,21 +193,31 @@ impl Submitter {
         Ok(response)
     }
 
-    /// 本机构建好的 S/MIME：开会话（正文为空），再以 lettercontent 提交。
-    pub fn submit_encrypted(&self, payload: &[u8], draft: &Draft) -> AppResult<Value> {
+    /// S/MIME 提交的准备：检查草稿、核对回复来源、开会话（正文为空）。这一步还没有提交任何东西。
+    pub fn prepare_encrypted(&self, draft: &Draft) -> AppResult<Prepared> {
         if !draft.is_smime() {
             return Err(ErrorCode::EncryptionRequired.into());
         }
         let attrs = self.attrs(draft, true)?;
         let compose_id = self.session(draft, &attrs)?;
+        Ok(Prepared { compose_id, attrs })
+    }
+
+    /// 以 lettercontent 提交本机构建好的 S/MIME 邮件（只允许 ASCII）。
+    pub fn submit_encrypted(&self, prepared: &Prepared, payload: &[u8], draft: &Draft) -> AppResult<Value> {
+        if !draft.is_smime() {
+            return Err(ErrorCode::EncryptionRequired.into());
+        }
+        let letter = ascii_letter(payload)?;
+        let attrs = &prepared.attrs;
         let list = |k: &str| {
             attrs
                 .get(k)
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))
+                .unwrap_or_default()
         };
-        let (to, cc, bcc) =
-            (list("to").unwrap_or_default(), list("cc").unwrap_or_default(), list("bcc").unwrap_or_default());
+        let (to, cc, bcc) = (list("to"), list("cc"), list("bcc"));
         let account = draft.sender()?;
         let fields = [
             ("returnInfo", "true"),
@@ -204,11 +229,7 @@ impl Submitter {
             ("isHtml", "false"),
             ("saveSentCopy", "true"),
         ];
-        let letter = std::str::from_utf8(payload).map_err(|_| ErrorCode::InvalidEncryptedPayload)?;
-        if !letter.is_ascii() {
-            return Err(ErrorCode::InvalidEncryptedPayload.into());
-        }
-        let response = self.server.deliver_preencoded(&compose_id, &fields, letter)?;
+        let response = self.server.deliver_preencoded(&prepared.compose_id, &fields, letter)?;
         self.retire(draft);
         Ok(response)
     }

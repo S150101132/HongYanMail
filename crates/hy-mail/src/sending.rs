@@ -150,6 +150,22 @@ impl std::fmt::Debug for Sending {
     }
 }
 
+fn lenient(items: Vec<serde_json::Value>) -> Vec<Queued> {
+    let text =
+        |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+    items
+        .iter()
+        .filter_map(|v| {
+            let local_id = text(v, "localId");
+            (!local_id.is_empty()).then(|| Queued {
+                local_id,
+                subject: text(v, "subject"),
+                queued_at: text(v, "queuedAt"),
+            })
+        })
+        .collect()
+}
+
 fn offline(code: ErrorCode) -> bool {
     OFFLINE.contains(&code)
 }
@@ -187,6 +203,8 @@ impl Sending {
         }
         // 先留一份：发送失败也不丢内容。
         self.drafts.save(&draft)?;
+        // 这份草稿从离线发件箱拿出来：之后是等待、补证书还是直接发，都由这一次决定，补发时不会再带上它。
+        self.unqueue(&draft.local_id)?;
         let base = Sent {
             local_id: draft.local_id.clone(),
             revision: draft.revision,
@@ -300,6 +318,7 @@ impl Sending {
         if lock(&self.held).remove(local_id).is_none() {
             return Err(ErrorCode::SendNotHeld.into());
         }
+        self.unqueue(local_id)?;
         self.drafts.load(local_id)
     }
 
@@ -309,7 +328,10 @@ impl Sending {
         if held.is_empty() {
             return Ok(0);
         }
-        let mut stored_list: Vec<Queued> = self.mail.cache.get("unsentHeld").unwrap_or_default();
+        for (id, _) in &held {
+            self.unqueue(id)?;
+        }
+        let mut stored_list = lenient(self.mail.cache.get::<Vec<serde_json::Value>>("unsentHeld").unwrap_or_default());
         stored_list.extend(held.iter().map(|(k, h)| Queued {
             local_id: k.clone(),
             subject: h.subject.clone(),
@@ -319,8 +341,9 @@ impl Sending {
         Ok(held.len())
     }
 
+    /// 宽松读取（旧记录可能缺字段或为 null），不会因为一项读不出就把整个队列当空的覆盖掉。
     fn queued(&self) -> Vec<Queued> {
-        self.mail.cache.get("outbox").unwrap_or_default()
+        lenient(self.mail.cache.get::<Vec<serde_json::Value>>("outbox").unwrap_or_default())
     }
 
     fn queue(&self, draft: &Draft) -> AppResult<()> {
@@ -355,8 +378,15 @@ impl Sending {
                 at: j.submitted_at.unwrap_or_default().chars().take(16).collect::<String>().replace('T', " "),
                 state: j.state,
             })
+            .chain(self.outbox.unreadable().into_iter().map(|id| ReviewRow {
+                id,
+                local_id: String::new(),
+                subject: String::new(),
+                at: String::new(),
+                state: "Unreadable".into(),
+            }))
             .collect();
-        let abandoned: Vec<Queued> = self.mail.cache.get("unsentHeld").unwrap_or_default();
+        let abandoned = lenient(self.mail.cache.get::<Vec<serde_json::Value>>("unsentHeld").unwrap_or_default());
         if !abandoned.is_empty() {
             self.mail.cache.set("unsentHeld", &Vec::<Queued>::new()).map_err(stored)?;
         }
@@ -456,13 +486,16 @@ impl Sending {
 
     /// 还在草稿箱里等待发出的定时邮件（服务器的文件夹说了算，不看本机时钟：晚了也还能取消）。
     pub fn scheduled(&self) -> AppResult<Vec<crate::Row>> {
-        let rows: Vec<crate::Row> = self.server.scheduled_messages(100)?.iter().map(crate::Row::from_summary).collect();
-        if let Some(first) = rows.first() {
-            // 让阅读窗格能打开它们；不是完整的文件夹窗口。
-            self.mail.cache.put_summaries(&first.fid.clone(), &rows, false).map_err(stored)?;
-        }
-        let mut pending: Vec<crate::Row> =
-            rows.into_iter().filter(|r| r.flag("scheduleDelivery") && r.fid == hy_protocol::client::DRAFTS).collect();
+        let drafts = hy_protocol::client::DRAFTS;
+        let mut pending: Vec<crate::Row> = self
+            .server
+            .scheduled_messages(100)?
+            .iter()
+            .map(crate::Row::from_summary)
+            .filter(|r| r.flag("scheduleDelivery") && r.fid == drafts)
+            .collect();
+        // 让阅读窗格能打开它们；不是完整的文件夹窗口。
+        self.mail.cache.put_summaries(drafts, &pending, false).map_err(stored)?;
         pending.sort_by_key(|r| r.schedule_at.unwrap_or(0));
         Ok(pending)
     }

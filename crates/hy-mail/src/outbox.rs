@@ -31,9 +31,9 @@ pub struct SendJob {
     pub payload: Option<Vec<u8>>,
     #[serde(default)]
     pub payload_digest: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub envelope_recipients: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub encrypted: bool,
     #[serde(default)]
     pub failure_code: Option<String>,
@@ -52,7 +52,9 @@ mod optional_base64 {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u8>>, D::Error> {
         use base64::Engine;
         let text: Option<String> = Option::deserialize(d)?;
-        text.map(|t| base64::engine::general_purpose::STANDARD.decode(t).map_err(serde::de::Error::custom)).transpose()
+        text.map(|t| t.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+            .map(|t| base64::engine::general_purpose::STANDARD.decode(t).map_err(serde::de::Error::custom))
+            .transpose()
     }
 }
 
@@ -63,7 +65,8 @@ const UNSURE: [&str; 2] = ["Unknown", "Reconciling"];
 pub trait Delivery: Send + Sync {
     fn prepare(&self, draft: &Draft) -> AppResult<Prepared>;
     fn deliver(&self, prepared: &Prepared, draft: &Draft) -> AppResult<Value>;
-    fn submit_encrypted(&self, payload: &[u8], draft: &Draft) -> AppResult<Value>;
+    fn prepare_encrypted(&self, draft: &Draft) -> AppResult<Prepared>;
+    fn submit_encrypted(&self, prepared: &Prepared, payload: &[u8], draft: &Draft) -> AppResult<Value>;
 }
 
 impl Delivery for Submitter {
@@ -73,8 +76,11 @@ impl Delivery for Submitter {
     fn deliver(&self, prepared: &Prepared, draft: &Draft) -> AppResult<Value> {
         Submitter::deliver(self, prepared, draft)
     }
-    fn submit_encrypted(&self, payload: &[u8], draft: &Draft) -> AppResult<Value> {
-        Submitter::submit_encrypted(self, payload, draft)
+    fn prepare_encrypted(&self, draft: &Draft) -> AppResult<Prepared> {
+        Submitter::prepare_encrypted(self, draft)
+    }
+    fn submit_encrypted(&self, prepared: &Prepared, payload: &[u8], draft: &Draft) -> AppResult<Value> {
+        Submitter::submit_encrypted(self, prepared, payload, draft)
     }
 }
 
@@ -145,6 +151,16 @@ impl Outbox {
         self.records.list().into_iter().filter_map(|(id, _)| self.records.read::<SendJob>(&id).ok().flatten()).collect()
     }
 
+    /// 读不出的发件记录（原文件保留）：可能是一次不确定的发送，界面要提示用户核对。
+    pub fn unreadable(&self) -> Vec<String> {
+        self.records
+            .list()
+            .into_iter()
+            .filter(|(id, _)| !matches!(self.records.read::<SendJob>(id), Ok(Some(_))))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// 中断的记录：提交中/核对中 → Unknown；准备中 → Failed。
     pub fn recover(&self) -> Vec<SendJob> {
         let _g = self.records.guard();
@@ -171,6 +187,10 @@ impl Outbox {
         let key = (draft.local_id.clone(), draft.revision);
         if let Some(id) = lock(&self.snapshots).get(&key).cloned() {
             return self.load(&id);
+        }
+        // 这份草稿有一次结果不确定的发送：用户核对（标记已核对）之前，任何版本都不再提交。
+        if let Some(unsure) = self.review_jobs().into_iter().find(|j| j.draft.local_id == draft.local_id) {
+            return Ok(unsure);
         }
         let mut job = SendJob {
             local_id: new_id(),
@@ -207,10 +227,9 @@ impl Outbox {
             lock(&self.snapshots).remove(&key); // 还没提交。
             return Err(e);
         }
-        let response = match (&prepared, &job.payload) {
-            (Some(p), _) => self.delivery.deliver(p, draft),
-            (None, Some(payload)) => self.delivery.submit_encrypted(payload, draft),
-            (None, None) => Err(ErrorCode::InvalidEncryptedPayload.into()),
+        let response = match &job.payload {
+            Some(payload) => self.delivery.submit_encrypted(&prepared, payload, draft),
+            None => self.delivery.deliver(&prepared, draft),
         };
         job.state = if response.is_ok_and(|r| r.is_object()) { "Accepted" } else { "Unknown" }.into();
         // 写失败时，之前落盘的 Submitting 在恢复时变成 Unknown。
@@ -218,26 +237,28 @@ impl Outbox {
         Ok(job)
     }
 
-    fn prepare(&self, draft: &Draft, job: &mut SendJob) -> AppResult<Option<Prepared>> {
+    /// 提交之前能做的都在这里做完（检查、构建、开会话）：这里出错就是“没发出”，可以重发。
+    fn prepare(&self, draft: &Draft, job: &mut SendJob) -> AppResult<Prepared> {
+        draft.check()?;
         let envelope = draft.envelope()?;
         if envelope.is_empty() {
             return Err(ErrorCode::RecipientRequired.into());
         }
         draft.sender()?;
         job.envelope_recipients.clone_from(&envelope);
-        if draft.is_smime() {
+        let prepared = if draft.is_smime() {
             let payload = (self.build_smime)(draft)?;
-            if payload.is_empty() {
-                return Err(ErrorCode::InvalidEncryptedPayload.into());
-            }
+            crate::send::ascii_letter(&payload)?;
+            let prepared = self.delivery.prepare_encrypted(draft)?;
             job.payload_digest = Some(Sha256::digest(&payload).iter().map(|b| format!("{b:02x}")).collect());
             job.payload = Some(payload);
             job.encrypted = true;
-            return Ok(None);
-        }
-        let prepared = self.delivery.prepare(draft)?;
+            prepared
+        } else {
+            self.delivery.prepare(draft)?
+        };
         job.compose_id = Some(prepared.compose_id.clone());
-        Ok(Some(prepared))
+        Ok(prepared)
     }
 
     /// 结果不确定、等用户去“已发送”核对的记录（只读，不改别的线程可能正在提交的记录）。

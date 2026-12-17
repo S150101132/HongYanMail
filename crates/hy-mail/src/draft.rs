@@ -16,46 +16,64 @@ use std::sync::Arc;
 /// 写信模式。
 pub const REPLY_MODES: [&str; 2] = ["reply", "reply_all"];
 
+/// 旧记录里的 `null` 当作缺省值（serde 的 default 只管字段缺失）。
+pub(crate) fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
+    #[serde(default, deserialize_with = "null_default")]
     pub local_id: String,
+    #[serde(default, deserialize_with = "null_default")]
     pub revision: i64,
     /// new / reply / reply_all / forward
+    #[serde(default, deserialize_with = "null_default")]
     pub mode: String,
+    #[serde(default, deserialize_with = "null_default")]
     pub from_identity: String,
+    #[serde(default, deserialize_with = "null_default")]
     pub to: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
     pub cc: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
     pub bcc: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
     pub subject: String,
+    #[serde(default, deserialize_with = "null_default")]
     pub body: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub reference_headers: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub encryption_required: bool,
     #[serde(default)]
     pub reply_source_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub attachments: Vec<DraftAttachment>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub is_html: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub signature_required: bool,
     /// 定时发送的 UTC 时刻 `YYYY-MM-DDTHH:MM:SSZ`；`None` 立即发送。
     #[serde(default)]
     pub schedule_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub request_receipt: bool,
     /// 回复来源所在共享邮箱的 `@id`；自己的邮箱为空。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub reply_mailbox: String,
     /// 这份草稿编辑的服务器草稿（草稿箱邮件 id）；发送或保存会替换它。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub server_draft_id: String,
     /// 回复或转发的那封邮件在界面上的 id（发后跟进用）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub source_mid: String,
     /// 写这封信的助手草稿计划。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub assist_plan: String,
 }
 
@@ -98,6 +116,16 @@ impl Draft {
         }
         if self.subject.contains(['\r', '\n']) {
             return Err(ErrorCode::InvalidSubject.into());
+        }
+        // 服务器的定时发送收不了本机加密的邮件；绝不退回明文。
+        if self.schedule_at.is_some() && self.is_smime() {
+            return Err(ErrorCode::ScheduleEncryptedUnsupported.into());
+        }
+        // 共享邮箱写作 `@id`；回复来源本身不能再带邮箱部分。
+        let bad_box =
+            !self.reply_mailbox.is_empty() && (self.reply_mailbox.len() < 2 || !self.reply_mailbox.starts_with('@'));
+        if bad_box || self.reply_source_id.as_deref().is_some_and(|s| s.contains('@')) {
+            return Err(ErrorCode::ReplySourceMismatch.into());
         }
         Ok(())
     }
@@ -206,11 +234,8 @@ pub fn reply_plan(
     let own: HashSet<String> = identities.iter().map(|i| i.to_lowercase()).collect();
     let identity = match from {
         Some(f) if own.contains(&f.to_lowercase()) => f.to_owned(),
-        _ => {
-            let mut sorted: Vec<&String> = own.iter().collect();
-            sorted.sort();
-            sorted.first().map(|s| (*s).clone()).unwrap_or_default()
-        }
+        // 没指定或不是自己的：用第一个身份（账号本身），不按字母挑（可能挑到共享邮箱）。
+        _ => identities.first().cloned().unwrap_or_default(),
     };
     let reply_to = normalize_recipients(header(original, "reply-to"))?;
     let mut target =

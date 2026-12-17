@@ -14,6 +14,7 @@ const KEY: &str = "recipient_groups";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub name: String,
     pub email: String,
     /// "to" 或 "cc"
@@ -47,7 +48,7 @@ pub struct Applied {
 }
 
 fn clean(name: &str) -> String {
-    name.replace(['"', '<', '>'], "").trim().chars().take(80).collect()
+    name.replace(['"', '<', '>', '\\', '\r', '\n'], "").trim().chars().take(80).collect()
 }
 
 /// 检查并去重：同一地址只出现一次，主送优先于抄送。
@@ -91,7 +92,7 @@ impl Mail {
     /// 新建（没有 id）或替换。组名不区分大小写唯一。
     pub fn save_recipient_group(&self, id: Option<&str>, name: &str, input: &[MemberInput]) -> AppResult<Group> {
         let name = name.trim();
-        if name.is_empty() || name.chars().count() > 40 || name.contains('\n') {
+        if name.is_empty() || name.chars().count() > 40 || name.contains(['\r', '\n']) {
             return Err(ErrorCode::InvalidGroup.into());
         }
         let members = members(input)?;

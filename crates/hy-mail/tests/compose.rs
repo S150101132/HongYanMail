@@ -23,7 +23,7 @@ fn drafts_written_by_the_old_client_load_and_stale_saves_are_refused() {
     // 原系统 draft_dict 的形状（部分字段缺省）。
     let old = r#"{"local_id":"abc","revision":3,"mode":"new","from_identity":"me@example.com","to":["a@example.com"],
         "cc":[],"bcc":[],"subject":"旧草稿","body":"hi","reference_headers":{},"encryption_required":false,
-        "reply_source_id":null,"attachments":[{"name":"a.txt","media_type":"text/plain","payload":"aGk="}],"is_html":false}"#;
+        "reply_source_id":null,"reply_mailbox":null,"attachments":[{"name":"a.txt","media_type":"text/plain","payload":"aGk="}],"is_html":false}"#;
     ok(std::fs::write(dir.join("abc.bin"), old));
     ok(std::fs::write(dir.join("broken.bin"), b"\x00not json"));
     let store = DraftStore::new(&dir, Arc::new(common::Identity));
