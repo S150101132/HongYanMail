@@ -3,5 +3,6 @@
 pub mod plan;
 pub mod rules;
 pub mod store;
+pub mod story;
 pub mod transfer;
 pub mod xlsx;
