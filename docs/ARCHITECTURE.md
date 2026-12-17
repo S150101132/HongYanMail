@@ -65,3 +65,7 @@
 | 不 `unwrap`、不 `unsafe`（DPAPI 等 FFI 例外需在 crate 内显式放行）、不 `print` | 工作区 clippy lint（警告即失败） |
 | 错误码只能来自 `ErrorCode` | 类型系统：`AppError` 只接受 `ErrorCode` |
 | 页面与后端会话键一致 | 契约测试（宿主批次加入） |
+
+## 双语
+
+界面与提示支持中文和英文（ADR-0006）：下层只返回代码和结构化数据，文字按语言在 hy-core 的文字表里查；界面文字来自 `web/i18n/` 字典。
