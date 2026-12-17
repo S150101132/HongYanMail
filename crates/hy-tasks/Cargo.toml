@@ -11,6 +11,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-preview = { version = "0.1.0", path = "../hy-preview" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
+regex = "1"
 roxmltree = "0.21.3"
 rusqlite = "0.44"
 serde = { version = "1.0.230", features = ["derive"] }

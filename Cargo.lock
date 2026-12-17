@@ -923,6 +923,7 @@ dependencies = [
  "hy-core",
  "hy-preview",
  "hy-vault",
+ "regex",
  "roxmltree",
  "rusqlite",
  "serde",
