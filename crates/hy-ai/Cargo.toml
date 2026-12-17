@@ -9,7 +9,6 @@ publish.workspace = true
 [dependencies]
 fastrand = "2.5.0"
 hy-core = { version = "0.1.0", path = "../hy-core" }
-hy-llm = { version = "0.1.0", path = "../hy-llm" }
 hy-mime = { version = "0.1.0", path = "../hy-mime" }
 regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }

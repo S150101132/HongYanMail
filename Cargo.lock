@@ -779,7 +779,6 @@ version = "0.1.0"
 dependencies = [
  "fastrand",
  "hy-core",
- "hy-llm",
  "hy-mime",
  "regex",
  "serde",
