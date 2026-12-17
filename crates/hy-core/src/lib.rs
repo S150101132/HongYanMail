@@ -12,5 +12,6 @@ pub mod mail_time;
 pub mod model;
 pub mod names;
 pub mod search;
+pub mod text;
 
 pub use error::{AppError, AppResult, ErrorCode};

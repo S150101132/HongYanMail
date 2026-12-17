@@ -504,3 +504,68 @@ mod tests {
         assert!(preview("a.tif".into(), b"II*\x00rest".to_vec(), None).is_err(), "tiff needs the host");
     }
 }
+
+/// 附件速读的上限：每个文件、全部、文件大小、文件数。
+pub const AI_FILE_CHARS: usize = 4000;
+pub const AI_TOTAL_CHARS: usize = 8000;
+const AI_FILE_BYTES: usize = 30 * 1024 * 1024;
+const AI_FILES: usize = 5;
+
+/// 给 AI 的附件文字（「总结这封」、问邮箱）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentText {
+    pub name: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// PDF 文字由宿主提供（原版用 QtPdf）；没有就只给文件名。
+pub type PdfText<'a> = &'a dyn Fn(&[u8]) -> Option<String>;
+
+fn readable_text(name: &str, data: &[u8], pdf: Option<PdfText<'_>>) -> Option<String> {
+    match preview_kind(name, data)? {
+        PreviewKind::Pdf => pdf.and_then(|f| f(data)),
+        PreviewKind::Text => Some(decode_text(&data[..data.len().min(AI_FILE_CHARS * 4)], None)),
+        PreviewKind::Office(Office::Docx) => hy_preview::docx_html(data).ok().map(|d| hy_mime::html_to_text(&d.html)),
+        PreviewKind::Office(Office::Pptx) => hy_preview::pptx_html(data).ok().map(|d| hy_mime::html_to_text(&d.html)),
+        PreviewKind::Office(Office::Xlsx) => hy_preview::xlsx_sheets(data).ok().map(|sheets| {
+            sheets
+                .iter()
+                .filter(|s| !s.html.is_empty())
+                .map(|s| format!("【{}】\n{}", s.name, hy_mime::html_to_text(&s.html)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }),
+        // 图片、HTML 附件、压缩包、损坏或加密的文件：AI 只得到文件名。
+        _ => None,
+    }
+}
+
+/// 有可读文字的附件，按顺序；附件文字也是邮件内容：不可信，只取看得见的文字，有上限。
+pub fn attachment_texts(doc: &hy_mime::MessageDocument, pdf: Option<PdfText<'_>>, total: usize) -> Vec<AttachmentText> {
+    let mut out = Vec::new();
+    let mut left = total;
+    for info in &doc.attachments {
+        if left == 0 || out.len() >= AI_FILES {
+            break;
+        }
+        let Some(data) =
+            doc.attachment_payloads.get(&info.part_id).filter(|d| !d.is_empty() && d.len() <= AI_FILE_BYTES)
+        else {
+            continue;
+        };
+        let text = hy_core::text::tidy(&readable_text(&info.name, data, pdf).unwrap_or_default());
+        if text.is_empty() {
+            continue;
+        }
+        let cap = AI_FILE_CHARS.min(left);
+        let count = text.chars().count();
+        out.push(AttachmentText {
+            name: info.name.clone(),
+            text: text.chars().take(cap).collect(),
+            truncated: count > cap,
+        });
+        left -= count.min(cap);
+    }
+    out
+}
