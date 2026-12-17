@@ -916,6 +916,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hy-tasks"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hy-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hy-vault"
 version = "0.1.0"
 dependencies = [

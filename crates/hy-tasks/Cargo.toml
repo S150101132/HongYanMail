@@ -1,0 +1,16 @@
+[package]
+name = "hy-tasks"
+description = "任务中心：任务表规则、加密的正式记录、事件与关联、Excel 导入导出。不调 AI、不读邮箱。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+hy-core = { version = "0.1.0", path = "../hy-core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true
