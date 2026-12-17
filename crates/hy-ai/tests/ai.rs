@@ -164,3 +164,78 @@ fn note_keeps_the_last_rounds_and_style_samples() {
     assert!(m[0]["content"].as_str().unwrap_or_default().contains("写作风格样例"));
     assert!(m[1]["content"].as_str().unwrap_or_default().contains("主送：Ali（外部）"));
 }
+
+#[test]
+fn understand_card_is_checked_field_by_field() {
+    use hy_ai::understand::{Context, Project, build_messages as card_messages, parse};
+    let d = doc("<p>请周五前提交防火墙申请</p>");
+    let projects = [
+        Project { name: "NG CRM".into(), role: "own".into(), parent: None },
+        Project { name: "LDAP".into(), role: String::new(), parent: Some("NG CRM".into()) },
+        Project { name: "WFM".into(), role: "watch".into(), parent: None },
+    ];
+    let tasks = [(7, "防火墙申请".to_owned())];
+    let c = Context {
+        me: "王标",
+        today: "2026-12-17",
+        projects: &projects,
+        tasks: &tasks,
+        notes: true,
+        ..Context::default()
+    };
+    let m = card_messages(&d, &c);
+    let user = m[1]["content"].as_str().unwrap_or_default();
+    assert!(user.contains("我负责的项目：NG CRM（系统：LDAP）\n我关注的项目：WFM"));
+    assert!(user.contains("#7 防火墙申请"));
+    assert!(m[0]["content"].as_str().unwrap_or_default().contains("另外整理「资料」"));
+
+    let card = parse(
+        r#"{"kind": "act", "sure": true, "gist": "提交申请", "ask": "提交", "due": "2026-02-30",
+            "facts": [{"project": "NG CRM", "type": "owner", "text": "张三负责"}, {"project": "NG CRM", "type": "date", "text": "周五截止", "replaces": "F9"}],
+            "task": {"id": 7, "why": "同一件事"}, "me": [{"group": "role", "text": "接口人", "replaces": "A1"}, {"group": "x", "text": "y"}],
+            "notes": [{"note": "n1", "add": ["Planning Manager：某某"], "remove": ["旧"]}, {"note": "n2"}]}"#,
+        &[7],
+        &["F1".into()],
+        &["A1".into()],
+        true,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(card.due, "", "no such day");
+    assert_eq!(card.facts.len(), 1, "owner facts go to notes");
+    assert_eq!(card.facts[0].replaces, None, "F9 is not a known fact");
+    assert_eq!(card.task.as_ref().map(|t| t.id), Some(7));
+    assert_eq!((card.me.len(), card.me[0].replaces.as_str()), (1, "A1"));
+    assert_eq!((card.notes.len(), card.notes[0].note.as_str()), (1, "N1"));
+    let know =
+        parse(r#"{"kind": "know", "ask": "x", "due": "2026-12-18", "task": {"id": "7"}}"#, &[7], &[], &[], false)
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((know.ask.as_str(), know.due.as_str(), know.task), ("", "", None));
+    assert!(parse(r#"{"kind": "maybe"}"#, &[], &[], &[], false).is_err());
+}
+
+#[test]
+fn rules_prefer_keywords_then_exact_senders() {
+    use hy_ai::understand::{Card, apply_rule, new_rule, rule_for};
+    let domain = new_rule("@corp.com", "", "ignore").unwrap_or_else(|e| panic!("{e}"));
+    let exact = new_rule("Ali@Corp.com", "", "know").unwrap_or_else(|e| panic!("{e}"));
+    let keyword = new_rule("", "审批", "act").unwrap_or_else(|e| panic!("{e}"));
+    for bad in [
+        ("", "", "act"),
+        ("a b@x.com", "", "act"),
+        ("x@", "", "act"),
+        ("@x.com", "", "later"),
+        ("", "一二三四五六七八九十一二三四五六七八九十一", "act"),
+    ] {
+        assert_eq!(new_rule(bad.0, bad.1, bad.2).err().map(|e| e.code), Some(ErrorCode::UnderstandInvalid), "{bad:?}");
+    }
+    let rules = vec![domain.clone(), exact.clone(), keyword.clone()];
+    assert_eq!(rule_for(&rules, "ali@corp.com", "周报").map(|r| &r.id), Some(&exact.id));
+    assert_eq!(rule_for(&rules, "ali@corp.com", "请审批").map(|r| &r.id), Some(&keyword.id));
+    assert_eq!(rule_for(&rules, "bob@corp.com", "周报").map(|r| &r.id), Some(&domain.id));
+    assert!(rule_for(&rules, "bob@other.com", "周报").is_none());
+    let card = Card { kind: "act".into(), ask: "做".into(), ..Card::default() };
+    let applied = apply_rule(card.clone(), Some(&domain));
+    assert_eq!((applied.kind.as_str(), applied.ask.as_str(), applied.sure), ("ignore", "", true));
+    let mine = Card { actor: Some("user".into()), ..card };
+    assert_eq!(apply_rule(mine, Some(&domain)).kind, "act");
+}
