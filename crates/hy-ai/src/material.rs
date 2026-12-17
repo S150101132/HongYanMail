@@ -199,3 +199,16 @@ pub fn budget_material(doc: &MessageDocument, date: &str, budget: Budget) -> Str
     }
     format!("{}\n\n正文：\n{}", lines.join("\n"), if text.is_empty() { "（没有正文）" } else { &text })
 }
+
+/// 「关于我」进入提示的唯一方式：接在第一条系统提示后面（文字为空或第一条不是系统提示时不变）。
+pub fn with_profile(mut messages: Vec<serde_json::Value>, text: &str) -> Vec<serde_json::Value> {
+    if text.is_empty() {
+        return messages;
+    }
+    if let Some(first) = messages.first_mut().filter(|m| m["role"] == "system")
+        && let Some(content) = first["content"].as_str()
+    {
+        first["content"] = serde_json::Value::String(format!("{content}\n\n{text}"));
+    }
+    messages
+}
