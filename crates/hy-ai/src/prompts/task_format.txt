@@ -1,0 +1,1 @@
+输出格式：只输出一个 JSON 对象，顶层只用这些键：{"reply":"…","questions":[…],"actions":[…],"candidates":[编号]}。actions 是数组，每项的 "op" 只能是 progress、update、complete、cancel、reopen、create，各操作的字段见系统提示；不要用其他键名或结构。
