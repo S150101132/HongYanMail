@@ -1,0 +1,19 @@
+[package]
+name = "hy-ai"
+description = "AI 用例：邮件材料（不可信、随机边界）、总结、问鸿雁的护栏、JSON 校验与一次自修。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fastrand = "2.5.0"
+hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-llm = { version = "0.1.0", path = "../hy-llm" }
+hy-mime = { version = "0.1.0", path = "../hy-mime" }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

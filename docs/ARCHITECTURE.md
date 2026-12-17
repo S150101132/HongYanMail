@@ -20,11 +20,12 @@
 | --- | --- | --- | --- |
 | 0 | `hy-core` | 领域词表与纯规则：错误码、邮件时间、会话、搜索筛选、AI 同意、地址、领域值类型。无 I/O。 | 已建 |
 | 1 | `hy-protocol` | Coremail 传输（HTTPS、同源、登录页、扩展 JSON）与类型化客户端；推送通道。 | 进行中 |
-| 1 | `hy-mime` | MIME 解析与构建、HTML 清洗（唯一清洗器）、纯文本提取、iCalendar、Office 预览。 | 计划 |
+| 1 | `hy-mime` | MIME 解析与构建、HTML 清洗（唯一清洗器）、纯文本提取（只取看得见的文字）、iCalendar。 | 已建 |
 | 1 | `hy-crypto` | CMS/X.509：S/MIME 加解密与签验、PFX 证书库。只处理字节，不碰 MIME。 | 计划 |
 | 1 | `hy-vault` | 唯一的本机加密存储：DPAPI 密钥 + AES-GCM 行加密 + SQLite；原四套加密库的唯一实现。 | 计划 |
 | 1 | `hy-llm` | OpenAI 兼容 AI 客户端（流式、重试、工具调用、错误码映射）。 | 已建 |
 | 2 | `hy-mail` | 邮件用例：同步与缓存、阅读、写信/发送/发件箱/草稿、规则标签、通讯录、存档。 | 计划 |
+| 2 | `hy-ai` | AI 用例：邮件材料（随机边界、只给名字和域名）、总结、问鸿雁护栏、JSON 校验与一次自修。不读邮箱（ADR-0007）。 | 进行中 |
 | 2 | `hy-tasks` | 任务中心：任务库、DAG、Excel/JSON 往返、周报。 | 计划 |
 | 2 | `hy-memory` | 理解层、工作记忆、关于我、资料库。 | 计划 |
 | 3 | `hy-app` | 应用门面：把 bridge 方法名分派到各用例；结果补文字；线程池语义。替代 5,818 行的 `backend.py`。 | 计划 |
@@ -48,7 +49,7 @@
 | HTTP/TLS 客户端 | `ureq` + native-tls（SChannel） | urllib、自写连接池、push 自写 TLS、netcheck 自写 |
 | 本机加密存储 | `hy-vault`（计划） | cache/tasks/memory/archive 四份复制，丢钥处理不一致 |
 | HTML 清洗 | `hy-mime::sanitize`（计划） | 5 套清洗与可见文本提取 |
-| LLM JSON 提取/引文裁剪 | `hy-llm`（计划） | 6 个 JSON 提取变体、5 处引文裁剪 |
+| LLM JSON 提取/引文裁剪 | `hy-ai::json` | 6 个 JSON 提取变体、5 处引文裁剪 |
 
 ## 4. 删除清单（不迁移）
 

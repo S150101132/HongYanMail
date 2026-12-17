@@ -31,6 +31,10 @@ role = "本机加密存储的唯一实现：DPAPI 保护的密钥、AES-256-GCM 
 layer = 1
 role = "OpenAI 兼容 AI 对话客户端（DeepSeek、Gemini）：重试、流式、工具调用、错误码映射。不碰邮件。"
 
+[crates.hy-ai]
+layer = 2
+role = "AI 用例：邮件材料、总结、问鸿雁护栏、JSON 校验。不读邮箱（应用层把邮件交进来），不碰界面。"
+
 [crates.hy-mail]
 layer = 2
 role = "邮件用例：本机加密缓存、文件夹与共享邮箱、列表、读信、预取、发信与发件箱。组合下层，不认识界面。"

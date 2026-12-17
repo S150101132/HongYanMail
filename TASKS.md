@@ -14,8 +14,8 @@
 | B8 | hy-mime + hy-preview | 解析、清洗、纯文本、iCalendar；附件预览（xlsx/docx/pptx/SVG） | ✓ |
 | B9 | hy-crypto | CMS 解密/加密/签名/验签、PFX | ✓ |
 | B10 | hy-mail | 缓存/列表/阅读、邮件操作、搜索与会话、附件预览、阅读窗格、标签、邀请、规则与自动回复、通讯录 | ✓ |
-| B11 | hy-mail | 写信/发送/发件箱/草稿 | ✱ |
-| B12 | hy-llm + AI 用例 | 客户端、摘要、问鸿雁、理解层 | ○ |
+| B11 | hy-mail | 写信/发送/发件箱/草稿 | ✓ |
+| B12 | hy-llm + hy-ai | 客户端 ✓、材料与总结 ✓、护栏 ✓；理解层、写信辅助、周报、问鸿雁工具 | ✱ |
 | B13 | hy-tasks | 任务中心 | ○ |
 | B14 | hy-app + hy-desktop | bridge 分派 + 宿主，原 web UI 跑起来 | ○ |
 | B15 | hy-mcp | 本机只读 MCP | ○ |
