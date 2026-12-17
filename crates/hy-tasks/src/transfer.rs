@@ -748,8 +748,9 @@ pub fn write_files(folder: &Path, files: &BTreeMap<String, Vec<u8>>) -> AppResul
         for (name, temp) in &staged {
             let target = folder.join(name);
             let before = if target.exists() { Some(fs::read(&target)?) } else { None };
+            // 先记下：就地写入中途失败时，这个文件也要放回去。
+            done.push((target.clone(), before));
             put(temp, &target, &files[*name])?;
-            done.push((target, before));
         }
         Ok(())
     })();

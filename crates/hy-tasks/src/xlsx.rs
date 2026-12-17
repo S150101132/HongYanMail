@@ -231,7 +231,7 @@ fn read_sheet(pkg: &mut Package<'_>, path: &str, text: &str, name: &str, shared:
         }
         let r = match row.attribute("r") {
             Some(v) if !v.is_empty() => v.parse::<u32>().map_err(invalid)?,
-            _ => last_row + 1,
+            _ => last_row.saturating_add(1),
         };
         last_row = r;
         let (mut cells, mut last_col) = (BTreeMap::new(), None::<usize>);
@@ -304,7 +304,7 @@ fn layout(pkg: &mut Package<'_>, path: &str, root: Node<'_, '_>) -> AppResult<La
         let formula = child(dv, "formula1").and_then(|f| f.text()).unwrap_or_default().to_owned();
         out.dv.push(Validation {
             col: sqref_col(dv)?,
-            kind: dv.attribute("type").unwrap_or("list").to_owned(),
+            kind: dv.attribute("type").filter(|t| !t.is_empty()).unwrap_or("list").to_owned(),
             formula,
         });
     }
