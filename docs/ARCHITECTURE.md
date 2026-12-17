@@ -23,7 +23,7 @@
 | 1 | `hy-mime` | MIME 解析与构建、HTML 清洗（唯一清洗器）、纯文本提取、iCalendar、Office 预览。 | 计划 |
 | 1 | `hy-crypto` | CMS/X.509：S/MIME 加解密与签验、PFX 证书库。只处理字节，不碰 MIME。 | 计划 |
 | 1 | `hy-vault` | 唯一的本机加密存储：DPAPI 密钥 + AES-GCM 行加密 + SQLite；原四套加密库的唯一实现。 | 计划 |
-| 1 | `hy-llm` | OpenAI 兼容 AI 客户端（流式、重试、错误码映射）。 | 计划 |
+| 1 | `hy-llm` | OpenAI 兼容 AI 客户端（流式、重试、工具调用、错误码映射）。 | 已建 |
 | 2 | `hy-mail` | 邮件用例：同步与缓存、阅读、写信/发送/发件箱/草稿、规则标签、通讯录、存档。 | 计划 |
 | 2 | `hy-tasks` | 任务中心：任务库、DAG、Excel/JSON 往返、周报。 | 计划 |
 | 2 | `hy-memory` | 理解层、工作记忆、关于我、资料库。 | 计划 |

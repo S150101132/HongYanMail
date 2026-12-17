@@ -27,6 +27,10 @@ role = "S/MIME 的唯一实现：证书规则、CMS 信封解密与生成、签�
 layer = 1
 role = "本机加密存储的唯一实现：DPAPI 保护的密钥、AES-256-GCM 记录、SQLite 库、DPAPI 文件。兼容原数据文件。"
 
+[crates.hy-llm]
+layer = 1
+role = "OpenAI 兼容 AI 对话客户端（DeepSeek、Gemini）：重试、流式、工具调用、错误码映射。不碰邮件。"
+
 [crates.hy-mail]
 layer = 2
 role = "邮件用例：本机加密缓存、文件夹与共享邮箱、列表、读信、预取、发信与发件箱。组合下层，不认识界面。"

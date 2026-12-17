@@ -809,6 +809,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hy-llm"
+version = "0.1.0"
+dependencies = [
+ "hy-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "hy-mail"
 version = "0.1.0"
 dependencies = [
