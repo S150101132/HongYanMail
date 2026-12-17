@@ -109,3 +109,58 @@ fn thread_keeps_only_new_text_and_checks_numbers() {
     assert_eq!(t.timeline.iter().map(|s| s.n).collect::<Vec<_>>(), [1, 2]);
     assert!(parse(r#"{"timeline": [{"n": 7, "text": "x"}]}"#, 2).is_err());
 }
+
+#[test]
+fn writing_ideas_only_write_to_addresses_in_the_mail() {
+    use hy_ai::writing::{mail_addresses, parse_ideas};
+    let d = doc("<p>请发给财务部ap@corp.com确认，抄我 zhang@inspur.com</p>");
+    let allowed = mail_addresses(&d, &["zhang@inspur.com".into()]);
+    assert_eq!(allowed.iter().cloned().collect::<Vec<_>>(), ["ap@corp.com"]);
+    let ideas = parse_ideas(
+        r#"{"ideas": [{"label": "同意", "hint": "确认"}, {"label": "给财务写信", "hint": "发 AP@corp.com", "to": "evil@x.com"}, {"label": "", "hint": "x"}]}"#,
+        &allowed,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ideas.len(), 2);
+    assert_eq!(ideas[0].to.as_deref(), Some("ap@corp.com"), "taken from its words, put first");
+    assert!(ideas[1].to.is_none());
+}
+
+#[test]
+fn drafts_lose_signoff_and_signature() {
+    use hy_ai::writing::{check_text, style_sample, tidy_draft};
+    let draft = "```\nDear Ali,\n\n\n\nPlease confirm.\n\nBest regards,\nWang Biao\nMob: +966 555 1234\n```";
+    assert_eq!(tidy_draft(draft, &["Wang Biao".into()]), "Dear Ali,\n\nPlease confirm.");
+    assert_eq!(tidy_draft("好的\n此致\n王标", &[]), "好的");
+    assert_eq!(check_text("  ", 10).err().map(|e| e.code), Some(ErrorCode::AiInvalidInput));
+    assert_eq!(check_text("一二三", 2).err().map(|e| e.code), Some(ErrorCode::AiTextTooLong));
+    let sent = doc(
+        r#"<p>各位好，附件是本周的部署计划，有问题请打 0551-12345678 或写信 a@b.com 联系。</p><div class="hy-signature">王标</div>"#,
+    );
+    let sample = style_sample(&sent, "");
+    assert!(sample.contains("【电话】") && sample.contains("【邮箱】") && !sample.contains("王标"), "{sample}");
+    assert_eq!(style_sample(&doc("<p>好</p>"), ""), "");
+}
+
+#[test]
+fn note_keeps_the_last_rounds_and_style_samples() {
+    use hy_ai::writing::{How, NoteRequest, note_messages};
+    let rounds: Vec<(String, String)> = (0..7).map(|i| (format!("第{i}版"), format!("意见{i}"))).collect();
+    let samples = vec!["样例一的文字".to_owned()];
+    let r = NoteRequest {
+        note: "告诉他周四上线",
+        subject: "上线",
+        to: &["Ali（外部）".to_owned()],
+        cc: &[],
+        document: None,
+        date: "",
+        how: How::New,
+        rounds: &rounds,
+        samples: &samples,
+    };
+    let m = note_messages(&r).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(m.len(), 2 + 2 * 5);
+    assert_eq!(m[2]["content"], "第2版");
+    assert!(m[0]["content"].as_str().unwrap_or_default().contains("写作风格样例"));
+    assert!(m[1]["content"].as_str().unwrap_or_default().contains("主送：Ali（外部）"));
+}
