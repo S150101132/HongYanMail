@@ -1,75 +1,11 @@
 //! HTML → 纯文本：块级元素换行，表格单元格之间用制表符。
-//! 只取看得见的文字：`hidden` 属性和内联样式隐藏的元素（藏指令给 AI 的常见手法）连同内容一起去掉。
+//! 只取看得见的文字：直接遍历 HTML5 解析树，脚本、样式等元素，以及带 `hidden` 属性或被内联样式隐藏的元素
+//! （藏指令给 AI 的常见手法），不论标签名，连同内容一起去掉。显示与 AI 共用这一个实现。
 
-use ammonia::Builder;
+use html5ever::tendril::TendrilSink;
+use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use regex::Regex;
-use std::collections::HashSet;
 use std::sync::LazyLock;
-
-/// 先用同一个 HTML5 解析器把输入化成只剩结构标签的规范 HTML，再按标签顺序取文字。
-/// 脚本、样式等元素的内容不算正文。
-static STRUCTURE: LazyLock<Builder<'static>> = LazyLock::new(|| {
-    let mut b = Builder::empty();
-    b.tags(HashSet::from([
-        "p",
-        "div",
-        "br",
-        "tr",
-        "td",
-        "th",
-        "li",
-        "blockquote",
-        "table",
-        "tbody",
-        "thead",
-        "tfoot",
-        "span",
-        "font",
-        "a",
-        "b",
-        "i",
-        "u",
-        "s",
-        "em",
-        "strong",
-        "small",
-        "big",
-        "sub",
-        "sup",
-        "center",
-        "section",
-        "article",
-        "header",
-        "footer",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "ul",
-        "ol",
-        "dl",
-        "dt",
-        "dd",
-        "pre",
-        "code",
-        "label",
-        "hr",
-        "img",
-    ]))
-    .generic_attributes(HashSet::from(["style", "hidden"]))
-    .clean_content_tags(HashSet::from([
-        "script", "style", "title", "template", "head", "noscript", "object", "iframe", "svg",
-    ]))
-    .strip_comments(true);
-    b
-});
-
-/// 规范化后的属性总是双引号包着，值里不会有 `"`。
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<(/?)([a-z][a-z0-9]*)((?:\s+[a-z-]+(?:="[^"]*")?)*)\s*/?>|[^<]+"#).unwrap_or_else(|e| panic!("{e}"))
-});
 
 static HIDDEN_CSS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -79,57 +15,117 @@ static HIDDEN_CSS: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap_or_else(|e| panic!("{e}"))
 });
-static HIDDEN_ATTR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?:^|\s)hidden(?:[\s=]|$)"#).unwrap_or_else(|e| panic!("{e}")));
-static STYLE_ATTR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\sstyle="([^"]*)""#).unwrap_or_else(|e| panic!("{e}")));
 
-const VOID: [&str; 3] = ["br", "hr", "img"];
+/// 内容不算正文的元素。
+const SKIP: [&str; 10] =
+    ["script", "style", "head", "title", "template", "noscript", "object", "iframe", "svg", "math"];
+/// 前后换行的块级元素。
+const BLOCK: [&str; 26] = [
+    "p",
+    "div",
+    "li",
+    "blockquote",
+    "table",
+    "ul",
+    "ol",
+    "dl",
+    "dt",
+    "dd",
+    "pre",
+    "hr",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "aside",
+    "nav",
+    "main",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "address",
+];
 
-fn hidden(attrs: &str) -> bool {
-    HIDDEN_ATTR.is_match(attrs) || STYLE_ATTR.captures(attrs).is_some_and(|c| HIDDEN_CSS.is_match(&unescape(&c[1])))
+enum Token {
+    Open(String),
+    Close(String),
+    Text(String),
 }
 
-fn unescape(text: &str) -> String {
-    // 序列化器只会产生这几个实体。
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", "\u{a0}")
-        .replace("&quot;", "\"")
-        .replace("&amp;", "&")
+/// 看得见的元素和文字，按文档顺序。用显式栈，深层嵌套也不会爆栈。
+fn tokens(source: &str) -> Vec<Token> {
+    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(source);
+    let mut out = Vec::new();
+    // (节点, 是否是关闭事件)
+    let mut stack: Vec<(Handle, Option<String>)> = vec![(dom.document.clone(), None)];
+    while let Some((node, close)) = stack.pop() {
+        if let Some(tag) = close {
+            out.push(Token::Close(tag));
+            continue;
+        }
+        match &node.data {
+            NodeData::Text { contents } => out.push(Token::Text(contents.borrow().to_string())),
+            NodeData::Element { name, attrs, .. } => {
+                let tag = name.local.to_string();
+                let attrs = attrs.borrow();
+                let hidden = SKIP.contains(&tag.as_str())
+                    || attrs.iter().any(|a| {
+                        let n = &*a.name.local;
+                        n.eq_ignore_ascii_case("hidden")
+                            || (n.eq_ignore_ascii_case("style") && HIDDEN_CSS.is_match(&a.value))
+                    });
+                if hidden {
+                    continue;
+                }
+                out.push(Token::Open(tag.clone()));
+                stack.push((node.clone(), Some(tag)));
+                for child in node.children.borrow().iter().rev() {
+                    stack.push((child.clone(), None));
+                }
+            }
+            NodeData::Document => {
+                for child in node.children.borrow().iter().rev() {
+                    stack.push((child.clone(), None));
+                }
+            }
+            _ => {} // 注释、文档类型、处理指令。
+        }
+    }
+    out
 }
 
 pub fn html_to_text(source: &str) -> String {
-    let canonical = STRUCTURE.clean(source).to_string();
     let mut chunks: Vec<String> = Vec::new();
     let mut cells: Vec<usize> = Vec::new(); // 每个打开的表格行里已开始的单元格数。
     let mut cell_start: Option<usize> = None; // 当前单元格文字从哪个 chunk 开始。
-    let mut open: Vec<(String, bool)> = Vec::new(); // 打开的元素和它是否隐藏。
-    for token in TOKEN.captures_iter(&canonical) {
-        let concealed = open.iter().any(|(_, h)| *h);
-        let Some(tag) = token.get(2).map(|m| m.as_str()) else {
-            if !concealed {
-                chunks.push(unescape(&token[0]));
+    // 块级元素的换行不叠加（br 例外）。
+    let newline = |chunks: &mut Vec<String>| {
+        if !chunks.iter().rev().find(|c| !c.is_empty()).is_some_and(|c| c.ends_with('\n')) {
+            chunks.push("\n".into());
+        }
+    };
+    for token in tokens(source) {
+        let tag = match token {
+            Token::Text(t) => {
+                chunks.push(t);
+                continue;
             }
-            continue;
+            Token::Close(tag) => {
+                if tag == "tr" && cells.pop().is_some() {
+                    cell_start = None;
+                }
+                // 单元格里的块结束不换行（单元格之间是制表符）。
+                if BLOCK.contains(&tag.as_str()) && cell_start.is_none() {
+                    newline(&mut chunks);
+                }
+                continue;
+            }
+            Token::Open(tag) => tag,
         };
-        let closing = token.get(1).is_some_and(|m| !m.as_str().is_empty());
-        if closing {
-            if let Some(i) = open.iter().rposition(|(t, _)| t == tag) {
-                open.truncate(i);
-            }
-        } else if !VOID.contains(&tag) {
-            open.push((tag.to_owned(), hidden(token.get(3).map_or("", |m| m.as_str()))));
-        }
-        if concealed || open.iter().any(|(_, h)| *h) {
-            continue;
-        }
-        if closing {
-            if tag == "tr" && cells.pop().is_some() {
-                cell_start = None;
-            }
-            continue;
-        }
+        let tag = tag.as_str();
         if tag == "tr" {
             cells.push(0);
             cell_start = None;
@@ -145,9 +141,11 @@ pub fn html_to_text(source: &str) -> String {
         }
         // 单元格里第一个块不换行。
         let leading_block_in_cell =
-            matches!(tag, "p" | "div") && cell_start.is_some_and(|s| chunks[s..].concat().trim().is_empty());
-        if matches!(tag, "p" | "div" | "br" | "tr" | "li" | "blockquote") && !leading_block_in_cell {
+            BLOCK.contains(&tag) && cell_start.is_some_and(|s| chunks[s..].concat().trim().is_empty());
+        if tag == "br" {
             chunks.push("\n".into());
+        } else if tag == "tr" || (BLOCK.contains(&tag) && !leading_block_in_cell) {
+            newline(&mut chunks);
         }
     }
     chunks.concat().trim().to_owned()
@@ -177,6 +175,12 @@ mod tests {
             r#"<div style="max-height:0;overflow:hidden">高</div><div style="line-height:0">行</div>"#,
             r#"<p style="opacity:0.0">透</p><p style="color:red">红</p><span><b>粗</b></span>"#
         );
-        assert_eq!(html_to_text(html), "见面\n小\n行\n红粗");
+        assert_eq!(html_to_text(html), "见面\n小\n行\n红\n粗");
+        // 任何标签都看隐藏属性；样式里的 hidden 关键字不是隐藏属性。
+        assert_eq!(html_to_text(r#"<p>a</p><aside style="display:none">x</aside><x-hide hidden>y</x-hide>"#), "a");
+        assert_eq!(html_to_text(r#"<div style="overflow: hidden !important"><p>付款 5 元</p></div>"#), "付款 5 元");
+        assert_eq!(html_to_text("<h2>一</h2><h2>二</h2><!-- c -->"), "一\n二");
+        let deep = "<div>".repeat(20000) + "深" + &"</div>".repeat(20000);
+        assert_eq!(html_to_text(&deep), "深");
     }
 }

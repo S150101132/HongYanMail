@@ -35,8 +35,13 @@ impl UreqHttp {
             .tls_config(tls)
             .https_only(true)
             .max_redirects(0)
+            .max_redirects_will_error(false) // 3xx 作为响应返回（映射为 AI_NOT_FOUND），不跟随。
             .http_status_as_error(false)
-            .timeout_global(Some(timeout))
+            // 分阶段计时：流式回答可以很长，不能用总时长掐断。
+            .timeout_connect(Some(timeout))
+            .timeout_send_request(Some(timeout))
+            .timeout_recv_response(Some(timeout))
+            .timeout_recv_body(Some(timeout * 10))
             .build()
             .new_agent();
         Self { agent }

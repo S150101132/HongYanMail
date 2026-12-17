@@ -26,29 +26,63 @@ fn take(text: &str, n: usize) -> (String, bool) {
     }
 }
 
-/// 正文纯文本，引用的更早邮件缩短。→（文字，是否截断）
+/// 正文各部分的长度上限（字符）：新写的部分、引用的更早邮件、总长。
+#[derive(Clone, Copy, Debug)]
+pub struct Budget {
+    pub new: Option<usize>,
+    pub quote: usize,
+    pub total: Option<usize>,
+}
+
+/// 「总结这封」：正文 12000 字，其中引用 6000。
+pub const SUMMARY_BUDGET: Budget = Budget { new: None, quote: QUOTE_CHARS, total: Some(BODY_CHARS) };
+/// 理解卡片：新写的 3000 字，引用只留 800。
+pub const CARD_BUDGET: Budget = Budget { new: Some(3000), quote: 800, total: None };
+
+/// 正文纯文本（只取看得见的文字），按预算缩短。→（文字，是否截断）
 pub fn mail_text(doc: &MessageDocument) -> (String, bool) {
+    budget_text(doc, SUMMARY_BUDGET)
+}
+
+pub fn budget_text(doc: &MessageDocument, budget: Budget) -> (String, bool) {
     let raw = match &doc.html {
         Some(h) if !h.is_empty() => hy_mime::html_to_text(h),
         _ => doc.text.clone(),
     };
-    let mut text = hy_core::text::tidy(&raw);
+    let text = hy_core::text::tidy(&raw);
+    let (new, earlier) = match QUOTE.find(&text).filter(|m| m.start() > 0) {
+        Some(m) => (text[..m.start()].trim_end().to_owned(), text[m.start()..].to_owned()),
+        None => (text, String::new()),
+    };
     let mut truncated = false;
-    if let Some(m) = QUOTE.find(&text).filter(|m| m.start() > 0) {
-        let body = text[..m.start()].trim_end().to_owned();
-        let (mut earlier, cut) = take(&text[m.start()..], QUOTE_CHARS);
+    let mut out = match budget.new {
+        Some(cap) => {
+            let (mut short, cut) = take(&new, cap);
+            if cut {
+                short.push_str("\n……（后面的内容已省略）");
+                truncated = true;
+            }
+            short
+        }
+        None => new,
+    };
+    if !earlier.is_empty() {
+        let (mut short, cut) = take(&earlier, budget.quote);
         if cut {
-            earlier.push_str("\n……（更早的引用内容已省略）");
+            short.push_str("\n……（更早的引用内容已省略）");
             truncated = true;
         }
-        text = format!("{body}\n\n{earlier}");
+        out = format!("{out}\n\n{short}");
     }
-    let (mut short, cut) = take(&text, BODY_CHARS);
-    if cut {
-        short.push_str("\n……（邮件过长，后面的内容已省略）");
-        truncated = true;
+    if let Some(cap) = budget.total {
+        let (mut short, cut) = take(&out, cap);
+        if cut {
+            short.push_str("\n……（邮件过长，后面的内容已省略）");
+            truncated = true;
+        }
+        out = short;
     }
-    (short, truncated)
+    (out, truncated)
 }
 
 /// 「张三（inspur.com）」：显示名和地址的域名，不给完整地址。
@@ -57,7 +91,9 @@ pub fn who(value: &str, limit: usize) -> String {
         .into_iter()
         .filter_map(|m| {
             let domain = m.address.rsplit_once('@').map(|(_, d)| d.to_owned()).unwrap_or_default();
-            let name = m.name.trim().trim_matches('"').to_owned();
+            // 显示名本身是地址（"a@b.com" <a@b.com>）时只留 @ 前面的部分。
+            let name = m.name.trim().trim_matches('"');
+            let name = name.split('@').next().unwrap_or_default().trim().to_owned();
             let name = if name.is_empty() { m.address.split('@').next().unwrap_or_default().to_owned() } else { name };
             match (name.is_empty(), domain.is_empty()) {
                 (true, true) => None,
@@ -106,7 +142,11 @@ pub struct Marks {
 
 impl Marks {
     pub fn new() -> Self {
-        let token: String = (0..6).map(|_| format!("{:02x}", fastrand::u8(..))).collect();
+        // 系统随机种子的 SipHash（每个 RandomState 的密钥都来自操作系统），不用可预测的伪随机。
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(fastrand::u64(..));
+        let token = format!("{:012x}", h.finish() & 0xffff_ffff_ffff);
         Self { open: format!("<<<MAIL-{token}>>>"), close: format!("<<<END-{token}>>>") }
     }
 
@@ -136,8 +176,12 @@ pub fn attachments_material(texts: &[AttachmentText<'_>]) -> String {
 
 /// 主题、人（名字和域名）、时间、附件名、正文。
 pub fn mail_material(doc: &MessageDocument, date: &str) -> String {
+    budget_material(doc, date, SUMMARY_BUDGET)
+}
+
+pub fn budget_material(doc: &MessageDocument, date: &str, budget: Budget) -> String {
     let h = |k: &str| header(&doc.headers, k);
-    let (text, _) = mail_text(doc);
+    let (text, _) = budget_text(doc, budget);
     let mut lines = vec![format!("主题：{}", h("subject")), format!("发件人：{}", who(&h("from"), 1))];
     if !h("to").is_empty() {
         lines.push(format!("收件人：{}", who(&h("to"), 10)));

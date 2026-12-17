@@ -50,6 +50,8 @@ fn msgs() -> Vec<Value> {
 fn settings_are_checked() {
     assert!(hy_llm::check_base_url("http://api.deepseek.com").is_err());
     assert!(hy_llm::check_base_url("https://u:p@api.x.com").is_err());
+    assert!(hy_llm::check_base_url("https://@api.x.com").is_err());
+    assert!(hy_llm::check_base_url("https://api.x\t.com").is_err());
     assert!(hy_llm::check_base_url("https://api.x.com/?a=1").is_err());
     assert_eq!(hy_llm::check_base_url(" https://api.x.com/v1/ ").ok().as_deref(), Some("https://api.x.com/v1"));
     assert!(hy_llm::check_model("bad model").is_err());

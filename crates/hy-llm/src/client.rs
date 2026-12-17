@@ -35,6 +35,11 @@ fn invalid_settings() -> AppError {
 /// 服务地址：https、有主机名、不带查询/片段/用户信息；去掉结尾斜杠。
 pub fn check_base_url(value: &str) -> AppResult<String> {
     let value = value.trim().trim_end_matches('/');
+    // 解析器会悄悄去掉控制字符；地址里的 @ 一律不收（原版看整个 netloc）。
+    let authority = value.split_once("://").map_or(value, |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    if value.bytes().any(|b| b <= 0x20 || b == 0x7f) || authority.contains('@') {
+        return Err(invalid_settings());
+    }
     let url = url::Url::parse(value).map_err(|_| invalid_settings())?;
     if url.scheme() != "https"
         || url.host_str().is_none_or(str::is_empty)
@@ -118,9 +123,9 @@ fn http_code(status: u16, body: &mut dyn Read) -> ErrorCode {
         429 => ErrorCode::AiRateLimited,
         500.. => ErrorCode::AiUnavailable,
         400 | 413 | 422 => {
-            let mut text = String::new();
-            let _ = body.take(65536).read_to_string(&mut text);
-            let text = text.to_lowercase();
+            let mut raw = Vec::new();
+            let _ = body.take(65536).read_to_end(&mut raw);
+            let text = String::from_utf8_lossy(&raw).to_lowercase();
             if text.contains("api key") || text.contains("api_key") {
                 ErrorCode::AiAuthFailed
             } else if status == 413 || text.contains("context") || text.contains("too long") {
@@ -397,7 +402,9 @@ impl ChatClient {
                 Some(Value::String(s)) => s.as_str(),
                 Some(_) => return Err(bad()),
             };
-            if let Some(t) = value.get("usage").and_then(|u| u.get("total_tokens")).and_then(Value::as_u64) {
+            if let Some(t) =
+                value.get("usage").and_then(|u| u.get("total_tokens")).and_then(Value::as_u64).filter(|t| *t > 0)
+            {
                 tokens = t;
             }
             if !delta.is_empty() {
