@@ -239,3 +239,77 @@ fn rules_prefer_keywords_then_exact_senders() {
     let mine = Card { actor: Some("user".into()), ..card };
     assert_eq!(apply_rule(mine, Some(&domain)).kind, "act");
 }
+
+// 下面三个用例照搬原系统 tests/test_ai_v10.py，核对行为一致。
+fn today() -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(2026, 10, 20).unwrap_or_default()
+}
+
+#[test]
+fn precheck_past_dates_only_in_future_phrases() {
+    use hy_ai::precheck::past_dates;
+    let found = past_dates("请在10月15日前提交；10月15日已经开过会。会议定于2026-10-25。", today());
+    assert_eq!(found.iter().map(|i| i.quote.as_str()).collect::<Vec<_>>(), ["10月15日"]);
+    assert!(past_dates("我们计划 1月5日 上线", today()).is_empty(), "long ago: probably next year");
+    assert_eq!(past_dates("截止 2026年10月19日", today())[0].kind, "date");
+    assert!(past_dates("请在2月30日前", today()).is_empty());
+}
+
+#[test]
+fn precheck_greeting() {
+    use hy_ai::precheck::{greeting, greeting_name};
+    let to = [("李四".to_owned(), "ls@inspur.com".to_owned())];
+    assert_eq!(greeting_name("张总，你好：\n正文"), "张");
+    assert_eq!(greeting_name("王彪："), "王彪");
+    assert_eq!(greeting_name("Dear Tom,"), "Tom");
+    for line in [
+        "好的！",
+        "收到，谢谢",
+        "你好，",
+        "各位领导：",
+        "Hi all,",
+        "这是一段很长很长很长很长很长很长很长很长的正文开头，不是称呼",
+    ] {
+        assert_eq!(greeting_name(line), "", "{line}");
+    }
+    assert_eq!(greeting("张总，你好：", &to)[0].kind, "greeting");
+    assert!(greeting("李工，你好：", &to).is_empty());
+    assert!(greeting("张总，你好：", &[(String::new(), "zhang@x.com".into())]).is_empty(), "no Chinese name: unknown");
+    assert!(greeting("Dear Tom,", &[(String::new(), "tom.smith@x.com".into())]).is_empty());
+    assert!(!greeting("Dear Tom,", &[("Jerry".into(), "jerry@x.com".into())]).is_empty());
+}
+
+#[test]
+fn precheck_outside_addresses() {
+    let text = "请联系 a@partner.com 或 me@inspur.com，抄送 b@partner.com。";
+    let found = hy_ai::precheck::check(text, &[], &["b@partner.com".into()], &["inspur.com".into()], today());
+    assert_eq!(found.iter().map(|i| i.quote.as_str()).collect::<Vec<_>>(), ["a@partner.com"]);
+}
+
+#[test]
+fn weekly_briefs_map_back_to_known_projects() {
+    use hy_ai::weekly::{WeekFact, WeekGroup, build_messages as week_messages, parse};
+    let fact = |p: &str, state: &str| WeekFact {
+        project: p.into(),
+        kind: "status".into(),
+        text: "UAT 完成".into(),
+        date: "12-15".into(),
+        state: state.into(),
+        was: "UAT 进行中".into(),
+    };
+    let groups = [WeekGroup { project: "NG CRM".into(), facts: vec![fact("LDAP", "current"), fact("NG CRM", "old")] }];
+    let m = week_messages(&groups, "12-15", "12-21");
+    let user = m[1]["content"].as_str().unwrap_or_default();
+    assert!(user.contains(
+        "项目：NG CRM（本周 2 条，下面是其中最新的 1 条）\n- 12-15 进展：[LDAP] UAT 完成（之前：UAT 进行中）"
+    ));
+    let projects = ["NG CRM".to_owned()];
+    let out = parse(
+        r#"{"projects": [{"project": " ng crm ", "brief": "上线准备", "points": "UAT 完成"}, {"project": "NG CRM", "brief": "dup"}, {"project": "其他", "brief": "x"}]}"#,
+        &projects,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.len(), 1);
+    assert_eq!(out["NG CRM"].brief, "上线准备");
+    assert_eq!(out["NG CRM"].points, ["UAT 完成"]);
+}

@@ -6,7 +6,9 @@
 pub mod guard;
 pub mod json;
 pub mod material;
+pub mod precheck;
 pub mod summary;
 pub mod thread;
 pub mod understand;
+pub mod weekly;
 pub mod writing;

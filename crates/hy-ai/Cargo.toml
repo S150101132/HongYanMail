@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
 fastrand = "2.5.0"
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-mime = { version = "0.1.0", path = "../hy-mime" }
