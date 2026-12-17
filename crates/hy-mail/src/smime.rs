@@ -11,7 +11,7 @@ use hy_crypto::{CertificateInfo, SigningIdentity};
 use hy_mime::outgoing::{Content, Envelope, Part, base64_lines, inner_entity, outer_headers, write_headers};
 
 fn random_hex(bytes: usize) -> String {
-    (0..bytes).map(|_| format!("{:02x}", fastrand::u8(..))).collect()
+    hy_core::id::random_hex(bytes)
 }
 
 fn content(draft: &Draft) -> Content<'_> {

@@ -53,3 +53,7 @@ role = "开发工具：架构检查。不被任何 crate 依赖。"
 allowed = [
     "crates/hy-vault/src/dpapi.rs", # Win32 DPAPI 调用
 ]
+
+[crates.hy-memory]
+layer = 2
+role = "工作记忆：「关于我」、工作事实、资料库与它们的加密库。纯规则与存储，不调 AI、不读邮箱。"

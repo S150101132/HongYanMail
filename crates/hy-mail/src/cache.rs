@@ -13,7 +13,6 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 正文缓存上限；超出后按最近使用时间删到八成。
 pub const BODY_BUDGET: i64 = 300 * 1024 * 1024;
@@ -109,7 +108,7 @@ fn schedule_ms(iso: &str) -> Option<i64> {
 }
 
 fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+    hy_core::id::unix_now()
 }
 
 #[derive(Default)]

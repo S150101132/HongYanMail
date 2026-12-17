@@ -793,6 +793,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "fastrand",
  "regex",
  "serde",
  "serde_json",
@@ -841,7 +842,6 @@ dependencies = [
  "base64 0.23.1",
  "charset",
  "chrono",
- "fastrand",
  "hy-core",
  "hy-crypto",
  "hy-mime",
@@ -853,6 +853,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "hy-memory"
+version = "0.1.0"
+dependencies = [
+ "hy-core",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -116,10 +116,7 @@ impl Mail {
             return Err(ErrorCode::GroupLimit.into());
         }
         let group = Group {
-            id: index.map_or_else(
-                || (0..16).map(|_| format!("{:02x}", fastrand::u8(..))).collect(),
-                |i| stored_groups[i].id.clone(),
-            ),
+            id: index.map_or_else(|| hy_core::id::random_hex(16), |i| stored_groups[i].id.clone()),
             name: name.to_owned(),
             members,
             modified: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),

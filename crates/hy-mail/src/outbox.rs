@@ -103,7 +103,7 @@ impl std::fmt::Debug for Outbox {
 }
 
 fn new_id() -> String {
-    (0..16).map(|_| format!("{:02x}", fastrand::u8(..))).collect()
+    hy_core::id::random_hex(16)
 }
 
 fn persist_failed(code: ErrorCode) -> AppError {
