@@ -176,3 +176,18 @@ fn delivery_status_and_recall_use_the_servers_codes() {
     assert_eq!(recall.recalled, 1);
     assert!(!recall.rows[1].recalled);
 }
+
+#[test]
+fn a_draft_removed_during_flush_is_not_sent() {
+    let scratch = Scratch::new("sending-flush-remove");
+    let (sending, net, _) = setup(&scratch);
+    net.offline.store(true, Ordering::SeqCst);
+    assert_eq!(ok(sending.send(draft("f1"), 0, false)).state, "Queued");
+    assert_eq!(ok(sending.send(draft("f2"), 0, false)).state, "Queued");
+    net.offline.store(false, Ordering::SeqCst);
+    ok(sending.remove_queued("f2"));
+    let sent = ok(sending.flush());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].local_id, "f1");
+    assert!(ok(sending.view()).queued.is_empty());
+}

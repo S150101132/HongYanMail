@@ -189,7 +189,8 @@ impl Outbox {
             return self.load(&id);
         }
         // 这份草稿有一次结果不确定的发送：用户核对（标记已核对）之前，任何版本都不再提交。
-        if let Some(unsure) = self.review_jobs().into_iter().find(|j| j.draft.local_id == draft.local_id) {
+        // 锁在手里，没有提交在进行：停在“提交中”的记录（最后一次落盘失败）也算不确定。
+        if let Some(unsure) = self.unsure(true).into_iter().find(|j| j.draft.local_id == draft.local_id) {
             return Ok(unsure);
         }
         let mut job = SendJob {
@@ -263,7 +264,14 @@ impl Outbox {
 
     /// 结果不确定、等用户去“已发送”核对的记录（只读，不改别的线程可能正在提交的记录）。
     pub fn review_jobs(&self) -> Vec<SendJob> {
-        let mut jobs: Vec<SendJob> = self.jobs().into_iter().filter(|j| UNSURE.contains(&j.state.as_str())).collect();
+        // 没有发送在进行时，“提交中”的记录就是卡住的（落盘失败），也要用户核对。
+        let idle = self.sending.try_lock().is_ok();
+        self.unsure(idle)
+    }
+
+    fn unsure(&self, stuck_submitting: bool) -> Vec<SendJob> {
+        let unsure = |s: &str| UNSURE.contains(&s) || (stuck_submitting && s == "Submitting");
+        let mut jobs: Vec<SendJob> = self.jobs().into_iter().filter(|j| unsure(&j.state)).collect();
         jobs.sort_by(|a, b| a.submitted_at.cmp(&b.submitted_at));
         jobs
     }
@@ -272,7 +280,7 @@ impl Outbox {
     pub fn dismiss(&self, local_id: &str) -> AppResult<()> {
         let _sending = lock(&self.sending);
         let mut job = self.load(local_id)?;
-        if !UNSURE.contains(&job.state.as_str()) {
+        if !UNSURE.contains(&job.state.as_str()) && job.state != "Submitting" {
             return Err(ErrorCode::InvalidMailAction.into());
         }
         job.state = "Reviewed".into();

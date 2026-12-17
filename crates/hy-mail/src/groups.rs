@@ -18,14 +18,18 @@ pub struct Member {
     pub name: String,
     pub email: String,
     /// "to" 或 "cc"
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub field: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub name: String,
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub members: Vec<Member>,
+    #[serde(default, deserialize_with = "crate::draft::null_default")]
     pub modified: String,
 }
 

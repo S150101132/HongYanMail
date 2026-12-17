@@ -123,11 +123,11 @@ pub fn encode_word(value: &str) -> String {
 
 /// 一个地址：有名字时 `名字 <地址>`（名字按需编码，ASCII 名字加引号）。
 pub fn format_address(name: &str, address: &str) -> String {
-    let name = name.replace(['"', '\\', '\r', '\n'], "");
+    let name: String = name.chars().filter(|c| !c.is_control() && !matches!(c, '"' | '\\')).collect();
     let name = name.trim();
     if name.is_empty() {
         address.to_owned()
-    } else if name.is_ascii() {
+    } else if printable(name) {
         format!("\"{name}\" <{address}>")
     } else {
         format!("{} <{address}>", encode_word(name))
@@ -291,7 +291,8 @@ impl Part {
 pub fn write_headers(out: &mut Vec<u8>, headers: &[(String, String)]) {
     for (name, value) in headers {
         // 只保留本模块写出的折行（CRLF 后跟空格）；其他裸 CR/LF 一律换成空格，不能开出新头部。
-        let value = value.replace("\r\n ", "\u{0}").replace(['\r', '\n'], " ").replace('\u{0}', "\r\n ");
+        let value: Vec<String> = value.split("\r\n ").map(|seg| seg.replace(['\r', '\n'], " ")).collect();
+        let value = value.join("\r\n ");
         let name: String = name.chars().filter(|c| c.is_ascii_graphic() && *c != ':').collect();
         let line = format!("{name}: {value}");
         let mut written = 0;

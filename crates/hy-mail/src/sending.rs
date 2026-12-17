@@ -142,6 +142,12 @@ pub struct Sending {
     pub certificates: Arc<Certificates>,
     pub server: Arc<dyn SentServer>,
     held: Mutex<HashMap<String, Held>>,
+    /// 离线发件箱与“未发出”列表的读改写都在这把锁里。
+    queue_lock: Mutex<()>,
+    /// 一次补发一轮。
+    flushing: Mutex<()>,
+    /// 补发正在提交的草稿：这期间同一草稿不能再发。
+    in_flight: Mutex<std::collections::HashSet<String>>,
 }
 
 impl std::fmt::Debug for Sending {
@@ -178,11 +184,25 @@ impl Sending {
         certificates: Arc<Certificates>,
         server: Arc<dyn SentServer>,
     ) -> Self {
-        Self { mail, drafts, outbox, certificates, server, held: Mutex::new(HashMap::new()) }
+        Self {
+            mail,
+            drafts,
+            outbox,
+            certificates,
+            server,
+            held: Mutex::new(HashMap::new()),
+            queue_lock: Mutex::new(()),
+            flushing: Mutex::new(()),
+            in_flight: Mutex::new(std::collections::HashSet::new()),
+        }
     }
 
     /// 检查、保存、发送。`hold`：撤销发送的等待秒数（定时邮件不等）；`can_sign`：已解锁签名证书。
     pub fn send(&self, mut draft: Draft, hold: u64, can_sign: bool) -> AppResult<Sent> {
+        if lock(&self.in_flight).contains(&draft.local_id) {
+            // 后台补发正在提交这份草稿：结果出来之前不再发第二次。
+            return Err(ErrorCode::SendOutcomeUnknown.into());
+        }
         draft.revision += 1;
         if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
             return Err(ErrorCode::RecipientRequired.into());
@@ -331,6 +351,7 @@ impl Sending {
         for (id, _) in &held {
             self.unqueue(id)?;
         }
+        let _q = lock(&self.queue_lock);
         let mut stored_list = lenient(self.mail.cache.get::<Vec<serde_json::Value>>("unsentHeld").unwrap_or_default());
         stored_list.extend(held.iter().map(|(k, h)| Queued {
             local_id: k.clone(),
@@ -347,6 +368,7 @@ impl Sending {
     }
 
     fn queue(&self, draft: &Draft) -> AppResult<()> {
+        let _q = lock(&self.queue_lock);
         let mut queue: Vec<Queued> = self.queued().into_iter().filter(|q| q.local_id != draft.local_id).collect();
         queue.push(Queued {
             local_id: draft.local_id.clone(),
@@ -357,6 +379,7 @@ impl Sending {
     }
 
     fn unqueue(&self, local_id: &str) -> AppResult<()> {
+        let _q = lock(&self.queue_lock);
         let queue = self.queued();
         if queue.iter().any(|q| q.local_id == local_id) {
             let rest: Vec<Queued> = queue.into_iter().filter(|q| q.local_id != local_id).collect();
@@ -386,6 +409,7 @@ impl Sending {
                 state: "Unreadable".into(),
             }))
             .collect();
+        let _q = lock(&self.queue_lock);
         let abandoned = lenient(self.mail.cache.get::<Vec<serde_json::Value>>("unsentHeld").unwrap_or_default());
         if !abandoned.is_empty() {
             self.mail.cache.set("unsentHeld", &Vec::<Queued>::new()).map_err(stored)?;
@@ -415,16 +439,34 @@ impl Sending {
 
     /// 网络恢复：按先后补发排队的草稿，遇到仍然断网的就停。
     pub fn flush(&self) -> AppResult<Vec<Sent>> {
+        let _f = lock(&self.flushing);
         let mut results = Vec::new();
-        for entry in self.queued() {
-            if lock(&self.held).contains_key(&entry.local_id) {
-                continue;
-            }
-            let Ok(draft) = self.drafts.load(&entry.local_id) else {
-                self.unqueue(&entry.local_id)?; // 草稿已被删除。
+        let mut tried = std::collections::HashSet::new();
+        loop {
+            // 每一封都重新读队列，并在锁里把它取出来：用户刚移除或撤销的不会再被发出。
+            let next = {
+                let _q = lock(&self.queue_lock);
+                let held = lock(&self.held);
+                let queue = self.queued();
+                let Some(entry) =
+                    queue.iter().find(|q| !held.contains_key(&q.local_id) && !tried.contains(&q.local_id)).cloned()
+                else {
+                    break;
+                };
+                let rest: Vec<Queued> = queue.into_iter().filter(|q| q.local_id != entry.local_id).collect();
+                self.mail.cache.set("outbox", &rest).map_err(stored)?;
+                lock(&self.in_flight).insert(entry.local_id.clone());
+                entry.local_id
+            };
+            tried.insert(next.clone());
+            // 草稿已被删除或读不出：不再留在队列里。
+            let Ok(draft) = self.drafts.load(&next) else {
+                lock(&self.in_flight).remove(&next);
                 continue;
             };
-            let result = self.dispatch(&draft)?;
+            let result = self.dispatch(&draft);
+            lock(&self.in_flight).remove(&next);
+            let result = result?;
             let stop = result.state == "Queued";
             results.push(result);
             if stop {
