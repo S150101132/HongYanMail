@@ -180,7 +180,7 @@ pub fn table_messages(tables: &[Value]) -> Vec<Value> {
 
 /// 缓存键：分析内容 + 模型 + 版本。与原系统的键不同（迁移后每张表多问一次，不影响结果）。
 pub fn cache_key(table: &Value, model: &str) -> String {
-    let blob = json!({"t": table, "m": model, "v": VERSION}).to_string();
+    let blob = hy_core::stored::python_json(&json!({"t": table, "m": model, "v": VERSION}));
     Sha256::digest(blob.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 

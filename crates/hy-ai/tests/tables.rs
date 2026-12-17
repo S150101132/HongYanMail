@@ -1,6 +1,6 @@
 //! 照搬原系统 tests/test_ai_tables.py。
 
-use hy_ai::tables::{check_tables, parse_plans, table_material, table_messages};
+use hy_ai::tables::{cache_key, check_tables, parse_plans, table_material, table_messages};
 use serde_json::{Value, json};
 
 fn summary(rows: usize, cols: usize) -> Value {
@@ -79,4 +79,11 @@ fn plan_is_checked() {
     for content in [r#"{"tables": []}"#, "no json", r#"{"tables": "x"}"#] {
         assert!(parse_plans(content, &t).is_err(), "{content}");
     }
+}
+
+#[test]
+fn cache_keys_match_the_original_system_so_its_cached_tables_are_reused() {
+    // Python: cache_key({'headers': ['项目', 'Owner'], 'rows': [['NG', 'Ali']], 'n': 2}, 'gemini')
+    let table = json!({"headers": ["项目", "Owner"], "rows": [["NG", "Ali"]], "n": 2});
+    assert_eq!(cache_key(&table, "gemini"), "68ffd51e8290dde0bd33c7fa8502f172");
 }

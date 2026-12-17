@@ -8,6 +8,7 @@
 use hy_core::{AppError, AppResult, ErrorCode};
 use hy_preview::package::{Package, parse_xml};
 use roxmltree::Node;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
@@ -18,15 +19,28 @@ const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?
 pub const MAX_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_ROWS: usize = 10000;
 
-/// 有序的属性（与原文件里的顺序相同）。
-pub type Attrs = Vec<(String, String)>;
+/// 属性（按名排序写出：输出确定；XML 属性顺序没有含义）。与原系统存下的版式 JSON 同形。
+pub type Attrs = BTreeMap<String, String>;
 
 /// 一个单元格。kind：s 文字、n 数字（原文）、d ISO 日期、b 布尔、e 错误、空串为有样式的空格。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "(String, String, String)", into = "(String, String, String)")]
 pub struct Cell {
     pub kind: String,
     pub value: String,
     pub style: String,
+}
+
+impl From<(String, String, String)> for Cell {
+    fn from((kind, value, style): (String, String, String)) -> Self {
+        Self { kind, value, style }
+    }
+}
+
+impl From<Cell> for (String, String, String) {
+    fn from(c: Cell) -> Self {
+        (c.kind, c.value, c.style)
+    }
 }
 
 impl Cell {
@@ -35,17 +49,21 @@ impl Cell {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     /// 只保留 ht、customHeight。
     pub attrs: Attrs,
     pub cells: BTreeMap<usize, Cell>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Table {
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub name: String,
+    #[serde(rename = "displayName", deserialize_with = "hy_core::stored::null_default")]
     pub display_name: String,
+    #[serde(rename = "ref", deserialize_with = "hy_core::stored::null_default")]
     pub reference: String,
     pub columns: Vec<String>,
     pub filter: bool,
@@ -53,26 +71,29 @@ pub struct Table {
 }
 
 /// 一条条件格式（整列）。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Conditional {
     pub col: String,
     pub rules: Vec<Attrs>,
 }
 
 /// 一条数据验证（整列）。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Validation {
     pub col: String,
+    #[serde(rename = "type")]
     pub kind: String,
     pub formula: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Layout {
     pub cols: Vec<Attrs>,
     /// 只保留 showGridLines、zoomScale。
     pub view: Attrs,
     pub pane: Option<Attrs>,
+    #[serde(rename = "rowHeight", deserialize_with = "hy_core::stored::null_default")]
     pub row_height: String,
     pub cf: Vec<Conditional>,
     pub dv: Vec<Validation>,
@@ -370,8 +391,8 @@ fn worksheet(sheet: &Sheet, table_rid: Option<&str>) -> String {
             .rules
             .iter()
             .map(|rule| {
-                let text = rule.iter().find(|(k, _)| k == "text").map(|(_, v)| v);
-                let contains = rule.iter().any(|(k, v)| k == "type" && v == "containsText");
+                let text = rule.get("text");
+                let contains = rule.get("type").is_some_and(|v| v == "containsText");
                 let formula = match text.filter(|_| contains) {
                     Some(t) => format!("<formula>NOT(ISERROR(SEARCH(\"{}\",{}{first})))</formula>", x(t), cf.col),
                     None => String::new(),

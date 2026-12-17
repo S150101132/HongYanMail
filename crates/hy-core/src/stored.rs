@@ -10,3 +10,53 @@ where
 {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
+
+/// 与原系统 `json.dumps(value, ensure_ascii=False, sort_keys=True)` 相同的文字（键排序，分隔符 `", "` 和 `": "`）。
+/// 用于要与原系统算出同一个哈希的地方（如 AI 表格缓存键）。浮点数按 serde_json 的写法，与 Python 的 repr 可能不同。
+pub fn python_json(value: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let mut out = String::new();
+    fn walk(v: &Value, out: &mut String) {
+        match v {
+            Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    walk(item, out);
+                }
+                out.push(']');
+            }
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                out.push('{');
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&Value::String(k.clone()).to_string());
+                    out.push_str(": ");
+                    walk(&map[k], out);
+                }
+                out.push('}');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    walk(value, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn python_json_matches_the_original_dump() {
+        // Python: json.dumps({'t': {'b': [1, '中\n"'], 'a': None}, 'm': '', 'v': 2}, ensure_ascii=False, sort_keys=True)
+        let v = json!({"t": {"b": [1, "中\n\""], "a": null}, "m": "", "v": 2});
+        assert_eq!(super::python_json(&v), r#"{"m": "", "t": {"a": null, "b": [1, "中\n\""]}, "v": 2}"#);
+    }
+}
