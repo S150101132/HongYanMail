@@ -89,3 +89,23 @@ fn answers_are_normalized_and_repaired_once() {
             .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((s.conclusion.as_str(), repaired, calls), ("ok", true, 2));
 }
+
+#[test]
+fn thread_keeps_only_new_text_and_checks_numbers() {
+    use hy_ai::thread::{ThreadMail, build_messages as thread_messages, own_text, parse, pick, sender};
+    let first = doc("<p>方案见附件</p>");
+    let reply = doc("<p>同意</p><p>&gt; 方案见附件</p><p>From: 张三</p><p>Sent: 周一</p><p>旧内容</p>");
+    assert_eq!(own_text(&reply), "同意");
+    assert_eq!(sender(&first), "张三");
+    let (idx, left) = pick(25);
+    assert_eq!((idx.len(), idx[1], idx[2], left), (20, 1, 7, 5));
+    let mails = [ThreadMail { date: "d1", document: Some(&first) }, ThreadMail { date: "d2", document: None }];
+    let m = thread_messages(&mails, 3);
+    let user = m[1]["content"].as_str().unwrap_or_default();
+    assert!(user.contains("（加密邮件，用户没有同意发送，内容未提供）"));
+    assert!(user.contains("（中间还有 3 封邮件没有提供）"));
+    let t = parse(r#"{"conclusion": "c", "timeline": [{"n": "1", "text": "a"}, {"n": 9, "text": "x"}, {"n": 2.0, "text": "b"}, 5]}"#, 2)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(t.timeline.iter().map(|s| s.n).collect::<Vec<_>>(), [1, 2]);
+    assert!(parse(r#"{"timeline": [{"n": 7, "text": "x"}]}"#, 2).is_err());
+}

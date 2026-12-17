@@ -10,7 +10,7 @@ pub const BODY_CHARS: usize = 12000;
 pub const QUOTE_CHARS: usize = 6000;
 
 /// 回复或转发下面引用的更早邮件从这里开始。
-static QUOTE: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static QUOTE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?im)^\s*(?:-{2,}\s*(?:原始邮件|转发邮件|Original Message|Forwarded message)\s*-{2,}",
         r"|(?:发件人|From)\s*[:：].{0,200}\n\s*(?:发送时间|日期|Sent|Date)\s*[:：])",
@@ -73,7 +73,7 @@ pub fn who(value: &str, limit: usize) -> String {
     out
 }
 
-fn header(headers: &BTreeMap<String, Vec<String>>, key: &str) -> String {
+pub(crate) fn header(headers: &BTreeMap<String, Vec<String>>, key: &str) -> String {
     headers.get(key).map(|v| v.join(", ")).unwrap_or_default()
 }
 
