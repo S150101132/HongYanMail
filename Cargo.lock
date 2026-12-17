@@ -860,9 +860,12 @@ name = "hy-memory"
 version = "0.1.0"
 dependencies = [
  "hy-core",
+ "hy-vault",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

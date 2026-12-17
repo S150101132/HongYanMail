@@ -8,9 +8,13 @@ publish.workspace = true
 
 [dependencies]
 hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
 regex = "1.13.2"
+rusqlite = "0.44"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11"
+
 
 [lints]
 workspace = true

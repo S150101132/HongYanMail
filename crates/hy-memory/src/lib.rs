@@ -5,6 +5,7 @@
 pub mod facts;
 pub mod notes;
 pub mod profile;
+pub mod store;
 
 /// 把空白压成一个空格并去掉首尾（原系统 `re.sub(r'\s+', ' ', v).strip()`）。
 pub(crate) fn clean_text(value: &str) -> String {
