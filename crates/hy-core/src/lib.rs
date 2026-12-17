@@ -12,6 +12,7 @@ pub mod id;
 pub mod mail_time;
 pub mod model;
 pub mod names;
+pub mod project;
 pub mod search;
 pub mod text;
 

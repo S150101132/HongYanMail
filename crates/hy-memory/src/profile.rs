@@ -4,6 +4,7 @@
 //! 存在工作记忆库的 kv `profile`。AI 从不自己改：它的提议先等着（pending），用户点「记住」才生效；
 //! 被替换的那条留作过去（past），从不删除。每组有自己的用途说明和长度上限，长的那组单独截。
 
+use hy_core::project::Project;
 use hy_core::{AppError, AppResult, ErrorCode};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -302,15 +303,6 @@ pub fn cut(items: &[Entry], numbered: bool) -> Vec<(&'static str, Vec<String>, u
             (key, lines, left)
         })
         .collect()
-}
-
-/// 项目清单里的一项（给不自己列项目的调用用）。
-#[derive(Clone, Debug, Default)]
-pub struct Project {
-    pub name: String,
-    /// own（我负责）/ watch（我关注）。
-    pub role: String,
-    pub parent: String,
 }
 
 /// 加到 AI 调用系统提示后面的文字；没有可说的时为空。只发当前条目：在等的从不发出。

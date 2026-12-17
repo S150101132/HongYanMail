@@ -42,13 +42,7 @@ const PROMPT: &str = include_str!("prompts/understand.txt");
 const NOTES_RULES: &str = include_str!("prompts/notes_rules.txt");
 const NOTES_ONLY: &str = include_str!("prompts/notes_only.txt");
 
-/// 已知项目。role：own（我负责）或 watch（我关注）；parent：系统所属的项目。
-#[derive(Clone, Debug, Default)]
-pub struct Project {
-    pub name: String,
-    pub role: String,
-    pub parent: Option<String>,
-}
+pub use hy_core::project::Project;
 
 /// 理解一封邮件需要的上下文（由应用层准备）。
 #[derive(Clone, Debug, Default)]
@@ -78,16 +72,10 @@ fn known_projects(items: &[Project], clean: &dyn Fn(&str) -> String) -> String {
     let named = |role: &str| -> String {
         items
             .iter()
-            .filter(|p| {
-                p.parent.as_deref().is_none_or(str::is_empty)
-                    && (p.role == role || (role == "own" && p.role.is_empty()))
-            })
+            .filter(|p| p.parent.is_empty() && (p.role == role || (role == "own" && p.role.is_empty())))
             .map(|p| {
-                let systems: Vec<String> = items
-                    .iter()
-                    .filter(|x| x.parent.as_deref() == Some(p.name.as_str()))
-                    .map(|x| clean(&x.name))
-                    .collect();
+                let systems: Vec<String> =
+                    items.iter().filter(|x| x.parent == p.name).map(|x| clean(&x.name)).collect();
                 let tail =
                     if systems.is_empty() { String::new() } else { format!("（系统：{}）", systems.join("、")) };
                 format!("{}{tail}", clean(&p.name))

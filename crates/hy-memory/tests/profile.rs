@@ -1,7 +1,8 @@
 //! 照搬原系统 tests/test_about_me.py 的 ProfileTest / PendingTest。
 
 use hy_core::ErrorCode;
-use hy_memory::profile::{self, CURRENT, Entry, Idea, Project};
+use hy_core::project::Project;
+use hy_memory::profile::{self, CURRENT, Entry, Idea};
 use serde_json::json;
 
 fn e(group: &str, text: &str, by: &str, src: &str, email: &str) -> Entry {
@@ -13,7 +14,7 @@ fn idea(group: &str, text: &str, replaces: &str) -> Idea {
 }
 
 fn proj(name: &str, role: &str, parent: &str) -> Project {
-    Project { name: name.into(), role: role.into(), parent: parent.into() }
+    Project::new(name, role, parent)
 }
 
 #[test]

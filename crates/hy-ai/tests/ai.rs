@@ -169,11 +169,8 @@ fn note_keeps_the_last_rounds_and_style_samples() {
 fn understand_card_is_checked_field_by_field() {
     use hy_ai::understand::{Context, Project, build_messages as card_messages, parse};
     let d = doc("<p>请周五前提交防火墙申请</p>");
-    let projects = [
-        Project { name: "NG CRM".into(), role: "own".into(), parent: None },
-        Project { name: "LDAP".into(), role: String::new(), parent: Some("NG CRM".into()) },
-        Project { name: "WFM".into(), role: "watch".into(), parent: None },
-    ];
+    let projects =
+        [Project::new("NG CRM", "own", ""), Project::new("LDAP", "", "NG CRM"), Project::new("WFM", "watch", "")];
     let tasks = [(7, "防火墙申请".to_owned())];
     let c = Context {
         me: "王标",
