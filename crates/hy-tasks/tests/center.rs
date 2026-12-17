@@ -204,3 +204,70 @@ fn an_open_excel_file_holds_the_export_but_the_change_is_saved() {
     std::fs::remove_file(s.folder.join(format!("~${OPEN_FILE}"))).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(s.center.export("")["state"], "ok");
 }
+
+#[test]
+fn undo_takes_back_a_mistaken_update_from_mail_and_unlinks_the_mail() {
+    let s = setup("undo");
+    s.live();
+    let mail = fields(json!({"mid": "m9", "subject": "别的项目", "date": "2026-10-19 09:00"}));
+    let ctx = Ctx { actor: "ai".into(), mails: vec![mail], ..Ctx::default() };
+    ok(s.center.progress(&ctx, 330, s.rev(330), "其实属于别的任务", "", true, &fields(json!({"next": "错的下一步"}))));
+    assert_eq!(ok(s.center.store.links(Some(330))).len(), 1);
+    let seq = ok(s.center.undoable(330)).last().copied().unwrap_or_else(|| panic!("nothing to undo"));
+    ok(s.center.undo(seq));
+    let t = s.task(330);
+    assert_eq!((t.next.as_str(), t.latest.as_str()), ("", " 前后有空格 "));
+    assert!(
+        t.history.contains("其实属于别的任务")
+            && t.history.ends_with("撤销记录进展：其实属于别的任务（邮件：别的项目，10-19）"),
+        "{}",
+        t.history
+    );
+    assert!(ok(s.center.store.links(Some(330))).is_empty());
+    assert!(!ok(s.center.undoable(330)).contains(&seq), "an undone change cannot be undone twice");
+    assert_eq!(s.center.undo(seq).err().map(|e| e.code), Some(ErrorCode::TaskUndoUnavailable));
+}
+
+#[test]
+fn a_plan_previews_without_writing_then_runs_new_tasks_first() {
+    let s = setup("plan");
+    s.live();
+    let plan = ok(hy_tasks::actions::check_actions(&json!([
+        {"op": "progress", "id": 333, "text": "拆出 #N1 跟进", "fields": {"blockers": "依赖 #N1"}},
+        {"op": "create", "ref": "N1", "fields": {"content": "子任务", "system": "CRM"}},
+        {"op": "complete", "id": 999}
+    ])));
+    let before = s.center.store.tasks();
+    let preview = ok(s.center.preview(&plan));
+    assert_eq!(s.center.store.tasks(), before, "a preview writes nothing");
+    assert_eq!((preview[1]["id"].as_i64(), preview[2]["error"].as_str()), (Some(334), Some("TASK_NOT_FOUND")));
+    assert!(preview[0]["changes"]["blockers"][1].as_str().is_some_and(|b| b == "依赖 #334"), "{}", preview[0]);
+    let result = ok(s.center.run_plan(&plan, "把 333 拆一个子任务"));
+    assert_eq!(
+        (result["done"].as_array().map(Vec::len), result["failed"][0]["code"].as_str()),
+        (Some(2), Some("TASK_NOT_FOUND"))
+    );
+    let t = s.task(333);
+    assert!(t.history.ends_with("拆出 #334 跟进") && t.blockers == "依赖 #334");
+    let events = ok(s.center.store.events(Some(333), None));
+    assert_eq!(
+        events.last().map(|e| (e.2["actor"].clone(), e.2["basis"].clone())),
+        Some((json!("ai"), json!("把 333 拆一个子任务")))
+    );
+}
+
+#[test]
+fn an_ai_suggestion_waits_for_review_and_runs_when_accepted() {
+    let s = setup("suggest");
+    s.live();
+    let action =
+        ok(hy_tasks::actions::check_actions(&json!([{"op": "update", "id": 333, "fields": {"next": "约会议"}}])))
+            .remove(0);
+    let preview = ok(s.center.preview(std::slice::from_ref(&action))).remove(0);
+    ok(s.center.suggest(&action, &preview, "邮件里说要开会", ""));
+    assert_eq!(s.task(333).next, "", "nothing changes before it is accepted");
+    let seq = ok(s.center.store.events(Some(333), Some("pending"))).last().map(|e| e.0).unwrap_or_default();
+    ok(s.center.review(seq, true));
+    assert_eq!(s.task(333).next, "约会议");
+    assert_eq!(ok(s.center.store.pending_count()), 0);
+}

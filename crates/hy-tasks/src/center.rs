@@ -4,7 +4,7 @@
 //! 模式：off（没导入）、trial（演练：导出到本机的 export-trial，任务文件夹只读）、live（正式：鸿雁是唯一写入方，导出到任务文件夹）。
 //! 原系统用线程局部变量传「谁在操作、是否只预览」，这里显式传 `Ctx`。
 
-use crate::actions::source_note;
+use crate::actions::{Action, source_note};
 use crate::plan;
 use crate::rules::{self, CANCELED, COLUMNS, DONE, OPEN_STATUSES, OWNER_DEFAULT, Task};
 use crate::store::{Commit, TaskStore};
@@ -16,6 +16,10 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+static LINE_DATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[：:\s]*").unwrap_or_else(|_| unreachable!())
+});
 
 pub type Clock = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 
@@ -807,6 +811,308 @@ impl TaskCenter {
             let _ = std::fs::remove_file(old.with_extension("key"));
         }
     }
+}
+
+// 撤销、审核、计划 ------------------------------------------------------------
+
+const KIND_TEXT: [(&str, &str); 6] = [
+    ("edited", "编辑"),
+    ("progress", "记录进展"),
+    ("completed", "标记完成"),
+    ("canceled", "取消任务"),
+    ("reopened", "重新打开"),
+    ("external", "Excel 外部修改"),
+];
+
+fn kind_text(kind: &str) -> &'static str {
+    KIND_TEXT.iter().find(|(k, _)| *k == kind).map_or("修改", |(_, t)| t)
+}
+
+fn kind_of(e: &Value) -> &str {
+    e.get("kind").and_then(Value::as_str).unwrap_or_default()
+}
+
+impl TaskCenter {
+    /// 撤销这一步的计划：（改回之前的任务，要取消的关联）或 None。没撤销过的任何一步都可以（不只最新的）：
+    /// 之后又改过的字段保留新值；它在历史记录列加的行留着，后面跟一行「撤销」（演进图两行都不显示）；
+    /// 它关联的邮件取消关联，除非另一个保留的修改也来自那封邮件。
+    fn undo_plan(
+        &self,
+        task: &Task,
+        seq: i64,
+        event: &Value,
+        events: &[crate::story::Event],
+    ) -> AppResult<Option<(Task, Vec<String>)>> {
+        let skip = crate::story::undone_seqs(events);
+        if !UNDOABLE.contains(&kind_of(event)) || skip.contains(&seq) {
+            return Ok(None);
+        }
+        let changes = event.get("changes").and_then(Value::as_object).cloned().unwrap_or_default();
+        let added = crate::story::added_line(changes.get("history"));
+        let now = values(task);
+        let mut new = task.clone();
+        let mut restored = false;
+        let mut back = serde_json::to_value(&new).map_err(|_| invalid())?;
+        for (field, pair) in &changes {
+            if field == "history" && !added.is_empty() {
+                continue;
+            }
+            if now.get(field) == pair.get(1) {
+                back[field] = pair.get(0).cloned().unwrap_or(Value::Null);
+                restored = restored || field != "updated";
+            }
+        }
+        new = serde_json::from_value(back).map_err(|_| invalid())?;
+        if !added.is_empty() {
+            let line = LINE_DATE.replace(&added, "").into_owned();
+            let gist: String = (if line.is_empty() { added.clone() } else { line }).chars().take(60).collect();
+            new.history = rules::append_history(
+                &task.history,
+                &self.today(),
+                &format!("撤销{}：{gist}", kind_text(kind_of(event))),
+            );
+        } else if !restored {
+            return Ok(None);
+        }
+        if rules::sheet_of(&new.status) != rules::sheet_of(&task.status) {
+            new.extra.insert("order".into(), json!(self.next_order()));
+        }
+        let mids = |e: &Value| {
+            e.get("mails")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m.get("mid").and_then(Value::as_str).map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let kept: Vec<String> = events
+            .iter()
+            .filter(|(s, r, _)| r == "confirmed" && *s != seq && !skip.contains(s))
+            .flat_map(|(_, _, e)| mids(e))
+            .collect();
+        let gone: Vec<String> = mids(event).into_iter().filter(|m| !kept.contains(m)).collect();
+        let unlink = self
+            .store
+            .links(Some(task.id))?
+            .iter()
+            .filter(|l| l.get("mid").and_then(Value::as_str).is_some_and(|m| gone.iter().any(|g| g == m)))
+            .filter_map(|l| l.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        Ok(Some((new, unlink)))
+    }
+
+    /// 撤销这一步还能撤回的修改（序号）。
+    pub fn undoable(&self, id: i64) -> AppResult<Vec<i64>> {
+        let task = self.task(id)?;
+        let events = self.store.events(Some(id), None)?;
+        let mut out = Vec::new();
+        for (seq, review, e) in &events {
+            let has_changes = e.get("changes").and_then(Value::as_object).is_some_and(|c| !c.is_empty());
+            if review == "confirmed" && has_changes && self.undo_plan(&task, *seq, e, &events)?.is_some() {
+                out.push(*seq);
+            }
+        }
+        Ok(out)
+    }
+
+    /// 撤销这一步（常见：从邮件来的 AI 更新其实属于另一条任务）。新任务不能撤销（编号留着；改用取消任务）；撤销本身也记下。
+    pub fn undo(&self, seq: i64) -> AppResult<Value> {
+        self.writable()?;
+        let unavailable = || err(ErrorCode::TaskUndoUnavailable);
+        let found = self.store.events_by_seq(&[seq])?;
+        let Some((seq, review, event)) = found.into_iter().next().filter(|(_, r, _)| r == "confirmed") else {
+            return Err(unavailable());
+        };
+        let _ = review;
+        let id = event.get("task").and_then(Value::as_i64).ok_or_else(unavailable)?;
+        let task = self.store.task(id).ok_or_else(unavailable)?;
+        let (new, unlink) =
+            self.undo_plan(&task, seq, &event, &self.store.events(Some(id), None)?)?.ok_or_else(unavailable)?;
+        let ctx = Ctx { undoes: Some(seq), ..Ctx::default() };
+        let note = format!(
+            "撤销{}（{}）",
+            kind_text(kind_of(&event)),
+            event.get("date").and_then(Value::as_str).unwrap_or_default()
+        );
+        self.write(&ctx, "undone", vec![new], self.store.rev(id), &note, "", Vec::new(), unlink)
+    }
+
+    /// AI 的修改留待确认：接受之前什么都不变。
+    pub fn suggest(&self, action: &Action, preview: &Value, basis: &str, note: &str) -> AppResult<()> {
+        let take =
+            |s: &str, n: usize| -> AppResult<String> { Ok(rules::text(s, false)?.trim().chars().take(n).collect()) };
+        let event = json!({"kind": "suggested", "date": self.today(), "actor": "ai", "action": action,
+            "changes": preview.get("changes").cloned().unwrap_or_else(|| json!({})), "mails": action.mails(),
+            "basis": take(basis, 300)?, "note": take(note, 500)?});
+        self.store
+            .commit(Commit { events: vec![(action.id.unwrap_or(0), "pending".into(), event)], ..Commit::default() })
+    }
+
+    /// 接受或拒绝一条待确认的修改：从鸿雁外改过的 Excel 读来的，或 AI 的建议（接受后像确认过的计划一样执行）。
+    pub fn review(&self, seq: i64, accept: bool) -> AppResult<Value> {
+        self.writable()?;
+        let found = self.store.events_by_seq(&[seq])?;
+        let Some((seq, _, event)) = found.into_iter().next().filter(|(_, r, _)| r == "pending") else {
+            return Err(err(ErrorCode::TaskNotFound));
+        };
+        if !accept {
+            self.store.commit(Commit { reviews: vec![(seq, "rejected".into())], ..Commit::default() })?;
+            return self.reply(None, "", &[]);
+        }
+        if kind_of(&event) == "suggested" {
+            let actions = crate::actions::check_actions(&json!([event.get("action").cloned().unwrap_or(Value::Null)]))?;
+            let result = self.run_plan(&actions, event.get("basis").and_then(Value::as_str).unwrap_or_default())?;
+            if let Some(code) = result["failed"].get(0).and_then(|f| f["code"].as_str()).and_then(ErrorCode::parse) {
+                return Err(err(code));
+            }
+            self.store.commit(Commit { reviews: vec![(seq, "accepted".into())], ..Commit::default() })?;
+            return Ok(result);
+        }
+        let id = event.get("task").and_then(Value::as_i64).ok_or_else(|| err(ErrorCode::TaskNotFound))?;
+        let current = self.store.task(id);
+        let mut expect = BTreeMap::new();
+        let task = match (event.get("create"), &current) {
+            (Some(_), Some(_)) => return Err(err(ErrorCode::TaskConflict)),
+            (Some(create), None) => {
+                let mut t: Task = serde_json::from_value(create.clone()).map_err(|_| invalid())?;
+                t.extra.insert("order".into(), json!(self.next_order()));
+                t
+            }
+            (None, None) => return Err(err(ErrorCode::TaskNotFound)),
+            (None, Some(cur)) => {
+                let mut v = serde_json::to_value(cur).map_err(|_| invalid())?;
+                let mut cells = transfer::marks(cur);
+                for (field, pair) in event.get("changes").and_then(Value::as_object).into_iter().flatten() {
+                    if v.get(field) != pair.get(0) {
+                        return Err(err(ErrorCode::TaskConflict)); // 之后在这里又改过：由人决定用哪个。
+                    }
+                    v[field] = pair.get(1).cloned().unwrap_or(Value::Null);
+                    cells.remove(field);
+                }
+                let mut t: Task = serde_json::from_value(v).map_err(|_| invalid())?;
+                t.extra.insert("cells".into(), Value::Object(cells));
+                if rules::sheet_of(&t.status) != rules::sheet_of(&cur.status) {
+                    t.extra.insert("order".into(), json!(self.next_order()));
+                }
+                expect.insert(id, self.store.rev(id).unwrap_or(-1));
+                t
+            }
+        };
+        self.store.commit(Commit {
+            tasks: vec![task],
+            reviews: vec![(seq, "confirmed".into())],
+            expect,
+            ..Commit::default()
+        })?;
+        self.reply(Some(&batch_id()), "external", &[id])
+    }
+
+    fn dispatch(&self, ctx: &Ctx, a: &Action) -> AppResult<Value> {
+        let rev = match a.id {
+            Some(id) if a.op != "create" => self.store.rev(self.task(id)?.id),
+            _ => None,
+        };
+        let id = a.id.unwrap_or(0);
+        match a.op.as_str() {
+            "progress" => self.progress(ctx, id, rev, a.text(), a.date(), a.latest.unwrap_or(true), &a.fields()),
+            "update" => self.update(ctx, id, rev, &a.fields(), a.note(), ""),
+            "complete" => self.complete(ctx, id, rev, a.date(), a.note()),
+            "cancel" => self.cancel(ctx, id, rev, a.reason(), a.date()),
+            "reopen" => self.reopen(ctx, id, rev, a.status.as_deref().unwrap_or("进行中"), a.reason()),
+            _ => self.create(ctx, &a.fields(), ""),
+        }
+    }
+
+    /// 每项操作按它的规则检查，不写入：会改什么，或错误码。
+    pub fn preview(&self, actions: &[Action]) -> AppResult<Vec<Value>> {
+        self.writable()?;
+        let mut next_id = self.store.tasks().keys().max().copied().unwrap_or(0) + 1;
+        // 执行时先建新任务：#N1 指向它们将得到的编号。
+        let refs: BTreeMap<String, i64> = actions
+            .iter()
+            .filter(|a| a.op == "create")
+            .enumerate()
+            .filter_map(|(i, a)| Some((a.reference.clone()?, next_id + i as i64)))
+            .collect();
+        let mut out = Vec::new();
+        for action in actions {
+            let mut item = json!({"op": action.op, "id": action.id});
+            let ctx = Ctx { mails: action.mails().to_vec(), dry: true, ..Ctx::default() };
+            let result = crate::actions::resolve_refs(action, &refs)
+                .ok_or_else(|| err(ErrorCode::TaskPlanRef))
+                .and_then(|r| self.dispatch(&ctx, &r));
+            match result {
+                Ok(found) => {
+                    if let Value::Object(m) = found {
+                        for (k, v) in m {
+                            item[k] = v;
+                        }
+                    }
+                    if action.op == "create" {
+                        item["id"] = json!(next_id); // 编号在执行时才给；几个新任务依次往后。
+                        next_id += 1;
+                    } else if let Some(t) = action.id.and_then(|id| self.store.task(id)) {
+                        item["system"] = json!(t.system);
+                        item["content"] = json!(t.content);
+                        item["status"] = json!(t.status);
+                    }
+                }
+                Err(e) => item["error"] = json!(e.code.as_str()),
+            }
+            out.push(item);
+        }
+        Ok(out)
+    }
+
+    /// 执行确认过的计划：先建新任务（别的操作里的 #N1 才有编号），再按顺序执行其余的；每项与手动操作一样检查、保存、导出、核验，并记下原句。
+    pub fn run_plan(&self, actions: &[Action], basis: &str) -> AppResult<Value> {
+        self.writable()?;
+        let basis: String = rules::text(basis, false)?.trim().chars().take(300).collect();
+        let (mut done, mut failed, mut refs) = (Vec::new(), Vec::new(), BTreeMap::new());
+        let mut ordered: Vec<&Action> = actions.iter().collect();
+        ordered.sort_by_key(|a| a.op != "create");
+        for action in ordered {
+            let ctx =
+                Ctx { actor: "ai".into(), basis: basis.clone(), mails: action.mails().to_vec(), ..Ctx::default() };
+            let result = crate::actions::resolve_refs(action, &refs)
+                .ok_or_else(|| err(ErrorCode::TaskPlanRef))
+                .and_then(|r| self.dispatch(&ctx, &r));
+            match result {
+                Ok(last) => {
+                    let first = last["ids"].get(0).and_then(Value::as_i64);
+                    if let (Some(r), Some(id)) = (&action.reference, first) {
+                        refs.insert(r.clone(), id);
+                    }
+                    done.push(json!({"op": action.op, "id": first.or(action.id)}));
+                }
+                Err(e) => failed.push(json!({"op": action.op, "id": action.id, "code": e.code.as_str()})),
+            }
+        }
+        let mut export = self.export_view(); // 每项都已经导出过。
+        export["message"] = json!(plan_message(&done));
+        let ids: Vec<Value> = done.iter().map(|d| d["id"].clone()).collect();
+        Ok(json!({"done": done, "failed": failed, "verify": self.verify()?, "export": export, "ids": ids}))
+    }
+}
+
+/// 计划执行后的提交说明。
+fn plan_message(done: &[Value]) -> String {
+    let parts: Vec<String> = done
+        .iter()
+        .take(5)
+        .map(|d| {
+            let (verb, suffix) = match d["op"].as_str().unwrap_or_default() {
+                "progress" => ("更新", "进展"),
+                "complete" => ("归档", "完成"),
+                "cancel" => ("取消", ""),
+                "reopen" => ("重新打开", ""),
+                "create" => ("新增", "任务"),
+                _ => ("更新", ""),
+            };
+            format!("{verb}{}{suffix}", d["id"])
+        })
+        .collect();
+    if parts.is_empty() { String::new() } else { format!("{}并核验任务清单（鸿雁）", parts.join("、")) }
 }
 
 enum Outcome {
