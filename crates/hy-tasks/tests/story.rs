@@ -54,12 +54,7 @@ fn an_undone_change_and_the_undo_are_left_out() {
     let shown: Vec<(&str, &str)> = steps.iter().map(|s| (s.day.as_str(), s.text.as_str())).collect();
     assert_eq!(
         shown,
-        vec![
-            ("2026-01-06", "关联邮件：（无主题）"),
-            ("2026-01-04", "修改了负责人"),
-            ("2026-01-03", "撤销记录进展：错的一条"),
-            ("2026-01-01", "开始")
-        ]
+        vec![("2026-01-06", "关联邮件：（无主题）"), ("2026-01-04", "修改了负责人"), ("2026-01-01", "开始")]
     );
     assert_eq!(story::undone_seqs(&events).into_iter().collect::<Vec<_>>(), vec![1, 2]);
 }
