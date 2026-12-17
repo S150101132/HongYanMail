@@ -1,0 +1,1000 @@
+{
+ "tasks": [
+  {
+   "id": 1,
+   "system": "CRM",
+   "content": "任务1",
+   "priority": "",
+   "status": "未开始",
+   "latest": "",
+   "owner": "",
+   "start": "",
+   "due": "",
+   "end": "",
+   "blockers": "",
+   "next": "",
+   "updated": "",
+   "history": "",
+   "acceptance": "",
+   "cells": {},
+   "order": 0
+  },
+  {
+   "id": 331,
+   "system": "CRM",
+   "content": "任务331",
+   "priority": "",
+   "status": "已完成",
+   "latest": "",
+   "owner": "",
+   "start": "",
+   "due": "",
+   "end": "2026-10-15",
+   "blockers": "",
+   "next": "",
+   "updated": "",
+   "history": "",
+   "acceptance": "",
+   "cells": {},
+   "order": 1
+  },
+  {
+   "id": 13,
+   "system": "CRM",
+   "content": "任务13",
+   "priority": "",
+   "status": "已取消",
+   "latest": "",
+   "owner": "",
+   "start": "2025-12-24",
+   "due": "2025-01-11",
+   "end": "",
+   "blockers": "",
+   "next": "",
+   "updated": "",
+   "history": "",
+   "acceptance": "",
+   "cells": {},
+   "order": 2
+  }
+ ],
+ "template": {
+  "sheets": {
+   "未完成任务": {
+    "layout": {
+     "cols": [
+      {
+       "min": "1",
+       "max": "1",
+       "width": "8",
+       "customWidth": "1"
+      },
+      {
+       "min": "2",
+       "max": "2",
+       "width": "10",
+       "customWidth": "1"
+      },
+      {
+       "min": "3",
+       "max": "3",
+       "width": "72",
+       "customWidth": "1"
+      },
+      {
+       "min": "4",
+       "max": "4",
+       "width": "9",
+       "customWidth": "1"
+      },
+      {
+       "min": "5",
+       "max": "5",
+       "width": "12",
+       "customWidth": "1"
+      },
+      {
+       "min": "6",
+       "max": "6",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "7",
+       "max": "7",
+       "width": "25",
+       "customWidth": "1"
+      },
+      {
+       "min": "8",
+       "max": "8",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "9",
+       "max": "9",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "10",
+       "max": "10",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "11",
+       "max": "11",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "12",
+       "max": "12",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "13",
+       "max": "13",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "14",
+       "max": "14",
+       "width": "80",
+       "customWidth": "1"
+      },
+      {
+       "min": "15",
+       "max": "15",
+       "width": "55",
+       "customWidth": "1"
+      }
+     ],
+     "view": {
+      "showGridLines": "0"
+     },
+     "pane": {
+      "xSplit": "2",
+      "ySplit": "4",
+      "topLeftCell": "C5",
+      "activePane": "bottomRight",
+      "state": "frozen"
+     },
+     "rowHeight": "15",
+     "cf": [
+      {
+       "col": "E",
+       "rules": [
+        {
+         "type": "containsText",
+         "dxfId": "0",
+         "priority": "1",
+         "operator": "containsText",
+         "text": "受阻"
+        }
+       ]
+      }
+     ],
+     "dv": [
+      {
+       "col": "D",
+       "type": "list",
+       "formula": "\"高,中,低\""
+      },
+      {
+       "col": "E",
+       "type": "list",
+       "formula": "\"未开始,待处理,进行中,受阻,待验收,已完成,已取消\""
+      }
+     ],
+     "margins": {
+      "left": "0.7",
+      "right": "0.7",
+      "top": "0.75",
+      "bottom": "0.75",
+      "header": "0.3",
+      "footer": "0.3"
+     },
+     "table": {
+      "name": "OpenTasks",
+      "displayName": "OpenTasks",
+      "ref": "A4:O5",
+      "columns": [
+       "编号",
+       "系统",
+       "任务内容",
+       "优先级",
+       "状态",
+       "最新进展",
+       "负责人／责任边界",
+       "开始日期",
+       "计划完成日期",
+       "结束日期",
+       "阻塞与依赖",
+       "下一步",
+       "最近更新日期",
+       "进展与历史记录",
+       "完成／验收标准"
+      ],
+      "filter": false,
+      "style": {
+       "name": "TableStyleMedium2",
+       "showRowStripes": "1"
+      }
+     }
+    },
+    "styles": [
+     "7",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "6",
+     "6",
+     "6",
+     "5",
+     "5",
+     "6",
+     "5",
+     "5"
+    ],
+    "top": {
+     "1": {
+      "attrs": {},
+      "cells": {
+       "0": [
+        "s",
+        "未完成任务",
+        "1"
+       ]
+      }
+     },
+     "2": {
+      "attrs": {},
+      "cells": {
+       "0": [
+        "s",
+        "说明",
+        "2"
+       ]
+      }
+     },
+     "4": {
+      "attrs": {
+       "ht": "30",
+       "customHeight": "1"
+      },
+      "cells": {
+       "0": [
+        "s",
+        "编号",
+        "3"
+       ],
+       "1": [
+        "s",
+        "系统",
+        "3"
+       ],
+       "2": [
+        "s",
+        "任务内容",
+        "3"
+       ],
+       "3": [
+        "s",
+        "优先级",
+        "3"
+       ],
+       "4": [
+        "s",
+        "状态",
+        "3"
+       ],
+       "5": [
+        "s",
+        "最新进展",
+        "3"
+       ],
+       "6": [
+        "s",
+        "负责人／责任边界",
+        "3"
+       ],
+       "7": [
+        "s",
+        "开始日期",
+        "3"
+       ],
+       "8": [
+        "s",
+        "计划完成日期",
+        "3"
+       ],
+       "9": [
+        "s",
+        "结束日期",
+        "3"
+       ],
+       "10": [
+        "s",
+        "阻塞与依赖",
+        "3"
+       ],
+       "11": [
+        "s",
+        "下一步",
+        "3"
+       ],
+       "12": [
+        "s",
+        "最近更新日期",
+        "3"
+       ],
+       "13": [
+        "s",
+        "进展与历史记录",
+        "3"
+       ],
+       "14": [
+        "s",
+        "完成／验收标准",
+        "3"
+       ]
+      }
+     }
+    }
+   },
+   "已完成任务": {
+    "layout": {
+     "cols": [
+      {
+       "min": "1",
+       "max": "1",
+       "width": "8",
+       "customWidth": "1"
+      },
+      {
+       "min": "2",
+       "max": "2",
+       "width": "10",
+       "customWidth": "1"
+      },
+      {
+       "min": "3",
+       "max": "3",
+       "width": "72",
+       "customWidth": "1"
+      },
+      {
+       "min": "4",
+       "max": "4",
+       "width": "9",
+       "customWidth": "1"
+      },
+      {
+       "min": "5",
+       "max": "5",
+       "width": "12",
+       "customWidth": "1"
+      },
+      {
+       "min": "6",
+       "max": "6",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "7",
+       "max": "7",
+       "width": "25",
+       "customWidth": "1"
+      },
+      {
+       "min": "8",
+       "max": "8",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "9",
+       "max": "9",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "10",
+       "max": "10",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "11",
+       "max": "11",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "12",
+       "max": "12",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "13",
+       "max": "13",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "14",
+       "max": "14",
+       "width": "80",
+       "customWidth": "1"
+      },
+      {
+       "min": "15",
+       "max": "15",
+       "width": "55",
+       "customWidth": "1"
+      }
+     ],
+     "view": {
+      "showGridLines": "0"
+     },
+     "pane": {
+      "xSplit": "2",
+      "ySplit": "4",
+      "topLeftCell": "C5",
+      "activePane": "bottomRight",
+      "state": "frozen"
+     },
+     "rowHeight": "15",
+     "cf": [
+      {
+       "col": "E",
+       "rules": [
+        {
+         "type": "containsText",
+         "dxfId": "0",
+         "priority": "1",
+         "operator": "containsText",
+         "text": "受阻"
+        }
+       ]
+      }
+     ],
+     "dv": [
+      {
+       "col": "D",
+       "type": "list",
+       "formula": "\"高,中,低\""
+      },
+      {
+       "col": "E",
+       "type": "list",
+       "formula": "\"已完成\""
+      }
+     ],
+     "margins": {
+      "left": "0.7",
+      "right": "0.7",
+      "top": "0.75",
+      "bottom": "0.75",
+      "header": "0.3",
+      "footer": "0.3"
+     },
+     "table": {
+      "name": "CompletedTasks",
+      "displayName": "CompletedTasks",
+      "ref": "A4:O6",
+      "columns": [
+       "编号",
+       "系统",
+       "任务内容",
+       "优先级",
+       "状态",
+       "最新进展",
+       "负责人／责任边界",
+       "开始日期",
+       "计划完成日期",
+       "结束日期",
+       "阻塞与依赖",
+       "下一步",
+       "最近更新日期",
+       "进展与历史记录",
+       "完成／验收标准"
+      ],
+      "filter": false,
+      "style": {
+       "name": "TableStyleMedium2",
+       "showRowStripes": "1"
+      }
+     }
+    },
+    "styles": [
+     "7",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "6",
+     "6",
+     "6",
+     "5",
+     "5",
+     "6",
+     "5",
+     "5"
+    ],
+    "top": {
+     "1": {
+      "attrs": {},
+      "cells": {
+       "0": [
+        "s",
+        "已完成任务",
+        "1"
+       ]
+      }
+     },
+     "2": {
+      "attrs": {},
+      "cells": {
+       "0": [
+        "s",
+        "说明",
+        "2"
+       ]
+      }
+     },
+     "4": {
+      "attrs": {
+       "ht": "30",
+       "customHeight": "1"
+      },
+      "cells": {
+       "0": [
+        "s",
+        "编号",
+        "3"
+       ],
+       "1": [
+        "s",
+        "系统",
+        "3"
+       ],
+       "2": [
+        "s",
+        "任务内容",
+        "3"
+       ],
+       "3": [
+        "s",
+        "优先级",
+        "3"
+       ],
+       "4": [
+        "s",
+        "状态",
+        "3"
+       ],
+       "5": [
+        "s",
+        "最新进展",
+        "3"
+       ],
+       "6": [
+        "s",
+        "负责人／责任边界",
+        "3"
+       ],
+       "7": [
+        "s",
+        "开始日期",
+        "3"
+       ],
+       "8": [
+        "s",
+        "计划完成日期",
+        "3"
+       ],
+       "9": [
+        "s",
+        "结束日期",
+        "3"
+       ],
+       "10": [
+        "s",
+        "阻塞与依赖",
+        "3"
+       ],
+       "11": [
+        "s",
+        "下一步",
+        "3"
+       ],
+       "12": [
+        "s",
+        "最近更新日期",
+        "3"
+       ],
+       "13": [
+        "s",
+        "进展与历史记录",
+        "3"
+       ],
+       "14": [
+        "s",
+        "完成／验收标准",
+        "3"
+       ]
+      }
+     }
+    }
+   },
+   "已取消任务": {
+    "layout": {
+     "cols": [
+      {
+       "min": "1",
+       "max": "1",
+       "width": "8",
+       "customWidth": "1"
+      },
+      {
+       "min": "2",
+       "max": "2",
+       "width": "10",
+       "customWidth": "1"
+      },
+      {
+       "min": "3",
+       "max": "3",
+       "width": "72",
+       "customWidth": "1"
+      },
+      {
+       "min": "4",
+       "max": "4",
+       "width": "9",
+       "customWidth": "1"
+      },
+      {
+       "min": "5",
+       "max": "5",
+       "width": "12",
+       "customWidth": "1"
+      },
+      {
+       "min": "6",
+       "max": "6",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "7",
+       "max": "7",
+       "width": "25",
+       "customWidth": "1"
+      },
+      {
+       "min": "8",
+       "max": "8",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "9",
+       "max": "9",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "10",
+       "max": "10",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "11",
+       "max": "11",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "12",
+       "max": "12",
+       "width": "55",
+       "customWidth": "1"
+      },
+      {
+       "min": "13",
+       "max": "13",
+       "width": "14",
+       "customWidth": "1"
+      },
+      {
+       "min": "14",
+       "max": "14",
+       "width": "80",
+       "customWidth": "1"
+      },
+      {
+       "min": "15",
+       "max": "15",
+       "width": "55",
+       "customWidth": "1"
+      }
+     ],
+     "view": {
+      "showGridLines": "0"
+     },
+     "pane": {
+      "xSplit": "2",
+      "ySplit": "4",
+      "topLeftCell": "C5",
+      "activePane": "bottomRight",
+      "state": "frozen"
+     },
+     "rowHeight": "15",
+     "cf": [
+      {
+       "col": "E",
+       "rules": [
+        {
+         "type": "containsText",
+         "dxfId": "0",
+         "priority": "1",
+         "operator": "containsText",
+         "text": "受阻"
+        }
+       ]
+      }
+     ],
+     "dv": [
+      {
+       "col": "D",
+       "type": "list",
+       "formula": "\"高,中,低\""
+      },
+      {
+       "col": "E",
+       "type": "list",
+       "formula": "\"已取消\""
+      }
+     ],
+     "margins": {
+      "left": "0.7",
+      "right": "0.7",
+      "top": "0.75",
+      "bottom": "0.75",
+      "header": "0.3",
+      "footer": "0.3"
+     },
+     "table": {
+      "name": "CanceledTasks",
+      "displayName": "CanceledTasks",
+      "ref": "A4:O5",
+      "columns": [
+       "编号",
+       "系统",
+       "任务内容",
+       "优先级",
+       "状态",
+       "最新进展",
+       "负责人／责任边界",
+       "开始日期",
+       "计划完成日期",
+       "结束日期",
+       "阻塞与依赖",
+       "下一步",
+       "最近更新日期",
+       "进展与历史记录",
+       "完成／验收标准"
+      ],
+      "filter": false,
+      "style": {
+       "name": "TableStyleMedium2",
+       "showRowStripes": "1"
+      }
+     }
+    },
+    "styles": [
+     "7",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "5",
+     "6",
+     "6",
+     "6",
+     "5",
+     "5",
+     "6",
+     "5",
+     "5"
+    ],
+    "top": {
+     "1": {
+      "attrs": {},
+      "cells": {
+       "0": [
+        "s",
+        "已取消任务",
+        "1"
+       ]
+      }
+     },
+     "2": {
+      "attrs": {},
+      "cells": {
+       "0": [
+        "s",
+        "说明",
+        "2"
+       ]
+      }
+     },
+     "4": {
+      "attrs": {
+       "ht": "30",
+       "customHeight": "1"
+      },
+      "cells": {
+       "0": [
+        "s",
+        "编号",
+        "3"
+       ],
+       "1": [
+        "s",
+        "系统",
+        "3"
+       ],
+       "2": [
+        "s",
+        "任务内容",
+        "3"
+       ],
+       "3": [
+        "s",
+        "优先级",
+        "3"
+       ],
+       "4": [
+        "s",
+        "状态",
+        "3"
+       ],
+       "5": [
+        "s",
+        "最新进展",
+        "3"
+       ],
+       "6": [
+        "s",
+        "负责人／责任边界",
+        "3"
+       ],
+       "7": [
+        "s",
+        "开始日期",
+        "3"
+       ],
+       "8": [
+        "s",
+        "计划完成日期",
+        "3"
+       ],
+       "9": [
+        "s",
+        "结束日期",
+        "3"
+       ],
+       "10": [
+        "s",
+        "阻塞与依赖",
+        "3"
+       ],
+       "11": [
+        "s",
+        "下一步",
+        "3"
+       ],
+       "12": [
+        "s",
+        "最近更新日期",
+        "3"
+       ],
+       "13": [
+        "s",
+        "进展与历史记录",
+        "3"
+       ],
+       "14": [
+        "s",
+        "完成／验收标准",
+        "3"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "styles": {
+   "未完成任务.xlsx": "<x:styleSheet xmlns:x=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><x:numFmts count=\"1\"><x:numFmt numFmtId=\"200\" formatCode=\"yyyy-mm-dd\"/></x:numFmts><x:fonts count=\"1\"><x:font/></x:fonts><x:fills count=\"2\"><x:fill><x:patternFill patternType=\"none\"/></x:fill><x:fill><x:patternFill patternType=\"gray125\"/></x:fill></x:fills><x:borders count=\"1\"><x:border/></x:borders><x:cellStyleXfs count=\"1\"><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></x:cellStyleXfs><x:cellXfs count=\"8\"><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"200\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></x:cellXfs><x:dxfs count=\"1\"><x:dxf/></x:dxfs></x:styleSheet>",
+   "已完成任务.xlsx": "<x:styleSheet xmlns:x=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><x:numFmts count=\"1\"><x:numFmt numFmtId=\"200\" formatCode=\"yyyy-mm-dd\"/></x:numFmts><x:fonts count=\"1\"><x:font/></x:fonts><x:fills count=\"2\"><x:fill><x:patternFill patternType=\"none\"/></x:fill><x:fill><x:patternFill patternType=\"gray125\"/></x:fill></x:fills><x:borders count=\"1\"><x:border/></x:borders><x:cellStyleXfs count=\"1\"><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></x:cellStyleXfs><x:cellXfs count=\"8\"><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><x:xf numFmtId=\"200\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><x:xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></x:cellXfs><x:dxfs count=\"1\"><x:dxf/></x:dxfs></x:styleSheet>"
+  },
+  "themes": {
+   "未完成任务.xlsx": null,
+   "已完成任务.xlsx": null
+  }
+ },
+ "report": {
+  "sheets": {
+   "未完成任务": {
+    "count": 1,
+    "minId": 1,
+    "maxId": 1
+   },
+   "已完成任务": {
+    "count": 1,
+    "minId": 331,
+    "maxId": 331
+   },
+   "已取消任务": {
+    "count": 1,
+    "minId": 13,
+    "maxId": 13
+   }
+  },
+  "total": 3,
+  "duplicates": [
+   1
+  ],
+  "mismatch": [],
+  "badRows": [],
+  "placeholders": [],
+  "empty": {
+   "编号": 0,
+   "系统": 0,
+   "任务内容": 0,
+   "优先级": 3,
+   "状态": 0,
+   "最新进展": 3,
+   "负责人／责任边界": 3,
+   "开始日期": 2,
+   "计划完成日期": 2,
+   "结束日期": 2,
+   "阻塞与依赖": 3,
+   "下一步": 3,
+   "最近更新日期": 3,
+   "进展与历史记录": 3,
+   "完成／验收标准": 3
+  },
+  "isoDates": 0,
+  "textDates": [],
+  "typed": 1,
+  "spaces": 0,
+  "dateOrder": [
+   13
+  ],
+  "noEnd": {
+   "已完成": [],
+   "已取消": 1
+  },
+  "blocking": [
+   "duplicates"
+  ]
+ }
+}
