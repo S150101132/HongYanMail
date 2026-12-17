@@ -100,7 +100,8 @@ pub fn parse(content: &str, projects: &[String]) -> AppResult<BTreeMap<String, B
     for row in rows {
         let asked = row.get("project").map(|p| match p {
             Value::String(s) => s.trim().to_lowercase(),
-            other => other.to_string().to_lowercase(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
         });
         let Some(name) = asked.and_then(|a| projects.iter().find(|p| p.to_lowercase() == a)) else { continue };
         if result.contains_key(name) {

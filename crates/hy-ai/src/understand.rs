@@ -78,7 +78,10 @@ fn known_projects(items: &[Project], clean: &dyn Fn(&str) -> String) -> String {
     let named = |role: &str| -> String {
         items
             .iter()
-            .filter(|p| p.parent.is_none() && (p.role == role || (role == "own" && p.role.is_empty())))
+            .filter(|p| {
+                p.parent.as_deref().is_none_or(str::is_empty)
+                    && (p.role == role || (role == "own" && p.role.is_empty()))
+            })
             .map(|p| {
                 let systems: Vec<String> = items
                     .iter()

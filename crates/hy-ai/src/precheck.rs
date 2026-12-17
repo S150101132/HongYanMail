@@ -12,8 +12,9 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|e| panic!("{e}"))
 }
 
-static FULL: LazyLock<Regex> = LazyLock::new(|| re(r"(20\d\d)\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?"));
-static SHORT: LazyLock<Regex> = LazyLock::new(|| re(r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]"));
+static FULL: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(20[0-9][0-9])\s*[-/.年]\s*([0-9]{1,2})\s*[-/.月]\s*([0-9]{1,2})\s*[日号]?"));
+static SHORT: LazyLock<Regex> = LazyLock::new(|| re(r"([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*[日号]"));
 static SOON: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"(?i)将于|将在|请于|请在|定于|计划|安排|截止|最晚|之前|以前|前完成|前提交|前回复|前反馈|届时|会在|准备在|预计",

@@ -82,7 +82,7 @@ pub fn check_tables(tables: &Value) -> AppResult<Vec<Value>> {
             .iter()
             .enumerate()
             .map(|(n, c)| {
-                let conf = c.get("conf").filter(|v| v.is_number()).and_then(Value::as_f64).map(|f| (f * 100.0).round() / 100.0);
+                let conf = c.get("conf").filter(|v| v.is_number()).and_then(Value::as_f64).map(|f| (f * 100.0).round() / 100.0).filter(|f| f.is_finite());
                 json!({"i": n, "type": text(c.get("type"), 12), "conf": conf.map_or(json!(0), |f| json!(f)), "head": text(c.get("head"), CELL)})
             })
             .collect();
