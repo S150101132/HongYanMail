@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
+rusqlite = "0.44"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 

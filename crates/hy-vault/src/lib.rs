@@ -15,7 +15,7 @@ mod store;
 pub use dpapi::{Dpapi, Protector};
 pub use file::{read_protected, write_protected};
 pub use sealed::Sealer;
-pub use store::{Durability, Store};
+pub use store::{Durability, Store, key_path};
 
 /// 存储层的失败。上层按自己的场景换成固定错误码（如任务库 `TASK_STORE_LOCKED`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
