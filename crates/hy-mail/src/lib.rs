@@ -4,9 +4,11 @@
 
 pub mod attachments;
 pub mod cache;
+pub mod certs;
 pub mod contacts;
 pub mod draft;
 pub mod folders;
+pub mod groups;
 pub mod manage;
 pub mod outbox;
 pub mod read;
@@ -17,6 +19,7 @@ pub mod send;
 pub mod server;
 pub mod smime;
 pub mod tags;
+pub mod tracking;
 pub mod view;
 
 pub use cache::{MailCache, Row};

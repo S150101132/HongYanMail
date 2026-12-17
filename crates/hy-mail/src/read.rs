@@ -170,7 +170,7 @@ pub struct Page {
 pub struct Mail {
     pub(crate) server: Arc<dyn MailServer>,
     pub(crate) cache: Arc<MailCache>,
-    crypto: Arc<CryptoService>,
+    pub(crate) crypto: Arc<CryptoService>,
     pub(crate) folders: Mutex<Vec<FolderView>>,
     pub(crate) shared: Mutex<Vec<SharedView>>,
     docs: Mutex<Docs>,

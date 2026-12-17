@@ -111,3 +111,52 @@ pub fn build_signed(
     out.extend_from_slice(format!("--{mark}--\r\n").as_bytes());
     Ok(out)
 }
+
+/// 发件箱用的 S/MIME 构建：签名身份来自已解锁的证书，加密证书来自公司目录。
+pub struct SmimeBuilder {
+    pub mail: std::sync::Arc<crate::Mail>,
+    pub certificates: std::sync::Arc<crate::certs::Certificates>,
+    pub display_name: String,
+}
+
+impl std::fmt::Debug for SmimeBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmimeBuilder").finish_non_exhaustive()
+    }
+}
+
+impl SmimeBuilder {
+    /// 已解锁的签名证书；证书写的地址必须包含发件地址。要签名时绝不发未签名的邮件。
+    pub fn signer(&self, draft: &Draft, now: DateTime<Utc>) -> AppResult<SigningIdentity> {
+        let from = draft.sender()?.to_lowercase();
+        let signer = self.mail.crypto.signing_identity(&from, now)?;
+        let emails = signer.cert.emails();
+        if !emails.is_empty() && !emails.iter().any(|e| e.eq_ignore_ascii_case(&from)) {
+            return Err(ErrorCode::SignCertAddressMismatch.into());
+        }
+        Ok(signer)
+    }
+
+    pub fn build(&self, draft: &Draft) -> AppResult<Vec<u8>> {
+        let now = Utc::now();
+        let signer = if draft.signature_required { Some(self.signer(draft, now)?) } else { None };
+        if !draft.encryption_required {
+            let signer = signer.ok_or(ErrorCode::EncryptionRequired)?;
+            return build_signed(draft, &signer, &self.display_name, now);
+        }
+        let recipients = draft.envelope()?;
+        let sender = draft.sender()?;
+        let mut wanted = recipients.clone();
+        wanted.push(sender.clone());
+        let found = self.certificates.find(&wanted)?;
+        if recipients.iter().any(|a| !found.contains_key(&a.to_lowercase())) {
+            return Err(ErrorCode::RecipientCertMissing.into());
+        }
+        if !found.contains_key(&sender.to_lowercase()) {
+            // 没有自己的证书，已发送的那份以后再也打不开。
+            return Err(ErrorCode::OwnCertMissing.into());
+        }
+        let infos = self.certificates.infos(&found)?;
+        build_encrypted(draft, &infos, &self.display_name, signer.as_ref(), now)
+    }
+}

@@ -139,3 +139,37 @@ fn signed_only_mail_verifies_and_shows_the_body() {
     assert_eq!(doc.signature.map(|s| s.status), Some(SignatureStatus::Valid));
     assert!(doc.doc.attachments.iter().any(|a| a.name == "说明.txt"));
 }
+
+#[test]
+fn the_outbox_builder_needs_every_certificate_and_checks_their_addresses() {
+    use base64::Engine;
+    use hy_mail::certs::Certificates;
+    use hy_mail::smime::SmimeBuilder;
+    let b64 = |d: &[u8]| base64::engine::general_purpose::STANDARD.encode(d);
+    let alice_cer = fixture("alice.cer");
+    let alice = ok(Cert::from_der(&alice_cer).map_err(hy_core::AppError::new)).emails()[0].clone();
+    let scratch = Scratch::new("smime-builder");
+    let mut fake = common::Fake::default();
+    fake.certs.insert(alice.clone(), b64(&alice_cer));
+    // 目录给 eve 返回了 bob 的证书：地址不符，不能用。
+    fake.certs.insert("eve@example.com".into(), b64(&fixture("bob.cer")));
+    let (mail, _, crypto) = common::mail(&scratch, fake);
+    ok(crypto.unlock_bytes(&fixture("alice.pfx"), "hongyan-test", "alice.pfx", chrono::Utc::now()));
+    let mail = Arc::new(mail);
+    let certificates = Arc::new(Certificates::new(mail.clone()));
+    let coverage = ok(certificates.coverage(&[alice.clone(), "eve@example.com".into()]));
+    assert_eq!((coverage.covered.len(), coverage.missing.as_slice()), (1, &["eve@example.com".to_owned()][..]));
+    let builder = SmimeBuilder { mail: mail.clone(), certificates, display_name: String::new() };
+    let mut d = draft(&alice);
+    d.encryption_required = true;
+    d.bcc.clear();
+    let raw = ok(builder.build(&d));
+    assert!(String::from_utf8_lossy(&raw).contains("enveloped-data"));
+    d.to.push("eve@example.com".into());
+    assert_eq!(builder.build(&d).err().map(|e| e.code), Some(ErrorCode::RecipientCertMissing));
+    let mut signed_only = draft(&alice);
+    signed_only.signature_required = true;
+    assert!(String::from_utf8_lossy(&ok(builder.build(&signed_only))).contains("multipart/signed"));
+    signed_only.from_identity = "someone@example.com".into();
+    assert!(builder.build(&signed_only).is_err(), "never signs as another address");
+}
