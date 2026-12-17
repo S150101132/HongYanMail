@@ -16,6 +16,7 @@ pub mod records;
 pub mod rules;
 pub mod search;
 pub mod send;
+pub mod sending;
 pub mod server;
 pub mod smime;
 pub mod tags;
