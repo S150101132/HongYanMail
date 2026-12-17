@@ -3,11 +3,13 @@
 //!
 //! 本层不读邮箱：调用方（应用层）把解析好的邮件交进来（ADR-0007）。
 
+pub mod companies;
 pub mod guard;
 pub mod json;
 pub mod material;
 pub mod precheck;
 pub mod summary;
+pub mod tables;
 pub mod thread;
 pub mod understand;
 pub mod weekly;
