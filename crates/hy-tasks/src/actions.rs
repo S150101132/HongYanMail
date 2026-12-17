@@ -5,7 +5,7 @@ use crate::rules::OPEN_STATUSES;
 use hy_core::{AppError, AppResult, ErrorCode};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -244,4 +244,141 @@ pub fn source_note(mails: &[Map<String, Value>]) -> String {
     let more = if mails.len() > 1 { format!(" 等 {} 封", mails.len()) } else { String::new() };
     let day: String = field("date").chars().skip(5).take(5).collect();
     format!("（邮件：{subject}{more}{}）", if day.is_empty() { String::new() } else { format!("，{day}") })
+}
+
+// 从邮件生成的操作 ------------------------------------------------------------
+
+static DAY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})(?:$|[\sT])").unwrap_or_else(|_| unreachable!())
+});
+
+/// 模型给的日期：YYYY-MM-DD，或以能换算的日期开头（如 2026/3/4 10:00）；否则空。
+fn clean_day(value: &str) -> String {
+    let s = value.trim();
+    if s.is_empty() || crate::rules::is_day(s) {
+        return s.to_owned();
+    }
+    DAY_PREFIX
+        .captures(s)
+        .and_then(|m| {
+            let n = |i: usize| m.get(i).and_then(|g| g.as_str().parse::<u32>().ok()).unwrap_or(0);
+            let day = format!("{}-{:02}-{:02}", &m[1], n(2), n(3));
+            crate::rules::is_day(&day).then_some(day)
+        })
+        .unwrap_or_default()
+}
+
+fn priority(value: &str) -> Option<&'static str> {
+    match value.to_lowercase().as_str() {
+        "高" | "high" | "p0" | "p1" => Some("高"),
+        "中" | "medium" | "med" | "normal" | "p2" => Some("中"),
+        "低" | "low" | "p3" => Some("低"),
+        _ => None,
+    }
+}
+
+fn clean_dates_and_priority(fields: &mut Map<String, Value>, adjusted: &mut Vec<String>) {
+    let text = |fields: &Map<String, Value>, f: &str| {
+        fields.get(f).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
+    };
+    for f in crate::rules::DATE_FIELDS {
+        if fields.contains_key(f) {
+            let was = text(fields, f);
+            let now = clean_day(&was);
+            if !was.is_empty() && now.is_empty() {
+                adjusted.push(f.to_owned());
+            }
+            fields.insert(f.into(), json!(now));
+        }
+    }
+    if fields.contains_key("priority") {
+        let was = text(fields, "priority");
+        let mapped = priority(&was);
+        if !was.is_empty() && mapped.is_none() {
+            adjusted.push("priority".into());
+        }
+        fields.insert("priority".into(), json!(mapped.unwrap_or_default()));
+    }
+}
+
+/// 规范化邮件生成的操作，缺的或模糊的字段填安全的默认值，免得预览直接失败；
+/// 返回（清理后的操作，每项被调整过的字段）。
+pub fn sanitize_mail_actions(actions: &[Action], mails: &[Map<String, Value>]) -> (Vec<Action>, Vec<Vec<String>>) {
+    let subject = mails
+        .first()
+        .and_then(|m| m.get("subject"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("（无主题）");
+    let strip = |v: &Option<String>| v.as_deref().map(crate::rules::strip_control);
+    let mut out = (Vec::new(), Vec::new());
+    for raw in actions {
+        let mut a = raw.clone();
+        (a.text, a.note, a.reason) = (strip(&a.text), strip(&a.note), strip(&a.reason));
+        let mut fields: Map<String, Value> = a
+            .fields()
+            .into_iter()
+            .map(|(k, v)| (k, v.as_str().map_or(v.clone(), |s| json!(crate::rules::strip_control(s)))))
+            .collect();
+        let mut adjusted = Vec::new();
+        let field =
+            |fields: &Map<String, Value>, f: &str| fields.get(f).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let clean_date = |a: &mut Action, adjusted: &mut Vec<String>| {
+            let was = a.date().trim().to_owned();
+            let now = clean_day(&was);
+            if !was.is_empty() && now.is_empty() {
+                adjusted.push("date".to_owned());
+            }
+            a.date = Some(now);
+        };
+        match a.op.as_str() {
+            "create" => {
+                clean_dates_and_priority(&mut fields, &mut adjusted);
+                let status = field(&fields, "status");
+                if !OPEN_STATUSES.contains(&status.as_str()) {
+                    fields.insert("status".into(), json!("未开始"));
+                    if !status.is_empty() {
+                        adjusted.push("status".into());
+                    }
+                }
+                if field(&fields, "status") == "受阻" && field(&fields, "blockers").trim().is_empty() {
+                    fields.insert("status".into(), json!("待处理"));
+                    adjusted.push("status".into());
+                }
+                if field(&fields, "content").trim().is_empty() {
+                    fields.insert("content".into(), json!(subject));
+                    adjusted.push("content".into());
+                }
+                if field(&fields, "owner").trim().is_empty() {
+                    fields.insert("owner".into(), json!(crate::rules::OWNER_DEFAULT));
+                }
+            }
+            "progress" | "update" => {
+                clean_dates_and_priority(&mut fields, &mut adjusted);
+                if fields.contains_key("status") && !OPEN_STATUSES.contains(&field(&fields, "status").as_str()) {
+                    fields.remove("status");
+                    adjusted.push("status".into());
+                }
+                if a.op == "progress" {
+                    clean_date(&mut a, &mut adjusted);
+                }
+            }
+            "complete" | "cancel" => clean_date(&mut a, &mut adjusted),
+            _ => {}
+        }
+        if a.fields.is_some() || a.op == "create" {
+            a.fields = Some(fields);
+        }
+        let mut seen = Vec::new();
+        adjusted.retain(|f| {
+            !seen.contains(f) && {
+                seen.push(f.clone());
+                true
+            }
+        });
+        out.0.push(a);
+        out.1.push(adjusted);
+    }
+    out
 }

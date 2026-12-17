@@ -39,3 +39,23 @@ fn refs_and_source_notes() {
     let note = actions::source_note(&[mail("m", &"一".repeat(45)), mail("n", "")]);
     assert_eq!(note, format!("（邮件：{}… 等 2 封，03-04）", "一".repeat(40)));
 }
+
+#[test]
+fn mail_actions_get_safe_defaults_as_the_original_did() {
+    let items = json!([
+        {"op": "create", "fields": {"content": "", "status": "受阻", "priority": "P1", "due": "2026/3/4 10:00", "start": "每周", "system": "B\u{1}I"}},
+        {"op": "progress", "id": 5, "text": "t\u{2}x", "date": "下周", "fields": {"status": "已完成", "next": "n"}},
+        {"op": "update", "id": 6, "fields": {"priority": "urgent", "end": "2026-02-30"}},
+        {"op": "complete", "id": 7, "date": "2026.1.2"}, {"op": "cancel", "id": 8, "reason": "r\u{3}"}
+    ]);
+    let listed = actions::check_actions(&items).unwrap_or_else(|e| panic!("{e}"));
+    let mail = json!({"subject": " 主题 "}).as_object().cloned().unwrap_or_default();
+    let (clean, adjusted) = actions::sanitize_mail_actions(&listed, &[mail]);
+    // Python: assistant.sanitize_mail_actions(parse_plan(...)['actions'], [{'subject': ' 主题 '}])
+    let want: Value = serde_json::from_str(r#"[{"op": "create", "fields": {"content": "主题", "status": "待处理", "priority": "高", "due": "2026-03-04", "start": "", "system": "BI", "owner": "用户本人"}, "note": ""}, {"op": "progress", "id": 5, "text": "tx", "date": "", "latest": true, "fields": {"next": "n"}}, {"op": "update", "id": 6, "fields": {"priority": "", "end": ""}, "note": ""}, {"op": "complete", "id": 7, "date": "2026-01-02", "note": ""}, {"op": "cancel", "id": 8, "reason": "r", "date": ""}]"#).unwrap_or_default();
+    assert_eq!(serde_json::to_value(&clean).unwrap_or_default(), want);
+    assert_eq!(
+        adjusted,
+        vec![vec!["start", "status", "content"], vec!["status", "date"], vec!["end", "priority"], vec![], vec![]]
+    );
+}

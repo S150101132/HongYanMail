@@ -236,8 +236,17 @@ pub fn day(value: &str, required: bool) -> AppResult<String> {
 }
 
 /// 工作簿存不下的控制字符（\t \n \r 以外）。
+fn is_control(c: char) -> bool {
+    matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}')
+}
+
 fn has_control(value: &str) -> bool {
-    value.chars().any(|c| matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}'))
+    value.chars().any(is_control)
+}
+
+/// 去掉工作簿存不下的控制字符。
+pub fn strip_control(value: &str) -> String {
+    value.chars().filter(|c| !is_control(*c)).collect()
 }
 
 pub fn text(value: &str, required: bool) -> AppResult<String> {
