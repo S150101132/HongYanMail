@@ -271,3 +271,75 @@ fn an_ai_suggestion_waits_for_review_and_runs_when_accepted() {
     assert_eq!(s.task(333).next, "约会议");
     assert_eq!(ok(s.center.store.pending_count()), 0);
 }
+
+#[test]
+fn views_list_search_and_detail() {
+    let s = setup("views");
+    s.live();
+    let open = ok(s.center.overview("open", ""));
+    assert_eq!(open["rows"].as_array().map(Vec::len), Some(3));
+    assert!(
+        !ok(s.center.overview("all", ""))
+            .get("rows")
+            .and_then(Value::as_array)
+            .is_some_and(|r| r.iter().any(|r| r["overdue"] == true))
+    );
+    assert!(s.center.overview("bogus", "").is_err());
+    let detail = ok(s.center.get(302));
+    assert_eq!(
+        (detail["task"]["updated"].as_str(), detail["sheet"].as_str()),
+        (Some("2026-10-06"), Some("未完成任务"))
+    );
+    ok(s.center.update(&Ctx::default(), 333, s.rev(333), &fields(json!({"due": "2026-10-01"})), "", ""));
+    assert_eq!(ok(s.center.get(333))["overdue"], true);
+    let story = ok(s.center.story(333, 2));
+    assert!(
+        story["steps"].as_array().is_some_and(|st| !st.is_empty())
+            && story["missing"].as_array().is_some_and(|m| !m.is_empty())
+    );
+}
+
+#[test]
+fn an_outside_edit_holds_the_export_until_read_in_for_review() {
+    let s = setup("external");
+    s.live();
+    // 在鸿雁外改工作簿：把 333 的下一步改掉（用库里的任务生成一份改过的工作簿）。
+    let mut tasks: Vec<_> = s.center.store.tasks().into_values().collect();
+    if let Some(t) = tasks.iter_mut().find(|t| t.id == 333) {
+        t.next = "外面改的".into();
+    }
+    let template: transfer::Template = serde_json::from_value(ok(s.center.store.get("template")).unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (outside, _) = ok(transfer::roundtrip(&tasks, &template, Some(transfer::NOTE)));
+    std::fs::write(s.folder.join(OPEN_FILE), &outside[OPEN_FILE]).unwrap_or_else(|e| panic!("{e}"));
+    let result = ok(s.center.update(&Ctx::default(), 302, s.rev(302), &fields(json!({"next": "我改的"})), "", ""));
+    assert_eq!(result["export"]["state"], "external");
+    assert_eq!(
+        std::fs::read(s.folder.join(OPEN_FILE)).unwrap_or_default(),
+        outside[OPEN_FILE],
+        "an outside edit is never overwritten"
+    );
+    let resolved = ok(s.center.resolve_external("import"));
+    assert_eq!((resolved["pending"].as_i64(), resolved["export"]["state"].as_str()), (Some(1), Some("ok")));
+    let seq = ok(s.center.pending())[0]["seq"].as_i64().unwrap_or_default();
+    ok(s.center.review(seq, true));
+    assert_eq!((s.task(333).next.as_str(), s.task(302).next.as_str()), ("外面改的", "我改的"));
+}
+
+#[test]
+fn restore_from_the_json_brings_back_tasks_and_history() {
+    let s = setup("restore");
+    s.live();
+    ok(s.center.progress(&Ctx::default(), 333, s.rev(333), "恢复前的进展", "", true, &Map::new()));
+    let before = s.center.store.tasks();
+    let events = ok(s.center.store.events(None, None)).len();
+    let other = setup("restore-to");
+    for f in [OPEN_FILE, DONE_FILE, JSON_FILE] {
+        std::fs::copy(s.folder.join(f), other.folder.join(f)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    ok(other.center.restore("trial"));
+    assert_eq!(other.center.store.tasks(), before);
+    assert_eq!(ok(other.center.store.events(None, None)).len(), events);
+    let compared = ok(other.center.compare());
+    assert_eq!(compared["count"], 0, "{compared}");
+}

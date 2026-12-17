@@ -1115,6 +1115,285 @@ fn plan_message(done: &[Value]) -> String {
     if parts.is_empty() { String::new() } else { format!("{}并核验任务清单（鸿雁）", parts.join("、")) }
 }
 
+// 视图、外部修改、恢复 ----------------------------------------------------------
+
+impl TaskCenter {
+    fn row(task: &Task, today: &str) -> Value {
+        json!({"id": task.id, "system": task.system, "content": task.content, "status": task.status, "priority": task.priority,
+            "due": task.due.shown(), "end": task.end.shown(), "updated": task.updated.shown(), "overdue": rules::overdue(task, today)})
+    }
+
+    /// 一个工作表（open / done / canceled）或 all 的行；query：每个词都要在任务里出现。
+    pub fn overview(&self, view: &str, query: &str) -> AppResult<Value> {
+        let wanted: Vec<&str> = match view {
+            "open" => OPEN_STATUSES.to_vec(),
+            "done" => vec![DONE],
+            "canceled" => vec![CANCELED],
+            "all" => OPEN_STATUSES.iter().copied().chain([DONE, CANCELED]).collect(),
+            _ => return Err(invalid()),
+        };
+        let lower = query.to_lowercase();
+        let words: Vec<&str> = lower.split_whitespace().take(20).collect();
+        let today = self.today();
+        let mut waiting: BTreeMap<i64, usize> = BTreeMap::new();
+        for (_, _, e) in self.store.events(None, Some("pending"))? {
+            *waiting.entry(e.get("task").and_then(Value::as_i64).unwrap_or(0)).or_default() += 1;
+        }
+        let mut rows = Vec::new();
+        for task in self.store.tasks().values().filter(|t| wanted.contains(&t.status.as_str())) {
+            if !words.is_empty() {
+                let hay = std::iter::once(task.id.to_string())
+                    .chain(COLUMNS.iter().skip(1).map(|(f, _)| task.get(f).unwrap_or_default().to_owned()))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase();
+                if !words.iter().all(|w| hay.contains(w)) {
+                    continue;
+                }
+            }
+            let mut row = Self::row(task, &today);
+            row["pending"] = json!(waiting.get(&task.id).copied().unwrap_or(0));
+            rows.push(row);
+        }
+        Ok(
+            json!({"rows": rows, "counts": self.counts(), "pending": self.store.pending_count()?, "export": self.export_view(), "mode": self.mode()}),
+        )
+    }
+
+    /// 详情：任务、版本、事件（新的在前）、关联、待确认的字段、是否逾期、所在工作表、能撤销的修改。
+    pub fn get(&self, id: i64) -> AppResult<Value> {
+        let task = self.task(id)?;
+        let mut events: Vec<Value> = self
+            .store
+            .events(Some(id), None)?
+            .into_iter()
+            .map(|(seq, review, e)| {
+                let mut item: Map<String, Value> = e
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| *k != "task")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                item.insert("seq".into(), json!(seq));
+                item.insert("review".into(), json!(review));
+                item.entry("changes").or_insert_with(|| json!({}));
+                Value::Object(item)
+            })
+            .collect();
+        events.reverse();
+        let shown: Map<String, Value> = COLUMNS
+            .iter()
+            .map(|(f, _)| {
+                ((*f).to_owned(), if *f == "id" { json!(task.id) } else { json!(task.get(f).unwrap_or_default()) })
+            })
+            .collect();
+        let labels: Map<String, Value> = COLUMNS.iter().map(|(f, l)| ((*f).to_owned(), json!(l))).collect();
+        Ok(json!({"task": shown, "rev": self.store.rev(id), "events": events, "links": self.store.links(Some(id))?,
+            "missing": rules::missing(&task), "overdue": rules::overdue(&task, &self.today()), "sheet": rules::sheet_of(&task.status),
+            "labels": labels, "undoable": self.undoable(id)?}))
+    }
+
+    /// 待确认的修改（从鸿雁外改过的 Excel 读来的、AI 建议）。
+    pub fn pending(&self) -> AppResult<Vec<Value>> {
+        Ok(self
+            .store
+            .events(None, Some("pending"))?
+            .into_iter()
+            .map(|(seq, _, mut e)| {
+                e["seq"] = json!(seq);
+                e
+            })
+            .collect())
+    }
+
+    /// 演进图：环节（新的在前），每个带保存的 AI 标题或从文字取的；missing 是 AI 还没起名（或标题版本旧于 version）的环节。
+    pub fn story(&self, id: i64, version: i64) -> AppResult<Value> {
+        let task = self.task(id)?;
+        let events = self.store.events(Some(id), None)?;
+        let mut steps = crate::story::build(&task, &events, &self.store.links(Some(id))?);
+        let kept = self.store.get("storyTitles")?.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let mut missing = Vec::new();
+        for step in &mut steps {
+            let name = kept
+                .get(&step.key)
+                .and_then(|v| serde_json::from_value::<crate::story::Title>(v.clone()).ok())
+                .filter(|t| t.v >= version);
+            let name = name.unwrap_or_else(|| {
+                missing.push(step.key.clone());
+                crate::story::fallback(step)
+            });
+            step.name(&name);
+        }
+        let last = events.iter().rev().find(|(_, r, e)| {
+            r == "confirmed" && e.get("changes").and_then(Value::as_object).is_some_and(|c| !c.is_empty())
+        });
+        let undo = last.filter(|(_, _, e)| UNDOABLE.contains(&kind_of(e))).map(|(s, _, _)| *s);
+        let mut pending: Vec<Value> = events
+            .iter()
+            .filter(|(_, r, _)| r == "pending")
+            .map(|(seq, _, e)| {
+                let mut item: Map<String, Value> = ["kind", "date", "note", "basis", "changes", "mails", "action"]
+                    .iter()
+                    .map(|k| ((*k).to_owned(), e.get(*k).cloned().unwrap_or(Value::Null)))
+                    .collect();
+                item.insert("seq".into(), json!(seq));
+                Value::Object(item)
+            })
+            .collect();
+        pending.reverse();
+        Ok(
+            json!({"id": id, "status": task.status, "steps": steps, "missing": missing, "pending": pending, "undo": undo, "undoable": self.undoable(id)?}),
+        )
+    }
+
+    /// AI 起的环节标题加密保存，每个环节只起一次；保留最新的 5000 个。
+    pub fn keep_titles(&self, titles: &Map<String, Value>) -> AppResult<()> {
+        let mut kept = self.store.get("storyTitles")?.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        for (k, v) in titles {
+            kept.shift_remove(k);
+            kept.insert(k.clone(), v.clone());
+        }
+        let skip = kept.len().saturating_sub(5000);
+        self.store.set("storyTitles", Value::Object(kept.into_iter().skip(skip).collect()))
+    }
+
+    /// 任务文件夹在鸿雁外被改过：import 把差异读成待确认的修改（然后导出）；overwrite 先留一份那些文件，再导出。
+    pub fn resolve_external(&self, action: &str) -> AppResult<Value> {
+        if self.mode() != "live" {
+            return Err(invalid());
+        }
+        let folder = PathBuf::from(self.settings().get("folder").and_then(Value::as_str).unwrap_or_default());
+        let names = [transfer::OPEN_FILE, transfer::DONE_FILE, transfer::JSON_FILE];
+        let displaced = self.dir.join("displaced").join(Local::now().format("%Y%m%d-%H%M%S").to_string());
+        let failed = |_| err(ErrorCode::TaskExportFailed);
+        std::fs::create_dir_all(&displaced).map_err(failed)?;
+        for name in names {
+            if let Ok(data) = std::fs::read(folder.join(name)) {
+                std::fs::write(displaced.join(name), data).map_err(failed)?;
+            }
+        }
+        let found = match action {
+            "import" => self.read_external(&folder)?,
+            "overwrite" => 0,
+            _ => return Err(invalid()),
+        };
+        let mut state = self.store.get("export")?.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let files: Map<String, Value> = names
+            .iter()
+            .filter_map(|n| std::fs::read(folder.join(n)).ok().map(|d| ((*n).to_owned(), json!(sha(&d)))))
+            .collect();
+        state.insert("files".into(), Value::Object(files));
+        self.store.set("export", Value::Object(state))?;
+        Ok(json!({"pending": found, "export": self.export("处理任务文件夹中的外部修改"), "status": self.status()}))
+    }
+
+    fn read_external(&self, folder: &Path) -> AppResult<usize> {
+        let books: transfer::Books = [transfer::OPEN_FILE, transfer::DONE_FILE]
+            .iter()
+            .map(|n| {
+                std::fs::read(folder.join(n))
+                    .map(|d| ((*n).to_owned(), d))
+                    .map_err(|_| err(ErrorCode::TaskFolderInvalid))
+            })
+            .collect::<AppResult<_>>()?;
+        let parsed = transfer::parse_books(&books)?;
+        if !parsed.report.blocking.is_empty() {
+            return Err(err(ErrorCode::TaskImportInvalid));
+        }
+        let base = self.store.get("base")?.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let current = self.store.tasks();
+        let today = self.today();
+        let event = |changes: Map<String, Value>| json!({"kind": "external", "date": today, "actor": "excel", "note": "", "changes": changes});
+        let mut events = Vec::new();
+        for task in &parsed.tasks {
+            let theirs = values(task);
+            match (current.get(&task.id), base.get(&task.id.to_string()).and_then(Value::as_object)) {
+                (Some(cur), Some(known)) => {
+                    // 只要上次导出之后在外面改过的。
+                    let mine = values(cur);
+                    let changes: Map<String, Value> = theirs
+                        .iter()
+                        .filter(|(f, v)| known.get(*f) != Some(*v) && mine.get(*f) != Some(*v))
+                        .map(|(f, v)| (f.clone(), json!([mine[f], v])))
+                        .collect();
+                    if !changes.is_empty() {
+                        events.push((task.id, "pending".to_owned(), event(changes)));
+                    }
+                }
+                (None, _) => {
+                    let changes: Map<String, Value> = theirs
+                        .iter()
+                        .filter(|(_, v)| !v.is_null() && *v != "")
+                        .map(|(f, v)| (f.clone(), json!(["", v])))
+                        .collect();
+                    let mut e = event(changes);
+                    e["create"] = serde_json::to_value(task).map_err(|_| invalid())?;
+                    events.push((task.id, "pending".to_owned(), e));
+                }
+                (Some(cur), None) => {
+                    let mine = values(cur);
+                    let changes: Map<String, Value> = theirs
+                        .iter()
+                        .filter(|(f, v)| mine.get(*f) != Some(*v))
+                        .map(|(f, v)| (f.clone(), json!([mine[f], v])))
+                        .collect();
+                    if !changes.is_empty() {
+                        events.push((task.id, "pending".to_owned(), event(changes)));
+                    }
+                }
+            }
+        }
+        let n = events.len();
+        if n > 0 {
+            self.store.commit(Commit { events, ..Commit::default() })?;
+        }
+        Ok(n)
+    }
+
+    /// 演练对照：文件夹里的工作簿（仍由别处写）与库的差异。
+    pub fn compare(&self) -> AppResult<Value> {
+        let (_, books) = self.books()?;
+        let parsed = transfer::parse_books(&books)?;
+        let mine: Vec<Task> = self.store.tasks().into_values().collect();
+        let diffs = transfer::diff_tasks(&mine, &parsed.tasks);
+        let shown: Vec<&transfer::Diff> = diffs.iter().filter(|d| !d.field.starts_with("order")).take(200).collect();
+        let folder_counts: Map<String, Value> =
+            parsed.report.sheets.iter().map(|(s, v)| (s.clone(), json!(v.count))).collect();
+        Ok(json!({"differences": shown, "count": diffs.len(), "folderCounts": folder_counts, "counts": self.counts()}))
+    }
+
+    /// 从文件夹的任务数据.json 完整恢复（任务和时间线），如换了电脑；版式取自文件夹的工作簿。
+    pub fn restore(&self, mode: &str) -> AppResult<Value> {
+        if !matches!(mode, "trial" | "live") {
+            return Err(invalid());
+        }
+        let (folder, books) = self.books()?;
+        let raw = std::fs::read(folder.join(transfer::JSON_FILE)).map_err(|_| err(ErrorCode::TaskFolderInvalid))?;
+        let (tasks, events, links) = transfer::parse_json(&raw)?;
+        let template = transfer::parse_books(&books)?.template;
+        let (_, diffs) = transfer::roundtrip(&tasks, &template, Some(transfer::NOTE))?;
+        if !diffs.is_empty() {
+            return Err(err(ErrorCode::TaskRoundtripFailed));
+        }
+        if !self.store.tasks().is_empty() {
+            self.backup("restore")?;
+        }
+        let mut hashes: Map<String, Value> = books.iter().map(|(n, d)| (n.clone(), json!(sha(d)))).collect();
+        hashes.insert(transfer::JSON_FILE.into(), json!(sha(&raw)));
+        let mut settings = self.settings();
+        settings.insert("mode".into(), json!(mode));
+        let files = if mode == "live" { Value::Object(hashes) } else { json!({}) };
+        let kv = vec![
+            ("template".to_owned(), serde_json::to_value(&template).map_err(|_| invalid())?),
+            ("settings".to_owned(), Value::Object(settings)),
+            ("export".to_owned(), json!({"files": files, "state": "ok"})),
+        ];
+        self.store.commit(Commit { tasks, events, links, replace: true, kv, ..Commit::default() })?;
+        Ok(json!({"status": self.status(), "export": self.export("从任务数据.json 恢复"), "verify": self.verify()?}))
+    }
+}
+
 enum Outcome {
     Done(Vec<String>),
     Locked,
