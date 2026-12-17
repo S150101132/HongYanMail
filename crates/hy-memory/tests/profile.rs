@@ -81,8 +81,8 @@ fn proposals_wait_and_skip_what_is_known_or_refused() {
         idea("nope", "x", ""),
         idea("ways", "不用过的一句", ""),
     ];
-    let (got, added) =
-        profile::propose(&items, &ideas, "m1", false, &["不用过的 一句".into()]).unwrap_or_else(|e| panic!("{e}"));
+    let (got, added) = profile::propose(&items, &ideas, "m1", false, &["不用过的 一句".into()], None)
+        .unwrap_or_else(|e| panic!("{e}"));
     let waiting: Vec<&Entry> = got.iter().filter(|e| e.state() == "pending").collect();
     assert_eq!(waiting.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["IPAM：我是接口人", "张三：新上级"]);
     assert_eq!(added, 2);
@@ -90,20 +90,32 @@ fn proposals_wait_and_skip_what_is_known_or_refused() {
         (waiting[0].replaces.as_ref(), waiting[0].mid.as_deref(), waiting[0].by.as_str()),
         (Some(&items[1].id), Some("m1"), "ai")
     );
-    let (_, again) = profile::propose(&got, &[idea("people", "张三：新上级", "")], "m2", true, &[])
+    let (_, again) = profile::propose(&got, &[idea("people", "张三：新上级", "")], "m2", true, &[], None)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(again, 0);
     let many_ideas: Vec<Idea> = (0..23).map(|i| idea("ways", &format!("习惯 {i}"), "")).collect();
-    let (many, _) = profile::propose(&[], &many_ideas, "m3", true, &[]).unwrap_or_else(|e| panic!("{e}"));
+    let (many, _) = profile::propose(&[], &many_ideas, "m3", true, &[], None).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((many.len(), many[0].text.as_str()), (20, "习惯 3"));
     assert!(!profile::prompt(&got, &[], false).contains("IPAM"));
 }
 
 #[test]
+fn a_replacement_names_the_entry_the_model_was_shown() {
+    let items = vec![e("ways", "甲", "user", "", ""), e("ways", "乙", "user", "", ""), e("ways", "丙", "user", "", "")];
+    let shown = profile::refs(&items);
+    let now = &items[1..]; // 调用期间用户删了「甲」。
+    let (got, _) = profile::propose(now, &[idea("ways", "乙改", "A2")], "m", true, &[], Some(&shown))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let waiting = got.iter().find(|x| x.state() == "pending").cloned().unwrap_or_default();
+    assert_eq!(waiting.replaces.as_ref(), Some(&items[1].id), "A2 is still 乙, not 丙");
+}
+
+#[test]
 fn kept_proposal_keeps_what_it_replaced_as_past() {
     let items = vec![e("projects", "NG BI：报表归我", "ai", "ref", "")];
-    let (items, _) = profile::propose(&items, &[idea("projects", "NG BI：报表和大屏都归我", "A1")], "m1", true, &[])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let (items, _) =
+        profile::propose(&items, &[idea("projects", "NG BI：报表和大屏都归我", "A1")], "m1", true, &[], None)
+            .unwrap_or_else(|e| panic!("{e}"));
     let new = items.iter().find(|e| e.state() == "pending").map(|e| e.id.clone()).unwrap_or_default();
     let items = profile::keep_one(&items, &new, "ai").unwrap_or_else(|e| panic!("{e}"));
     let mut states: Vec<(&str, &str)> = items.iter().map(|e| (e.text.as_str(), e.state())).collect();

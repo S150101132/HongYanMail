@@ -14,29 +14,29 @@ const KEY: &str = "recipient_groups";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub name: String,
     pub email: String,
     /// "to" 或 "cc"
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub field: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub name: String,
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub members: Vec<Member>,
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub modified: String,
 }
 
 /// 输入的一个成员：地址（可带名字）、名字、主送/抄送。
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct MemberInput {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub name: String,
     pub email: String,
     #[serde(default)]

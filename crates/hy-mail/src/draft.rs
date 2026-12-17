@@ -16,64 +16,55 @@ use std::sync::Arc;
 /// 写信模式。
 pub const REPLY_MODES: [&str; 2] = ["reply", "reply_all"];
 
-/// 旧记录里的 `null` 当作缺省值（serde 的 default 只管字段缺失）。
-pub(crate) fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Default + Deserialize<'de>,
-{
-    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub local_id: String,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub revision: i64,
     /// new / reply / reply_all / forward
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub mode: String,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub from_identity: String,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub to: Vec<String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub cc: Vec<String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub bcc: Vec<String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub subject: String,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub body: String,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub reference_headers: BTreeMap<String, String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub encryption_required: bool,
     #[serde(default)]
     pub reply_source_id: Option<String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub attachments: Vec<DraftAttachment>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub is_html: bool,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub signature_required: bool,
     /// 定时发送的 UTC 时刻 `YYYY-MM-DDTHH:MM:SSZ`；`None` 立即发送。
     #[serde(default)]
     pub schedule_at: Option<String>,
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub request_receipt: bool,
     /// 回复来源所在共享邮箱的 `@id`；自己的邮箱为空。
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub reply_mailbox: String,
     /// 这份草稿编辑的服务器草稿（草稿箱邮件 id）；发送或保存会替换它。
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub server_draft_id: String,
     /// 回复或转发的那封邮件在界面上的 id（发后跟进用）。
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub source_mid: String,
     /// 写这封信的助手草稿计划。
-    #[serde(default, deserialize_with = "null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub assist_plan: String,
 }
 

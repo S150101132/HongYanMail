@@ -55,16 +55,16 @@ pub struct Entry {
     pub id: String,
     pub group: String,
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub email: String,
-    #[serde(default = "user")]
+    #[serde(default = "user", deserialize_with = "hy_core::stored::null_default")]
     pub by: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub src: String,
     /// current / pending / past；缺省为 current。
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty", deserialize_with = "hy_core::stored::null_default")]
     pub state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub at: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mid: Option<String>,
@@ -184,15 +184,17 @@ pub struct Idea {
 }
 
 /// 提议进入等待：公司外的邮件只提议人和项目；已有的（当前或在等）和点过「不用」的不再出现；
-/// 最多等 PENDING 条，最早的先走。→（列表，加了几条）
+/// 最多等 PENDING 条，最早的先走。numbered：给模型看时的编号（调用期间列表可能变了）；None 时按现在的列表算。
+/// →（列表，加了几条）
 pub fn propose(
     items: &[Entry],
     ideas: &[Idea],
     mid: &str,
     inside: bool,
     rejected: &[String],
+    numbered: Option<&BTreeMap<String, String>>,
 ) -> AppResult<(Vec<Entry>, usize)> {
-    let numbered = refs(items);
+    let numbered = numbered.cloned().unwrap_or_else(|| refs(items));
     let gone: HashSet<String> = rejected.iter().map(|t| norm(t)).collect();
     let (mut keep, mut added) = (items.to_vec(), 0);
     for idea in ideas {

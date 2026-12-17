@@ -14,6 +14,7 @@ pub mod model;
 pub mod names;
 pub mod project;
 pub mod search;
+pub mod stored;
 pub mod text;
 
 pub use error::{AppError, AppResult, ErrorCode};

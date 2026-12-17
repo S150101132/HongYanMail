@@ -107,10 +107,10 @@ pub struct SharedView {
     pub name: String,
     pub send: bool,
     pub rw: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub recallable: bool,
     pub folders: Vec<FolderView>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub unread: i64,
 }
 

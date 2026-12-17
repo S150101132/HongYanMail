@@ -106,7 +106,17 @@ impl MemoryStore {
                 }
             }
         }
-        if stored > 0 && state.facts.is_empty() && state.cards.is_empty() && state.rules.is_empty() {
+        // 只有设置（关于我、资料、项目）时也要能发现钥匙不对：至少有一条设置解得开。
+        let kv_rows: Vec<(String, Vec<u8>)> = {
+            let db = store.db();
+            let mut stmt = db.prepare("SELECT k, blob FROM kv WHERE blob IS NOT NULL").map_err(unavailable)?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))).map_err(unavailable)?;
+            rows.flatten().collect()
+        };
+        let kv_opens = kv_rows.iter().any(|(k, blob)| store.sealer().open(&format!("kv:{k}"), blob).is_ok());
+        stored += kv_rows.len();
+        if stored > 0 && state.facts.is_empty() && state.cards.is_empty() && state.rules.is_empty() && !kv_opens {
             // 一条都解不开：密钥不是这份数据的。显示为错误，绝不当作没有记忆（V5）。
             return Err(AppError::new(ErrorCode::MemoryKeyMissing));
         }
@@ -142,26 +152,35 @@ impl MemoryStore {
     }
 
     /// 删掉邮件已不在（keep 为假）且超过 CARD_DAYS 的卡片。→ 删了几张
+    /// keep 在不持锁时调用（它可能去读邮件缓存）。
     pub fn drop_cards(&self, keep: &dyn Fn(&str) -> bool) -> AppResult<usize> {
         let cutoff = hy_core::id::unix_now() - CARD_DAYS * 86400.0;
-        let mut state = self.state();
-        let mut db = self.store.db();
-        let old: Vec<String> = {
+        let candidates: Vec<String> = {
+            let db = self.store.db();
             let mut stmt = db.prepare("SELECT mid FROM cards WHERE at < ?1").map_err(unavailable)?;
             let rows = stmt.query_map(params![cutoff], |r| r.get::<_, String>(0)).map_err(unavailable)?;
-            rows.flatten().filter(|mid| !keep(mid)).collect()
+            rows.flatten().collect()
         };
-        if !old.is_empty() {
-            let tx = db.transaction().map_err(unavailable)?;
-            for mid in &old {
-                tx.execute("DELETE FROM cards WHERE mid=?1", params![mid]).map_err(unavailable)?;
-            }
-            tx.commit().map_err(unavailable)?;
-            for mid in &old {
-                state.cards.remove(mid);
+        let old: Vec<String> = candidates.into_iter().filter(|mid| !keep(mid)).collect();
+        if old.is_empty() {
+            return Ok(0);
+        }
+        let mut state = self.state();
+        let mut db = self.store.db();
+        let tx = db.transaction().map_err(unavailable)?;
+        let mut gone = Vec::new();
+        for mid in old {
+            // 期间又写过的卡片（at 已更新）不删。
+            if tx.execute("DELETE FROM cards WHERE mid=?1 AND at < ?2", params![mid, cutoff]).map_err(unavailable)? > 0
+            {
+                gone.push(mid);
             }
         }
-        Ok(old.len())
+        tx.commit().map_err(unavailable)?;
+        for mid in &gone {
+            state.cards.remove(mid);
+        }
+        Ok(gone.len())
     }
 
     // 纠正规则 ----------------------------------------------------------------
@@ -231,10 +250,11 @@ impl MemoryStore {
     /// 清除理解与记忆：这个账号的所有卡片、规则、事实和设置。
     pub fn clear(&self) -> AppResult<()> {
         let mut state = self.state();
-        self.store
-            .db()
-            .execute_batch("DELETE FROM cards; DELETE FROM rules; DELETE FROM kv; DELETE FROM facts;")
+        let mut db = self.store.db();
+        let tx = db.transaction().map_err(unavailable)?;
+        tx.execute_batch("DELETE FROM cards; DELETE FROM rules; DELETE FROM kv; DELETE FROM facts;")
             .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)?;
         *state = State::default();
         Ok(())
     }

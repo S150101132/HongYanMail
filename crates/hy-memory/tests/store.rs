@@ -97,3 +97,34 @@ fn a_store_without_its_key_is_never_started_over() {
     let err = MemoryStore::open(&path, &Identity).err().map(|e| e.code);
     assert_eq!(err, Some(ErrorCode::MemoryKeyMissing), "a wrong key opens nothing: an error, not an empty memory");
 }
+
+#[test]
+fn a_store_holding_only_settings_still_detects_a_wrong_key() {
+    let scratch = Scratch::new("kvonly");
+    let path = scratch.0.join("acct.memory.db");
+    open(&path).set("profile", &json!([{"id": "p", "group": "ways", "text": "t"}])).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(scratch.0.join("acct.memory.key"), [7u8; 32]).unwrap_or_else(|e| panic!("{e}"));
+    let err = MemoryStore::open(&path, &Identity).err().map(|e| e.code);
+    assert_eq!(err, Some(ErrorCode::MemoryKeyMissing), "never opened as empty, so the next write cannot destroy it");
+}
+
+#[test]
+fn nulls_in_stored_records_never_drop_the_record() {
+    use hy_memory::{notes, profile};
+    let fact: Result<Fact, _> = serde_json::from_value(
+        json!({"id": "f", "project": "P", "type": null, "text": "t", "date": null,
+        "sources": [{"mid": "m", "messageId": null, "internal": null}], "state": "current", "replaces": null, "actor": null, "seq": null}),
+    );
+    assert!(fact.is_ok(), "{fact:?}");
+    let kept =
+        notes::notes(&json!([{"id": "n", "title": "T", "lines": [{"text": "a", "by": null, "mid": null, "at": null}],
+        "match": null, "log": null, "stale": null, "folder": null, "state": null, "used": null, "locked": null}]));
+    assert_eq!((kept.len(), kept.first().map(|n| n.is_current())), (1, Some(true)));
+    let entries = profile::entries(
+        &json!([{"id": "p", "group": "ways", "text": "t", "email": null, "state": null, "at": null, "by": null}]),
+    );
+    assert_eq!(entries.len(), 1);
+    let projects: Result<Vec<hy_core::project::Project>, _> =
+        serde_json::from_value(json!([{"name": "NG", "parent": null, "aliases": null, "role": null}]));
+    assert!(projects.is_ok());
+}

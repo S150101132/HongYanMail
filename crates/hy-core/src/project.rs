@@ -7,15 +7,15 @@ use serde::{Deserialize, Serialize};
 pub struct Project {
     pub name: String,
     /// own（我负责）/ watch（我关注）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::stored::null_default")]
     pub role: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::stored::null_default")]
     pub aliases: Vec<String>,
     /// 系统所属的项目；项目自己为空。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::stored::null_default")]
     pub parent: String,
     /// manual（手动添加）/ task（来自未完成任务的系统）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::stored::null_default")]
     pub source: String,
 }
 

@@ -40,19 +40,33 @@ pub const TEXT_LIMIT: usize = 20000;
 #[serde(default)]
 pub struct Task {
     pub id: i64,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub system: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub content: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub priority: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub status: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub latest: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub owner: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub start: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub due: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub end: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub blockers: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub next: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub updated: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub history: String,
+    #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub acceptance: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,

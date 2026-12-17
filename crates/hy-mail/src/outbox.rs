@@ -31,9 +31,9 @@ pub struct SendJob {
     pub payload: Option<Vec<u8>>,
     #[serde(default)]
     pub payload_digest: Option<String>,
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub envelope_recipients: Vec<String>,
-    #[serde(default, deserialize_with = "crate::draft::null_default")]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub encrypted: bool,
     #[serde(default)]
     pub failure_code: Option<String>,

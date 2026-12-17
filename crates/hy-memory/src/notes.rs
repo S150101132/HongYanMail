@@ -50,9 +50,9 @@ static MD_HEAD: LazyLock<Regex> = LazyLock::new(|| re(r"^(文件夹|说明|匹�
 pub struct Line {
     pub text: String,
     /// ai / user
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub by: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub mid: String,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub at: f64,
@@ -63,11 +63,11 @@ pub struct Line {
 /// 什么样的邮件命中这份资料。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Match {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub domains: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub addresses: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub words: Vec<String>,
 }
 
@@ -77,20 +77,20 @@ pub struct LogEntry {
     pub id: String,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub at: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub mid: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub by: String,
     /// create / add / replace / remove
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub op: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub before: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub after: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was_by: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not", deserialize_with = "hy_core::stored::null_default")]
     pub undone: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -101,13 +101,13 @@ pub struct LogEntry {
 pub struct Stale {
     pub id: String,
     pub line: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub why: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub mid: String,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub at: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub fix: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -117,33 +117,38 @@ fn current_state() -> String {
     "current".into()
 }
 
+/// 缺省或 null 的状态：current。
+fn state_or_current<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.filter(|s| !s.is_empty()).unwrap_or_else(current_state))
+}
+
 /// 一份资料。字段名与原数据相同；不认识的字段原样保留。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Note {
     pub id: String,
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub folder: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub about: String,
-    #[serde(default, rename = "match")]
+    #[serde(default, rename = "match", deserialize_with = "hy_core::stored::null_default")]
     pub matches: Match,
     pub lines: Vec<Line>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub locked: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub log: Vec<LogEntry>,
-    #[serde(default = "current_state")]
+    #[serde(default = "current_state", deserialize_with = "state_or_current")]
     pub state: String,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub used: f64,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub checked: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub stale: Vec<Stale>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub src: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub mid: String,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub at: f64,
@@ -667,7 +672,7 @@ pub struct Applied {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Gone {
     pub title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub domain: String,
     #[serde(default, deserialize_with = "number_or_zero")]
     pub at: f64,

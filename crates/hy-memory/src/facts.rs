@@ -20,18 +20,18 @@ const KEY_ORDER: [&str; 5] = ["decision", "date", "owner", "status", "other"];
 /// 事实的来源邮件。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Source {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub mid: String,
-    #[serde(default, rename = "messageId")]
+    #[serde(default, rename = "messageId", deserialize_with = "hy_core::stored::null_default")]
     pub message_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub subject: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub date: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub from: String,
     /// 公司内（同事）的邮件。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub internal: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -42,20 +42,21 @@ pub struct Source {
 pub struct Fact {
     pub id: String,
     pub project: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default, deserialize_with = "hy_core::stored::null_default")]
     pub kind: String,
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub date: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub sources: Vec<Source>,
     /// current / superseded / wrong / pending
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub replaces: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub actor: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub seq: f64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -212,8 +213,10 @@ pub fn merge(
             continue; // 只记用户的项目（5.2）。
         }
         let key = norm(&item.text);
+        // 本次已写的版本优先（同一封邮件的两条同样事实不重复加来源）。
         let same: Vec<Fact> = facts
             .values()
+            .filter(|f| !out.iter().any(|x| x.id == f.id))
             .chain(out.iter())
             .filter(|f| f.project == project && norm(&f.text) == key)
             .cloned()
@@ -223,7 +226,7 @@ pub fn merge(
         }
         if let Some(live) = same.iter().find(|f| f.state == "current" || f.state == "pending") {
             if live.sources.iter().all(|s| s.mid != source.mid) {
-                let mut f = out.iter().find(|x| x.id == live.id).cloned().unwrap_or_else(|| live.clone());
+                let mut f = live.clone();
                 f.sources.push(source.clone());
                 let n = f.sources.len();
                 f.sources.drain(..n.saturating_sub(10));

@@ -61,3 +61,9 @@ fn status_history_and_what_is_left_to_confirm() {
         (3, "", json!(1))
     );
 }
+
+#[test]
+fn nulls_in_a_stored_task_read_as_empty() {
+    let t: Result<Task, _> = serde_json::from_value(json!({"id": 1, "content": "c", "due": null, "owner": null}));
+    assert_eq!(t.map(|t| (t.due, t.owner)).ok(), Some((String::new(), String::new())));
+}

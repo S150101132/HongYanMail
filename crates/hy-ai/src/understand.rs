@@ -74,8 +74,11 @@ fn known_projects(items: &[Project], clean: &dyn Fn(&str) -> String) -> String {
             .iter()
             .filter(|p| p.parent.is_empty() && (p.role == role || (role == "own" && p.role.is_empty())))
             .map(|p| {
-                let systems: Vec<String> =
-                    items.iter().filter(|x| x.parent == p.name).map(|x| clean(&x.name)).collect();
+                let systems: Vec<String> = items
+                    .iter()
+                    .filter(|x| !x.name.is_empty() && !p.name.is_empty() && x.parent == p.name)
+                    .map(|x| clean(&x.name))
+                    .collect();
                 let tail =
                     if systems.is_empty() { String::new() } else { format!("（系统：{}）", systems.join("、")) };
                 format!("{}{tail}", clean(&p.name))
@@ -205,19 +208,19 @@ pub struct NoteChange {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     pub kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub sure: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub gist: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub tag: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub ask: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub due: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub project: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "hy_core::stored::null_default")]
     pub facts: Vec<Fact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskLink>,
