@@ -52,24 +52,81 @@ pub struct Task {
     pub latest: String,
     #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub owner: String,
-    #[serde(deserialize_with = "hy_core::stored::null_default")]
-    pub start: String,
-    #[serde(deserialize_with = "hy_core::stored::null_default")]
-    pub due: String,
-    #[serde(deserialize_with = "hy_core::stored::null_default")]
-    pub end: String,
+    pub start: When,
+    pub due: When,
+    pub end: When,
     #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub blockers: String,
     #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub next: String,
-    #[serde(deserialize_with = "hy_core::stored::null_default")]
-    pub updated: String,
+    pub updated: When,
     #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub history: String,
     #[serde(deserialize_with = "hy_core::stored::null_default")]
     pub acceptance: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// 日期字段的值：ISO 日期（或空），或从 Excel 读来、认不出日期的原文（原系统存成 `{"text": …}`，导出时原样写回）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct When {
+    pub value: String,
+    /// 原文（不是日期）。
+    pub text: bool,
+}
+
+impl When {
+    pub fn day(value: impl Into<String>) -> Self {
+        Self { value: value.into(), text: false }
+    }
+
+    pub fn text(value: impl Into<String>) -> Self {
+        Self { value: value.into(), text: true }
+    }
+
+    /// 显示的文字（原文或日期）。
+    pub fn shown(&self) -> &str {
+        &self.value
+    }
+
+    /// 是真正的日期时给出它（原文即使长得像日期也不算，与原系统一致）。
+    pub fn as_day(&self) -> Option<&str> {
+        (!self.text && is_day(&self.value)).then_some(self.value.as_str())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.value.is_empty()
+    }
+}
+
+impl From<&str> for When {
+    fn from(value: &str) -> Self {
+        Self::day(value)
+    }
+}
+
+impl Serialize for When {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.text {
+            let mut map = serde_json::Map::new();
+            map.insert("text".into(), Value::String(self.value.clone()));
+            map.serialize(s)
+        } else {
+            s.serialize_str(&self.value)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for When {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Option::<Value>::deserialize(d)? {
+            None | Some(Value::Null) => Self::default(),
+            Some(Value::String(v)) => Self::day(v),
+            Some(Value::Object(m)) => Self::text(m.get("text").and_then(Value::as_str).unwrap_or_default()),
+            Some(_) => return Err(serde::de::Error::custom("date field")),
+        })
+    }
 }
 
 impl Task {
@@ -86,20 +143,31 @@ impl Task {
             "status" => &self.status,
             "latest" => &self.latest,
             "owner" => &self.owner,
-            "start" => &self.start,
-            "due" => &self.due,
-            "end" => &self.end,
+            "start" => self.start.shown(),
+            "due" => self.due.shown(),
+            "end" => self.end.shown(),
             "blockers" => &self.blockers,
             "next" => &self.next,
-            "updated" => &self.updated,
+            "updated" => self.updated.shown(),
             "history" => &self.history,
             "acceptance" => &self.acceptance,
             _ => return None,
         })
     }
 
-    /// 写一个文字字段（id 以外）；不认识的字段返回 false。
+    /// 写一个文字字段（id 以外；日期字段写成日期）；不认识的字段返回 false。
     pub fn set(&mut self, field: &str, value: String) -> bool {
+        let date = match field {
+            "start" => Some(&mut self.start),
+            "due" => Some(&mut self.due),
+            "end" => Some(&mut self.end),
+            "updated" => Some(&mut self.updated),
+            _ => None,
+        };
+        if let Some(slot) = date {
+            *slot = When::day(value);
+            return true;
+        }
         let slot = match field {
             "system" => &mut self.system,
             "content" => &mut self.content,
@@ -107,12 +175,8 @@ impl Task {
             "status" => &mut self.status,
             "latest" => &mut self.latest,
             "owner" => &mut self.owner,
-            "start" => &mut self.start,
-            "due" => &mut self.due,
-            "end" => &mut self.end,
             "blockers" => &mut self.blockers,
             "next" => &mut self.next,
-            "updated" => &mut self.updated,
             "history" => &mut self.history,
             "acceptance" => &mut self.acceptance,
             _ => return false,
@@ -226,7 +290,7 @@ pub fn append_history(history: &str, on_day: &str, line: &str) -> String {
 }
 
 pub fn overdue(task: &Task, today: &str) -> bool {
-    task.is_open() && is_day(&task.due) && task.due.as_str() < today
+    task.is_open() && task.due.as_day().is_some_and(|due| due < today)
 }
 
 /// 留待确认的字段（显示为「待确认」，从不自动填）。

@@ -54,7 +54,7 @@ fn reads_a_store_written_by_the_original_system() {
     let store = open(&scratch.0.join("python.db"));
     let t = store.task(1).unwrap_or_default();
     assert_eq!(
-        (t.content.as_str(), t.latest.as_str(), t.due.as_str(), store.rev(1)),
+        (t.content.as_str(), t.latest.as_str(), t.due.shown(), store.rev(1)),
         ("合成任务", "第二版", "2026-10-20", Some(2))
     );
     let events = store.events(Some(1), None).unwrap_or_else(|e| panic!("{e}"));

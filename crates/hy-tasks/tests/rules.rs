@@ -1,7 +1,7 @@
 //! 任务表规则。
 
 use hy_core::ErrorCode;
-use hy_tasks::rules::{self, Task};
+use hy_tasks::rules::{self, Task, When};
 use serde_json::{Map, Value, json};
 
 fn fields(v: Value) -> Map<String, Value> {
@@ -65,5 +65,17 @@ fn status_history_and_what_is_left_to_confirm() {
 #[test]
 fn nulls_in_a_stored_task_read_as_empty() {
     let t: Result<Task, _> = serde_json::from_value(json!({"id": 1, "content": "c", "due": null, "owner": null}));
-    assert_eq!(t.map(|t| (t.due, t.owner)).ok(), Some((String::new(), String::new())));
+    assert_eq!(t.map(|t| (t.due, t.owner)).ok(), Some((When::default(), String::new())));
+}
+
+#[test]
+fn a_date_kept_as_excel_text_survives_and_is_never_a_day() {
+    let raw = json!({"id": 2, "status": "进行中", "due": {"text": "下周"}, "start": "2026-01-05"});
+    let t: Task = serde_json::from_value(raw.clone()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((t.due.shown(), t.due.as_day(), t.start.as_day()), ("下周", None, Some("2026-01-05")));
+    assert_eq!(serde_json::to_value(&t).unwrap_or_else(|e| panic!("{e}"))["due"], raw["due"]);
+    let looks_like_a_day: Task =
+        serde_json::from_value(json!({"id": 3, "status": "进行中", "due": {"text": "2020-01-01"}}))
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rules::overdue(&looks_like_a_day, "2026-01-01"), "the original system never treats kept text as a date");
 }
