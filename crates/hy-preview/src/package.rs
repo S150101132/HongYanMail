@@ -231,7 +231,7 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, OfficeError
 }
 
 /// 用 `roxmltree` 解析 XML（默认拒绝 DTD，防止实体展开攻击）。
-pub(crate) fn parse_xml(text: &str) -> Result<Document<'_>, OfficeError> {
+pub fn parse_xml(text: &str) -> Result<Document<'_>, OfficeError> {
     Document::parse(text).map_err(|_| OfficeError::Damaged)
 }
 
@@ -339,12 +339,12 @@ impl<'a> Package<'a> {
         Ok(Some(buf))
     }
 
-    pub(crate) fn xml_text(&mut self, name: &str) -> Result<String, OfficeError> {
+    pub fn xml_text(&mut self, name: &str) -> Result<String, OfficeError> {
         let raw = self.read(name)?;
         decode_xml_bytes(&raw)
     }
 
-    pub(crate) fn xml_text_opt(&mut self, name: &str) -> Result<Option<String>, OfficeError> {
+    pub fn xml_text_opt(&mut self, name: &str) -> Result<Option<String>, OfficeError> {
         match self.read_opt(name)? {
             Some(raw) => decode_xml_bytes(&raw).map(Some),
             None => Ok(None),
@@ -352,7 +352,7 @@ impl<'a> Package<'a> {
     }
 
     /// 解析部件的内部关系表（忽略 `TargetMode="External"`）。
-    pub(crate) fn rels(&mut self, part: &str) -> Result<RelMap, OfficeError> {
+    pub fn rels(&mut self, part: &str) -> Result<RelMap, OfficeError> {
         let (base, _) = split_dir_file(part);
         let Some(xml) = self.xml_text_opt(&rels_path(part))? else {
             return Ok(HashMap::new());

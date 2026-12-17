@@ -2,3 +2,4 @@
 
 pub mod rules;
 pub mod store;
+pub mod xlsx;

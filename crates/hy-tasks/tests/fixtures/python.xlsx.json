@@ -1,0 +1,140 @@
+{
+ "name": "进行中",
+ "rows": {
+  "1": {
+   "attrs": {
+    "ht": "30",
+    "customHeight": "1"
+   },
+   "cells": {
+    "0": [
+     "s",
+     "任务 <表> & \"引号\"",
+     "1"
+    ]
+   }
+  },
+  "4": {
+   "attrs": {},
+   "cells": {
+    "0": [
+     "s",
+     "编号",
+     "0"
+    ],
+    "1": [
+     "s",
+     "内容",
+     "0"
+    ],
+    "2": [
+     "s",
+     "优先级",
+     "0"
+    ]
+   }
+  },
+  "5": {
+   "attrs": {},
+   "cells": {
+    "0": [
+     "n",
+     "1",
+     "0"
+    ],
+    "1": [
+     "s",
+     " 前后空格\n第二行 ",
+     "1"
+    ],
+    "2": [
+     "s",
+     "高",
+     "0"
+    ]
+   }
+  },
+  "6": {
+   "attrs": {},
+   "cells": {
+    "0": [
+     "n",
+     "2.5",
+     "0"
+    ],
+    "1": [
+     "b",
+     "1",
+     "0"
+    ],
+    "2": [
+     "",
+     "",
+     "1"
+    ]
+   }
+  }
+ },
+ "layout": {
+  "cols": [
+   {
+    "min": "1",
+    "max": "1",
+    "width": "12"
+   }
+  ],
+  "view": {
+   "showGridLines": "0"
+  },
+  "pane": {
+   "ySplit": "4",
+   "topLeftCell": "A5",
+   "state": "frozen"
+  },
+  "rowHeight": "18",
+  "cf": [
+   {
+    "col": "E",
+    "rules": [
+     {
+      "type": "containsText",
+      "dxfId": "0",
+      "priority": "1",
+      "operator": "containsText",
+      "text": "高"
+     }
+    ]
+   }
+  ],
+  "dv": [
+   {
+    "col": "E",
+    "type": "list",
+    "formula": "\"高,中,低\""
+   }
+  ],
+  "margins": {
+   "left": "0.7",
+   "right": "0.7",
+   "top": "0.75",
+   "bottom": "0.75",
+   "header": "0.3",
+   "footer": "0.3"
+  },
+  "table": {
+   "name": "T1",
+   "displayName": "T1",
+   "ref": "A4:C6",
+   "columns": [
+    "编号",
+    "内容",
+    "优先级"
+   ],
+   "filter": true,
+   "style": {
+    "name": "TableStyleMedium2",
+    "showRowStripes": "1"
+   }
+  }
+ }
+}
