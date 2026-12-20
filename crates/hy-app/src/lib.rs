@@ -8,6 +8,7 @@ mod assist;
 pub mod certificates;
 mod compose;
 mod memory;
+mod notes;
 pub mod online;
 mod people;
 pub mod prefs;
@@ -265,7 +266,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 8] = [
+        const DOMAINS: [Domain; 9] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -274,6 +275,7 @@ impl App {
             App::ai_action,
             App::assist_action,
             App::about_action,
+            App::note_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

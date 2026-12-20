@@ -1,7 +1,6 @@
 # 界面调用、Rust 版尚未接入的方法（每行一个）。接入一个删一行；tests/methods.rs 检查。
 aboutDraft
 aboutPrepare
-aboutToNote
 archiveScan
 archiveStatus
 archiveView
@@ -29,14 +28,8 @@ memoryRecent
 memoryWeek
 memoryWeekBrief
 networkCheck
-noteRemove
-noteSave
-noteStale
-noteState
-noteUndo
 notesBackfill
 notesBackfillPlan
-notesList
 reschedule
 searchArchive
 setArchiveFolder

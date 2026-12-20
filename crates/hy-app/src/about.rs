@@ -27,7 +27,7 @@ impl App {
     }
 
     /// 页面：四组（各有几条太长发不出去）和全部条目。
-    fn about_me(&self) -> AppResult<Value> {
+    pub(crate) fn about_me_view(&self) -> AppResult<Value> {
         let items = self.profile_items()?;
         let fitted = profile::cut(&items, false);
         let groups: Vec<Value> = GROUPS
@@ -106,13 +106,13 @@ impl App {
                 }
                 let (items, added) = profile::merged(&self.profile_items()?, made)?;
                 self.save_profile(&items)?;
-                let mut out = self.about_me()?;
+                let mut out = self.about_me_view()?;
                 out["added"] = json!(added);
                 return Ok(out);
             }
             _ => {}
         }
-        self.about_me()
+        self.about_me_view()
     }
 
     /// 加一条（没有 id）、改或删一条；用户写的、改的归用户。src 'fix' 和 mid：改正那封邮件的卡片时给的理由。

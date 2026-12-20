@@ -535,3 +535,25 @@ fn about_me_entries_are_the_users() {
     let left = ok(call(&s.app, "aboutRemove", json!({"ids": [id]})));
     assert_eq!(left["entries"].as_array().map(Vec::len), Some(1));
 }
+
+/// 资料：新建、锁定、删除；从「人」移到资料后条目变成以前。
+#[test]
+fn notes_are_saved_and_people_move_into_them() {
+    let s = setup("notes");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let saved = ok(call(&s.app, "noteSave", json!({"title": "客户 A", "text": "联系人张三\n每周例会"})));
+    let id = saved["saved"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(saved["notes"].as_array().map(Vec::len), Some(1), "{saved}");
+    assert_eq!(saved["notes"][0]["ref"], "N1");
+    ok(call(&s.app, "noteState", json!({"id": id, "locked": true})));
+    let person =
+        ok(call(&s.app, "aboutEntry", json!({"group": "people", "text": "李四是客户 PM", "email": "li@x.invalid"})));
+    let pid = person["entries"][0]["id"].clone();
+    let moved = ok(call(&s.app, "aboutToNote", json!({"ids": [pid], "note": id})));
+    assert_eq!((moved["added"].as_u64(), moved["entries"][0]["state"].as_str()), (Some(1), Some("past")), "{moved}");
+    assert_eq!(ok(call(&s.app, "noteRemove", json!({"id": id})))["notes"], json!([]));
+    assert_eq!(
+        call(&s.app, "noteState", json!({"id": "x", "locked": "yes"})).err().map(|e| e.code),
+        Some(ErrorCode::NoteInvalid)
+    );
+}
