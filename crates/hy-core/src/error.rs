@@ -236,6 +236,9 @@ error_codes! {
     TaskStoreLocked = "TASK_STORE_LOCKED" => "无法打开本机任务库（需要当初创建它的 Windows 用户）。可从任务文件夹的 任务数据.json 恢复。",
 }
 
+/// 连不上服务器（原 NETWORK_CODES）：离线发件箱排队、断网重试、显示缓存都以它为准。
+pub const NETWORK: [ErrorCode; 2] = [ErrorCode::NetworkError, ErrorCode::TlsError];
+
 impl fmt::Display for ErrorCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())

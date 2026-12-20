@@ -108,7 +108,7 @@ fn read_retry<T>(mut f: impl FnMut() -> AppResult<T>) -> AppResult<T> {
     let mut attempt = 0;
     loop {
         match f() {
-            Err(e) if attempt < 2 && matches!(e.code, ErrorCode::NetworkError | ErrorCode::TlsError) => attempt += 1,
+            Err(e) if attempt < 2 && hy_core::error::NETWORK.contains(&e.code) => attempt += 1,
             other => return other,
         }
     }

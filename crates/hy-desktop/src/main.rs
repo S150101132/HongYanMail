@@ -23,6 +23,8 @@ use wry::http::{Request, Response, StatusCode, header::CONTENT_TYPE};
 const APP_URL: &str = "https://hongyan.app/index.html";
 #[cfg(not(windows))]
 const APP_URL: &str = "hongyan://app/index.html";
+mod natives;
+
 const SHIM: &str = include_str!("qwebchannel.js");
 /// 只读、不排队的方法（原系统的 fast / reader 线程池）。
 const READERS: [&str; 7] =
@@ -32,6 +34,7 @@ const READERS: [&str; 7] =
 enum UserEvent {
     Reply(String, bool, String),
     Event(String, String),
+    Window(natives::Window),
 }
 
 /// 界面文件夹：`HONGYAN_WEB_DIR`，否则程序旁的 `web`，开发时是仓库里的 `web`。
@@ -88,6 +91,40 @@ fn serve(web: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>>
 enum Job {
     Page(String, String, String),
     Release(String, i64),
+    /// 收信（定时、立即收信、断网后重试）；结果作为 synced / syncError 事件广播。
+    Poll,
+}
+
+fn error_payload(e: &AppError) -> Value {
+    let code = e.code.as_str();
+    json!({"code": code, "message": user_message(code)})
+}
+
+/// 收一次信；成功后补发离线发件箱（原 internal:poll / internal:flush）。断网时 15 秒后重试。
+fn poll(app: &App, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Sender<Job>) {
+    let emit = |name: &str, value: &Value| {
+        let _ = proxy.send_event(UserEvent::Event(name.into(), value.to_string()));
+    };
+    match app.call("poll", &Map::new()) {
+        Ok(value) => {
+            emit("synced", &value);
+            if let Ok(flushed) = app.call("flushOutbox", &Map::new())
+                && flushed["results"].as_array().is_some_and(|r| !r.is_empty())
+            {
+                emit("outboxFlushed", &flushed);
+            }
+        }
+        Err(e) => {
+            if hy_core::error::NETWORK.contains(&e.code) {
+                let serial = serial.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    let _ = serial.send(Job::Poll);
+                });
+            }
+            emit("syncError", &error_payload(&e));
+        }
+    }
 }
 
 /// 发送进入撤销等待（state Held）时，等 delayMs 后把发出排到邮件线程上（原 hold_send 计时器）。
@@ -173,6 +210,7 @@ fn main() -> wry::Result<()> {
                         hold_if_held(&method, ok, &payload, &again);
                         let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
                     }
+                    Job::Poll => poll(&app, &proxy, &again),
                     Job::Release(local_id, revision) => {
                         // 撤销等待结束：结果作为 sendResult 事件广播（原 internal:release）。
                         let value = app.release_send(&local_id, revision).unwrap_or_else(|e| {
@@ -185,8 +223,11 @@ fn main() -> wry::Result<()> {
             }
         });
     }
+    app.set_opener(Box::new(natives::shell_open));
     let ipc_app = app.clone();
     let ipc_proxy = proxy.clone();
+    let loop_serial = serial.clone();
+    let interval = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let webview = WebViewBuilder::new()
         .with_custom_protocol("hongyan".into(), move |_id, request| serve(&web, &request))
         .with_https_scheme(true)
@@ -194,7 +235,26 @@ fn main() -> wry::Result<()> {
             let Some(call) = serde_json::from_str::<Value>(request.body()).ok() else { return };
             let text = |k: &str| call.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
             let (id, method, args) = (text("id"), text("method"), text("args"));
-            if READERS.contains(&method.as_str()) {
+            if natives::ALL_NATIVE.contains(&method.as_str()) {
+                let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
+                std::thread::spawn(move || {
+                    let params = serde_json::from_str::<Value>(&args)
+                        .ok()
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default();
+                    let window = |w| {
+                        let _ = proxy.send_event(UserEvent::Window(w));
+                    };
+                    let (ok, payload) = match natives::call(&app, &method, &params, &window) {
+                        Ok(mut value) => {
+                            hy_core::error::with_text(&mut value);
+                            (true, value.to_string())
+                        }
+                        Err(e) => (false, error_payload(&e).to_string()),
+                    };
+                    let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
+                });
+            } else if READERS.contains(&method.as_str()) {
                 let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
                 std::thread::spawn(move || {
                     let (ok, payload) = run(&app, &method, &args, &proxy);
@@ -218,6 +278,31 @@ fn main() -> wry::Result<()> {
                 let script = format!("window.__hyEvent({},{})", Value::String(name), Value::String(payload));
                 let _ = webview.evaluate_script(&script);
             }
+            Event::UserEvent(UserEvent::Window(w)) => match w {
+                natives::Window::Unread(n) => {
+                    window.set_title(&if n > 0 { format!("鸿雁 ({n})") } else { "鸿雁".to_owned() })
+                }
+                natives::Window::Close => *control_flow = ControlFlow::Exit,
+                natives::Window::SyncNow => {
+                    let _ = loop_serial.send(Job::Poll);
+                }
+                natives::Window::Sync(seconds) => {
+                    // 第一次开计时器；之后只改间隔。
+                    if interval.swap(seconds, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        let (interval, serial) = (interval.clone(), loop_serial.clone());
+                        std::thread::spawn(move || {
+                            loop {
+                                let wait = interval.load(std::sync::atomic::Ordering::SeqCst).max(30);
+                                std::thread::sleep(std::time::Duration::from_secs(wait));
+                                if serial.send(Job::Poll).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                    let _ = loop_serial.send(Job::Poll);
+                }
+            },
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
             _ => {}
         }

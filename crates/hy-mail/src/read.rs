@@ -24,7 +24,7 @@ pub const DOC_BUDGET: usize = 200 * 1024 * 1024;
 pub const PARTED: &str = "server-parts";
 /// 预取时只解析这么大以内的邮件。
 const WARM_LIMIT: usize = 5 * 1024 * 1024;
-pub(crate) const OFFLINE: [ErrorCode; 2] = [ErrorCode::NetworkError, ErrorCode::TlsError];
+pub(crate) const OFFLINE: [ErrorCode; 2] = hy_core::error::NETWORK;
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)

@@ -1,0 +1,333 @@
+//! 宿主处理的方法（原 shell.py 的 native_*）：对话框、剪贴板、打开链接和文件、定时收信、窗口。
+//! 只回固定结果或固定错误码；路径只在用户自己选的时候才回给界面。
+
+use hy_app::App;
+use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_mail::attachments::safe_file_name;
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
+pub const NATIVE: [&str; 17] = [
+    "setTitleBar",
+    "runtimeStatus",
+    "startSync",
+    "syncNow",
+    "setUnread",
+    "allowRemoteImages",
+    "openExternal",
+    "revealPath",
+    "pickFolder",
+    "pickFiles",
+    "pickReference",
+    "unlockCertificate",
+    "saveAttachment",
+    "saveAllAttachments",
+    "copyText",
+    "closeWindow",
+    "quit",
+];
+
+/// 宿主方法：原系统有的全部名字（含尚未接入的），用来把它们和后端方法分开。
+pub const ALL_NATIVE: [&str; 33] = [
+    "allowRemoteImages",
+    "closePreview",
+    "closeReaders",
+    "closeWindow",
+    "copyImage",
+    "copyMail",
+    "copyText",
+    "exportPdf",
+    "findText",
+    "noteExport",
+    "noteImport",
+    "notifyMain",
+    "openAttachedMail",
+    "openExternal",
+    "openReader",
+    "pickFiles",
+    "pickFolder",
+    "pickPst",
+    "pickReference",
+    "previewPdfPage",
+    "printMessage",
+    "quit",
+    "replaceMisspelled",
+    "revealPath",
+    "runtimeStatus",
+    "saveAllAttachments",
+    "saveAttachment",
+    "setTitleBar",
+    "setUnread",
+    "startSync",
+    "syncNow",
+    "unlockCertificate",
+    "usageExport",
+];
+
+/// 宿主要在窗口线程上做的事。
+#[derive(Debug)]
+pub enum Window {
+    Unread(i64),
+    Close,
+    Sync(u64),
+    SyncNow,
+}
+
+static LAST_SAVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn writable(dir: &Path) -> bool {
+    std::fs::create_dir_all(dir).is_ok() && {
+        let probe = dir.join(".write-test");
+        let ok = std::fs::write(&probe, b"").is_ok();
+        let _ = std::fs::remove_file(&probe);
+        ok
+    }
+}
+
+/// 保存对话框从哪里开始：上次用的文件夹，否则“下载”，否则数据目录里的“下载”。
+fn save_dir(app: &App) -> PathBuf {
+    let last = LAST_SAVE_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let downloads = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads"));
+    last.into_iter().chain(downloads).find(|d| writable(d)).unwrap_or_else(|| app.data_dir.join("下载"))
+}
+
+fn saved(target: &Path) {
+    *LAST_SAVE_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = target.parent().map(Path::to_path_buf);
+}
+
+/// 文件读写失败：没有权限是 WRITE_DENIED，其余是内部错误（和原系统相同）。
+fn io_error(e: std::io::Error) -> AppError {
+    AppError::new(if e.kind() == std::io::ErrorKind::PermissionDenied {
+        ErrorCode::WriteDenied
+    } else {
+        ErrorCode::Internal
+    })
+}
+
+fn explorer() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("explorer.exe")
+}
+
+/// 用默认程序打开：交给正在运行的资源管理器，而不是作为本程序的子进程。
+pub fn shell_open(path: &Path) -> AppResult<()> {
+    std::process::Command::new(explorer()).arg(path).spawn().map(|_| ()).map_err(io_error)
+}
+
+fn reveal(path: &str) -> bool {
+    let text: String = path.trim().chars().take(500).collect();
+    let Ok(path) = std::fs::canonicalize(&text) else { return false };
+    let mut cmd = std::process::Command::new(explorer());
+    if path.is_dir() {
+        cmd.arg(&path);
+    } else {
+        cmd.arg(format!("/select,{}", path.display()));
+    }
+    cmd.spawn().is_ok()
+}
+
+fn media_type(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "htm" | "html" => "text/html",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "zip" => "application/zip",
+        "eml" => "message/rfc822",
+        "csv" => "text/csv",
+        _ => "application/octet-stream",
+    }
+}
+
+fn str_arg<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
+    params.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn bool_arg(params: &Map<String, Value>, key: &str) -> bool {
+    params.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// 一个宿主方法。`window` 把窗口上的事交回事件循环线程。
+pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn Fn(Window)) -> AppResult<Value> {
+    use base64::Engine;
+    if !NATIVE.contains(&method) {
+        return Err(ErrorCode::OperationNotAllowed.into());
+    }
+    let value = match method {
+        "setTitleBar" | "allowRemoteImages" => json!(true), // 标题栏着色、远程图片拦截由页面自己的 CSP 管。
+        "runtimeStatus" => json!({"sandboxed": true, "dataDir": app.data_dir.display().to_string()}),
+        "startSync" => {
+            let seconds = params.get("seconds").and_then(Value::as_u64).unwrap_or(60);
+            window(Window::Sync(seconds.clamp(30, 3600)));
+            json!(true)
+        }
+        "syncNow" => {
+            window(Window::SyncNow);
+            json!(true)
+        }
+        "setUnread" => {
+            window(Window::Unread(params.get("count").and_then(Value::as_i64).unwrap_or(0)));
+            json!(true)
+        }
+        "openExternal" => {
+            let url = str_arg(params, "url");
+            let lower = url.to_lowercase();
+            if (lower.starts_with("https://") || lower.starts_with("http://"))
+                && url.len() < 4000
+                && !url.contains(['"', '\n'])
+            {
+                let _ = std::process::Command::new(explorer()).arg(url).spawn();
+            }
+            json!(true)
+        }
+        "revealPath" => json!(reveal(str_arg(params, "path"))),
+        "pickFolder" => {
+            let title: String = str_arg(params, "title").chars().take(60).collect();
+            let title = if title.is_empty() { "选择文件夹".to_owned() } else { title };
+            let picked = rfd::FileDialog::new().set_title(title).pick_folder();
+            json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
+        }
+        "pickReference" => {
+            let picked = rfd::FileDialog::new()
+                .set_title("选择参考资料")
+                .add_filter("文本", &["md", "markdown", "txt"])
+                .pick_file();
+            json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
+        }
+        "pickFiles" => {
+            let dialog = if bool_arg(params, "images") {
+                rfd::FileDialog::new()
+                    .set_title("插入图片")
+                    .add_filter("图片", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
+            } else {
+                rfd::FileDialog::new().set_title("添加附件")
+            };
+            let mut out = Vec::new();
+            for path in dialog.pick_files().unwrap_or_default() {
+                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
+                if size > 10 * 1024 * 1024 {
+                    return Err(ErrorCode::AttachmentTooLarge.into());
+                }
+                let data = std::fs::read(&path).map_err(io_error)?;
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                out.push(json!({"name": name, "type": media_type(&name), "size": data.len(),
+                    "data": base64::engine::general_purpose::STANDARD.encode(&data)}));
+            }
+            json!(out)
+        }
+        "unlockCertificate" => {
+            let start = app
+                .call("certificateStatus", &Map::new())
+                .ok()
+                .and_then(|s| {
+                    ["certificates", "unavailable"].iter().find_map(|k| {
+                        s.get(*k)?.as_array()?.iter().find_map(|i| {
+                            let parent = Path::new(i.get("path")?.as_str()?).parent()?.to_path_buf();
+                            parent.is_dir().then_some(parent)
+                        })
+                    })
+                })
+                .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
+            let mut dialog = rfd::FileDialog::new().set_title("选择个人证书").add_filter("证书", &["pfx", "p12"]);
+            if let Some(dir) = start {
+                dialog = dialog.set_directory(dir);
+            }
+            match dialog.pick_file() {
+                None => json!(false),
+                Some(path) => app.unlock_certificate(
+                    &path.display().to_string(),
+                    str_arg(params, "password"),
+                    bool_arg(params, "remember"),
+                )?,
+            }
+        }
+        "saveAttachment" => {
+            let account = app.account()?;
+            let attachment = account.mail.attachment(str_arg(params, "mid"), str_arg(params, "part"))?;
+            let picked = rfd::FileDialog::new()
+                .set_title("保存附件")
+                .set_directory(save_dir(app))
+                .set_file_name(safe_file_name(&attachment.name))
+                .save_file();
+            match picked {
+                None => json!(false),
+                Some(target) => {
+                    std::fs::write(&target, &attachment.data).map_err(io_error)?;
+                    saved(&target);
+                    json!(true)
+                }
+            }
+        }
+        "saveAllAttachments" => {
+            let account = app.account()?;
+            let doc = account.mail.document(str_arg(params, "mid"))?;
+            let Some(folder) =
+                rfd::FileDialog::new().set_title("保存全部附件到").set_directory(save_dir(app)).pick_folder()
+            else {
+                return Ok(json!(0));
+            };
+            let mut count = 0;
+            for info in &doc.doc.attachments {
+                let Some(data) = doc.doc.attachment_payloads.get(&info.part_id) else { continue };
+                let name = safe_file_name(&info.name);
+                let (stem, suffix) = match name.rfind('.') {
+                    Some(i) if i > 0 => (name[..i].to_owned(), name[i..].to_owned()),
+                    _ => (name.clone(), String::new()),
+                };
+                let mut target = folder.join(&name);
+                let mut n = 1;
+                while target.exists() {
+                    target = folder.join(format!("{stem} ({n}){suffix}"));
+                    n += 1;
+                }
+                std::fs::write(&target, data).map_err(io_error)?;
+                saved(&target);
+                count += 1;
+            }
+            json!(count)
+        }
+        "copyText" => {
+            let Some(text) = params.get("text").and_then(Value::as_str) else {
+                return Err(ErrorCode::InvalidRequest.into());
+            };
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.set_text(text.to_owned()))
+                .map_err(|_| AppError::new(ErrorCode::Internal))?;
+            json!(true)
+        }
+        "closeWindow" | "quit" => {
+            window(Window::Close);
+            json!(true)
+        }
+        _ => return Err(ErrorCode::OperationNotAllowed.into()),
+    };
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ALL_NATIVE, NATIVE};
+
+    /// 宿主方法名与原系统契约快照一致；已接入的是其中一部分，其余（打印、PDF 页、读信窗口、复制邮件等）待接。
+    #[test]
+    fn native_names_follow_the_contract() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../hy-app/tests/fixtures/native_methods.txt");
+        let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{e}"));
+        let contract: Vec<&str> =
+            text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        assert_eq!(contract, ALL_NATIVE.to_vec());
+        assert!(NATIVE.iter().all(|n| ALL_NATIVE.contains(n)));
+    }
+}

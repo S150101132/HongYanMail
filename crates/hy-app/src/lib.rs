@@ -210,6 +210,15 @@ impl App {
         Ok(result)
     }
 
+    /// 解锁个人证书（宿主弹出选文件对话框后调用）；返回证书状态。
+    pub fn unlock_certificate(&self, path: &str, password: &str, remember: bool) -> AppResult<Value> {
+        self.certificates().unlock(path, password, remember)?;
+        self.clear_documents();
+        let mut status = self.certificates().status();
+        hy_core::error::with_text(&mut status);
+        Ok(status)
+    }
+
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
