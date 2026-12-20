@@ -133,3 +133,8 @@
     起标题的参数顺序是（内容，系统，状态）。
   - 未验证：真实 AI 调用、真实定时邮件改期（假服务器只覆盖校验和拒绝路径）、真实网络检测。
   - 剩：本地存档（新 crate hy-archive）、问鸿雁与助理卡片、关于我初版、MCP（B15）。
+
+## B14 继续（2026-12-20 夜）
+- ea00c43 本地存档接入应用：hy-mail 加 LocalSource（arc: 原文和列表行由存档给）；设置、扫描与 archiveProgress、列表、搜索、只读打开。.pst 暂用 NoPst（ARCHIVE_UNSUPPORTED），待用户确认是否在用。
+- 9e57c4d 「关于我」初版：hy-ai profile（参考资料 UTF-8/GB18030、材料、截断回答）；aboutPrepare / aboutDraft。
+- 下一步：askMailbox / cancelAsk 与 9 个 assistant* 方法。需要先把 ai/tools.py（约 950 行：search/read/contact、任务、计划卡片、起草、关联、邮件操作、记住、资料）移植成 hy-app 的 Tools 实现，工具说明原样生成到 hy-ai/src/prompts。
