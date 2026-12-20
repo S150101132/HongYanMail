@@ -569,3 +569,43 @@ pub fn attachment_texts(doc: &hy_mime::MessageDocument, pdf: Option<PdfText<'_>>
     }
     out
 }
+
+/// 存到本机时用的 Windows 安全文件名（保留扩展名）。和原系统 safe_file_name 相同。
+pub fn safe_file_name(name: &str) -> String {
+    let replaced: String =
+        name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || u32::from(c) < 0x20 { '_' } else { c }).collect();
+    let name = replaced.replace(',', "，");
+    let name = name.trim().trim_end_matches(['.', ' ']);
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) => (&name[..i], &name[i + 1..]),
+        None => (name, ""),
+    };
+    let reserved = {
+        let s = stem.trim().to_lowercase();
+        matches!(s.as_str(), "con" | "prn" | "aux" | "nul")
+            || ((s.starts_with("com") || s.starts_with("lpt"))
+                && s.len() == 4
+                && s[3..].chars().all(|c| c.is_ascii_digit()))
+    };
+    let stem = if reserved { format!("_{stem}") } else { stem.to_owned() };
+    let ext: String = ext.chars().take(16).collect();
+    let stem = if stem.is_empty() { "附件".to_owned() } else { stem };
+    let keep = 120usize.saturating_sub(ext.chars().count()).max(1);
+    let stem: String = stem.chars().take(keep).collect();
+    if ext.is_empty() { stem } else { format!("{stem}.{ext}") }
+}
+
+#[cfg(test)]
+mod safe_name_tests {
+    use super::safe_file_name;
+
+    #[test]
+    fn names_are_safe_on_windows() {
+        assert_eq!(safe_file_name("a/b:c, d.txt. "), "a_b_c， d.txt");
+        assert_eq!(safe_file_name("CON.txt"), "_CON.txt");
+        assert_eq!(safe_file_name(""), "附件");
+        assert_eq!(safe_file_name(".bashrc"), "附件.bashrc");
+        assert_eq!((safe_file_name("com1"), safe_file_name("com12")), ("_com1".into(), "com12".into()));
+        assert_eq!(safe_file_name(&format!("{}.pdf", "x".repeat(130))).len(), 121); // 与原系统相同：主干 117 + ".pdf"
+    }
+}

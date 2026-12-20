@@ -288,3 +288,22 @@ fn contacts_and_recipient_groups() {
     assert_eq!(ok(call(&s.app, "messageRecipients", json!({"mid": "m1"}))), json!([]));
     assert_eq!(ok(call(&s.app, "deleteRecipientGroup", json!({"group_id": group["id"]}))), json!([]));
 }
+
+#[test]
+fn poll_reports_new_unread_mail_after_the_first_sync() {
+    let s = setup("poll");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw"})));
+    ok(call(&s.app, "folders", json!({})));
+    let first = ok(call(&s.app, "poll", json!({})));
+    assert_eq!(
+        (first["inbox"].as_str(), first["new"].clone(), first["rows"][0]["id"].as_str()),
+        (Some("1"), json!([]), Some("m1"))
+    );
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = opened.clone();
+    s.app.set_opener(Box::new(move |p| {
+        seen.lock().unwrap_or_else(|e| e.into_inner()).push(p.to_path_buf());
+        Ok(())
+    }));
+    assert_eq!(ok(call(&s.app, "encryptionCheck", json!({"recipients": []}))), json!({"missing": [], "covered": []}));
+}

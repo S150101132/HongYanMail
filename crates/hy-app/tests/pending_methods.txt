@@ -47,9 +47,7 @@ noteUndo
 notesBackfill
 notesBackfillPlan
 notesList
-openAttachment
 precheck
-previewAttachment
 replyIdeas
 reschedule
 searchArchive
@@ -113,8 +111,6 @@ weeklySave
 aiEncrypted
 assistantDraftWrite
 draftReply
-encryptionCheck
-poll
 tasksCommand
 understandSetDone
 writeFromNote
