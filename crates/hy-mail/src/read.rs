@@ -321,6 +321,11 @@ impl Mail {
         Ok(raw)
     }
 
+    /// 已知的文件夹（不读网络）。
+    pub fn known_folders(&self) -> Vec<FolderView> {
+        lock(&self.folders).clone()
+    }
+
     /// 已在内存里的邮件（不读网络、不解析）；关联到任务时取信头用。
     pub fn cached_document(&self, mid: &str) -> Option<Arc<Document>> {
         lock(&self.docs).map.get(mid).cloned()

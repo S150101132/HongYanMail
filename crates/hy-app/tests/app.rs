@@ -397,3 +397,44 @@ fn ai_settings_keep_a_key_per_service_and_count_usage() {
     assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::UnderstandInvalid));
     assert_eq!(ok(call(&s.app, "aiEncrypted", json!({})))["allow"], true);
 }
+
+/// AI 服务按顺序给出的回答。
+struct Replies(std::sync::Mutex<Vec<String>>);
+
+impl hy_llm::Http for Replies {
+    fn send(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+        _: Option<&[u8]>,
+    ) -> Result<(u16, Box<dyn std::io::Read + Send>), hy_llm::Failure> {
+        let next = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(0);
+        let body = json!({"choices": [{"message": {"content": next}}], "usage": {"total_tokens": 10}});
+        Ok((200, Box::new(std::io::Cursor::new(body.to_string().into_bytes()))))
+    }
+}
+
+/// 总结这封：没下载的邮件不去下载；总结留在本机，再问直接给；回复方向只认邮件里写出的地址。
+#[test]
+fn summarize_and_reply_ideas_use_the_opened_mail() {
+    let s = setup("summary");
+    let answers = vec![
+        json!({"conclusion": "要开会", "points": ["周三"], "actions": [], "for_me": false, "who": ""}).to_string(),
+        json!({"ideas": [{"label": "同意", "hint": "确认参加"}, {"label": "转给", "hint": "x", "to": "nobody@else.invalid"}]})
+            .to_string(),
+    ];
+    s.app.set_ai_http(Arc::new(Replies(std::sync::Mutex::new(answers))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    let unopened = call(&s.app, "summarize", json!({"mid": "m1"}));
+    assert_eq!(unopened.err().map(|e| e.code), Some(ErrorCode::AiMailUnavailable));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
+    let first = ok(call(&s.app, "summarize", json!({"mid": "m1"})));
+    assert_eq!((first["conclusion"].as_str(), first["encrypted"].as_bool()), (Some("要开会"), Some(false)), "{first}");
+    assert_eq!(ok(call(&s.app, "summarize", json!({"mid": "m1"})))["cached"], true);
+    let ideas = ok(call(&s.app, "replyIdeas", json!({"mid": "m1"})));
+    assert_eq!(ideas["ideas"][0]["label"], "同意", "{ideas}");
+    assert!(ideas["ideas"][1].get("to").is_none(), "{ideas}");
+}

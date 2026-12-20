@@ -43,7 +43,6 @@ noteUndo
 notesBackfill
 notesBackfillPlan
 notesList
-replyIdeas
 reschedule
 searchArchive
 setArchiveFolder
@@ -51,7 +50,6 @@ setFeatureHidden
 setMcp
 setUnderstand
 styleTables
-summarize
 summarizeThread
 taskStoryTitles
 tasksAutoMail

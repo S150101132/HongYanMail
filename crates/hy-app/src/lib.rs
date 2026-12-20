@@ -3,8 +3,10 @@
 
 mod actions;
 mod ai;
+mod assist;
 pub mod certificates;
 mod compose;
+mod memory;
 pub mod online;
 mod people;
 pub mod prefs;
@@ -43,6 +45,8 @@ pub struct Account {
     pub drafts: Arc<DraftStore>,
     pub submitter: Arc<Submitter>,
     pub sending: Arc<Sending>,
+    /// 工作记忆库；打不开时是错误码（邮件照常用）。
+    pub(crate) memory: Result<Arc<hy_memory::store::MemoryStore>, ErrorCode>,
     identity: Arc<Mutex<(Vec<String>, String)>>,
     /// 这次运行已从服务器刷新过身份（快速启动时还是缓存的）。
     identity_fresh: std::sync::atomic::AtomicBool,
@@ -62,6 +66,8 @@ pub struct App {
     ai_lock: Mutex<()>,
     /// cancelAi：停下正在流式输出的回答。
     ai_cancel: std::sync::atomic::AtomicBool,
+    /// 改资料时一次一个。
+    notes_lock: Mutex<()>,
 }
 
 impl std::fmt::Debug for App {
@@ -162,6 +168,7 @@ impl App {
             ai: Mutex::new(ai::AiState::new(Arc::new(hy_llm::UreqHttp::new(std::time::Duration::from_secs(60))))),
             ai_lock: Mutex::new(()),
             ai_cancel: std::sync::atomic::AtomicBool::new(false),
+            notes_lock: Mutex::new(()),
         })
     }
 
@@ -240,13 +247,14 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 6] = [
+        const DOMAINS: [Domain; 7] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
             App::sync_action,
             App::task_action,
             App::ai_action,
+            App::assist_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {
@@ -343,7 +351,8 @@ impl App {
                     .unwrap_or_else(|| vec![username.to_owned()]);
                 let name = identity.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
                 let identity = Arc::new(Mutex::new((names, name)));
-                self.services(username, cache, mail, identity)
+                let memory = memory::open_store(&dir.join(format!("{key}.memory.db")), &*self.protector);
+                self.services(username, cache, mail, identity, memory)
             }
         };
         *self.account.write().unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
@@ -366,6 +375,7 @@ impl App {
         cache: Arc<MailCache>,
         mail: Arc<Mail>,
         identity: Arc<Mutex<(Vec<String>, String)>>,
+        memory: Result<Arc<hy_memory::store::MemoryStore>, ErrorCode>,
     ) -> Arc<Account> {
         let certs = Arc::new(MailCerts::new(mail.clone()));
         let drafts = Arc::new(DraftStore::new(&self.data_dir.join("drafts"), self.protector.clone()));
@@ -387,6 +397,7 @@ impl App {
             drafts,
             submitter,
             sending,
+            memory,
             identity,
             identity_fresh: std::sync::atomic::AtomicBool::new(false),
         })

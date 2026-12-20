@@ -16,6 +16,7 @@ hy-llm = { version = "0.1.0", path = "../hy-llm" }
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
 hy-mail = { version = "0.1.0", path = "../hy-mail" }
+hy-memory = { version = "0.1.0", path = "../hy-memory" }
 hy-mime = { version = "0.1.0", path = "../hy-mime" }
 hy-protocol = { version = "0.1.0", path = "../hy-protocol" }
 hy-tasks = { version = "0.1.0", path = "../hy-tasks" }

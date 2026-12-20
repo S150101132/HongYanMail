@@ -1481,6 +1481,7 @@ dependencies = [
  "hy-crypto",
  "hy-llm",
  "hy-mail",
+ "hy-memory",
  "hy-mime",
  "hy-protocol",
  "hy-tasks",
