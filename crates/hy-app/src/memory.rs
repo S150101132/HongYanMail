@@ -96,7 +96,12 @@ impl App {
     }
 
     /// 「关于我」和资料的文字（没有时为空）；用到的资料记为最近用过。任何一步失败都只是少带，不让 AI 调用失败。
-    fn about_text(&self, about: &About, refs: &mut Vec<(String, String)>, bodies: &mut Vec<String>) -> String {
+    pub(crate) fn about_text(
+        &self,
+        about: &About,
+        refs: &mut Vec<(String, String)>,
+        bodies: &mut Vec<String>,
+    ) -> String {
         let Ok(memory) = self.memory() else { return String::new() };
         let entries = memory.get::<Value>("profile").map(|v| profile::entries(&v)).unwrap_or_default();
         let projects = if about.projects { self.projects() } else { Vec::new() };

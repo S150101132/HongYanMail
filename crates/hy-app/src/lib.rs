@@ -16,6 +16,7 @@ pub mod prefs;
 mod sync;
 mod tasks;
 mod understand;
+mod understand_ai;
 pub mod usage;
 
 use certificates::Certificates;
@@ -57,6 +58,8 @@ pub struct Account {
     identity_fresh: std::sync::atomic::AtomicBool,
     /// 这次登录里理解层失败过的邮件等。
     pub(crate) understood: Mutex<understand::Session>,
+    /// 理解的几封同时调 AI，写记忆一封一封来。
+    pub(crate) understand_write: Mutex<()>,
 }
 
 pub struct App {
@@ -274,7 +277,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 12] = [
+        const DOMAINS: [Domain; 13] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -287,6 +290,7 @@ impl App {
             App::usage_action,
             App::fact_action,
             App::understand_action,
+            App::understand_ai_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {
@@ -433,6 +437,7 @@ impl App {
             identity,
             identity_fresh: std::sync::atomic::AtomicBool::new(false),
             understood: Mutex::new(understand::Session::default()),
+            understand_write: Mutex::new(()),
         })
     }
 

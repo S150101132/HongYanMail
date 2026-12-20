@@ -644,3 +644,45 @@ fn understand_queue_rules_and_status() {
     assert_eq!(ok(call(&s.app, "understandClear", json!({})))["rules"], 0);
     assert!(call(&s.app, "setUnderstand", json!({"state": "maybe"})).is_err());
 }
+
+/// 理解新邮件：AI 卡片存下，事实进工作记忆，关于用户的事在「关于我」里等确认；坏回答修一次。
+#[test]
+fn understand_mail_keeps_the_card_facts_and_ideas() {
+    let s = setup("understand-mail");
+    let card = json!({"kind": "act", "sure": true, "gist": "周三开会", "tag": "会议", "ask": "确认参会", "due": "2026-12-25",
+        "project": "HY", "facts": [{"project": "HY", "type": "date", "text": "周三开评审会"}],
+        "me": [{"group": "people", "text": "李四是客户 PM"}]});
+    let answers = vec!["不是 JSON".to_owned(), card.to_string()];
+    s.app.set_ai_http(Arc::new(Replies(std::sync::Mutex::new(answers))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "folders", json!({})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1"})));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1", "mark_read": false})));
+    ok(call(&s.app, "setPrefs", json!({"values": {"understand": "on", "memoryFacts": true}})));
+    ok(call(&s.app, "memoryProject", json!({"name": "HY", "role": "own"})));
+    let got = ok(call(&s.app, "understandMail", json!({"mid": "m1"})));
+    assert_eq!(
+        (got["kind"].as_str(), got["ask"].as_str(), got["actor"].as_str()),
+        (Some("act"), Some("确认参会"), Some("ai")),
+        "{got}"
+    );
+    assert_eq!(ok(call(&s.app, "understandCards", json!({"ids": ["m1"]})))["m1"]["gist"], "周三开会");
+    assert_eq!(ok(call(&s.app, "understandPending", json!({})))["left"], 0);
+    let facts = ok(call(&s.app, "memoryFacts", json!({"project": "HY"})));
+    assert_eq!(facts["facts"][0]["text"], "周三开评审会", "{facts}");
+    let about = ok(call(&s.app, "aboutMe", json!({})));
+    assert_eq!(
+        (about["entries"][0]["state"].as_str(), about["entries"][0]["mid"].as_str()),
+        (Some("pending"), Some("m1")),
+        "{about}"
+    );
+    let status = ok(call(&s.app, "understandStatus", json!({})));
+    assert_eq!((status["counts"]["act"].as_u64(), status["month"].as_u64()), (Some(1), Some(1)), "{status}");
+    let view = ok(call(&s.app, "understandView", json!({"kind": "act"})));
+    assert_eq!(view["rows"][0]["card"]["due"], "2026-12-25");
+    let done = ok(call(&s.app, "understandSetDone", json!({"ids": ["m1"]})));
+    assert_eq!(done["changed"], json!(["m1"]));
+    let fixed = ok(call(&s.app, "understandCorrect", json!({"mid": "m1", "kind": "know"})));
+    assert_eq!((fixed["actor"].as_str(), fixed["ask"].as_str()), (Some("user"), Some("")));
+}
