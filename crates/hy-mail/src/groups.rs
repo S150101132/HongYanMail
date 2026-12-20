@@ -170,3 +170,22 @@ impl Mail {
         Ok(Applied { to, cc, added })
     }
 }
+
+impl Mail {
+    /// 一封邮件的主送、抄送（去掉自己），做成收件人组的成员（“从这封邮件建组”）。
+    pub fn message_recipients(&self, mid: &str, identities: &[String]) -> AppResult<Vec<Member>> {
+        let doc = self.document(mid)?;
+        let own: HashSet<String> = identities.iter().map(|i| i.to_lowercase()).collect();
+        let input: Vec<MemberInput> = ["to", "cc"]
+            .iter()
+            .flat_map(|field| {
+                let header = doc.doc.headers.get(*field).map(|v| v.join(", ")).unwrap_or_default();
+                crate::view::people(&header).into_iter().map(move |p| (field, p))
+            })
+            .filter(|(_, p)| is_address(&p.email) && !own.contains(&p.email.to_lowercase()))
+            .take(GROUP_MEMBERS)
+            .map(|(field, p)| MemberInput { name: p.name, email: p.email, field: Some((*field).to_owned()) })
+            .collect();
+        if input.is_empty() { Ok(Vec::new()) } else { members(&input) }
+    }
+}

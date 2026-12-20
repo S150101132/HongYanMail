@@ -264,3 +264,27 @@ fn compose_save_hold_and_undo_a_send() {
     let restored = ok(call(&s.app, "restoreDraft", json!({"local_id": value["localId"]})));
     assert_eq!(restored["revision"], 2);
 }
+
+#[test]
+fn contacts_and_recipient_groups() {
+    let s = setup("people");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw"})));
+    ok(call(&s.app, "folders", json!({})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1"})));
+    let found = ok(call(&s.app, "suggest", json!({"query": "li@"})));
+    assert_eq!((found[0]["email"].as_str(), found[0]["source"].as_str()), (Some("li@example.invalid"), Some("recent")));
+    let group = ok(call(
+        &s.app,
+        "saveRecipientGroup",
+        json!({"value": {"id": null, "name": "项目组", "members": [{"email": "li@example.invalid", "field": "cc"}, "zh@example.invalid"]}}),
+    ));
+    assert_eq!(group["members"].as_array().map(Vec::len), Some(2));
+    let applied =
+        ok(call(&s.app, "applyRecipientGroups", json!({"group_ids": [group["id"]], "to": ["zh@example.invalid"]})));
+    assert_eq!(
+        (applied["to"].clone(), applied["cc"].clone(), applied["added"].as_u64()),
+        (json!(["zh@example.invalid"]), json!(["li@example.invalid"]), Some(1))
+    );
+    assert_eq!(ok(call(&s.app, "messageRecipients", json!({"mid": "m1"}))), json!([]));
+    assert_eq!(ok(call(&s.app, "deleteRecipientGroup", json!({"group_id": group["id"]}))), json!([]));
+}

@@ -5,6 +5,7 @@ mod actions;
 pub mod certificates;
 mod compose;
 pub mod online;
+mod people;
 pub mod prefs;
 
 use certificates::Certificates;
@@ -198,16 +199,22 @@ impl App {
                 self.clear_documents();
                 self.certificates().status()
             }
-            _ => match self.mail_action(method, params)? {
-                Some(value) => value,
-                None => match self.compose_action(method, params)? {
-                    Some(value) => value,
-                    None => return Err(AppError::new(ErrorCode::OperationNotAllowed)),
-                },
-            },
+            _ => self.domain_call(method, params)?,
         };
         hy_core::error::with_text(&mut result);
         Ok(result)
+    }
+
+    /// 按领域分派其余方法；哪个领域都不认识就拒绝。
+    fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
+        type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
+        const DOMAINS: [Domain; 3] = [App::mail_action, App::compose_action, App::people_action];
+        for domain in DOMAINS {
+            if let Some(value) = domain(self, method, params)? {
+                return Ok(value);
+            }
+        }
+        Err(AppError::new(ErrorCode::OperationNotAllowed))
     }
 
     // 账号 ----------------------------------------------------------------
