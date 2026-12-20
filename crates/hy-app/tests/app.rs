@@ -711,3 +711,64 @@ fn weekly_open_save_and_generate_the_plan() {
     assert_eq!(stale.err().map(|e| e.code), Some(ErrorCode::WeeklyWeekChanged));
     assert!(call(&s.app, "weeklyGenerate", json!({"part": "x"})).is_err());
 }
+
+/// 任务助手：一句话的计划先预览再执行；邮件转为任务带上邮件；自动更新不在任务会话里的邮件只留建议，看过的不再看。
+#[test]
+fn task_assistant_previews_plans_and_auto_mail_only_suggests() {
+    let s = setup("task-ai");
+    let folder = s._scratch.0.join("任务");
+    ok(std::fs::create_dir_all(&folder).map_err(|_| AppError::new(ErrorCode::Internal)));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hy-tasks/tests/fixtures/books/default");
+    for f in [hy_tasks::transfer::OPEN_FILE, hy_tasks::transfer::DONE_FILE] {
+        ok(std::fs::copy(fixture.join(f), folder.join(f)).map_err(|_| AppError::new(ErrorCode::Internal)));
+    }
+    ok(call(&s.app, "tasksSetFolder", json!({"folder": folder.to_string_lossy()})));
+    ok(call(&s.app, "tasksImport", json!({"mode": "trial"})));
+    let id = ok(call(&s.app, "taskCreate", json!({"fields": {"content": "准备评审会"}})))["ids"][0]
+        .as_i64()
+        .unwrap_or_default();
+    let progress = |text: &str, fit: &str| {
+        json!({"reply": "好", "fit": fit, "actions": [{"op": "progress", "id": id, "text": text}]}).to_string()
+    };
+    let answers = vec![
+        progress("约了会议室", ""),
+        progress("对方确认周三", ""),
+        progress("对方确认周三", "yes"),
+        json!({"items": []}).to_string(),
+    ];
+    s.app.set_ai_http(Arc::new(Replies(std::sync::Mutex::new(answers))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
+
+    let plan = ok(call(&s.app, "tasksCommand", json!({"text": format!("#{id} 约了会议室")})));
+    assert_eq!(
+        (plan["actions"][0]["op"].as_str(), plan["preview"].as_array().map(Vec::len)),
+        (Some("progress"), Some(1)),
+        "{plan}"
+    );
+    let run = ok(call(&s.app, "tasksCommandRun", json!({"actions": plan["actions"], "text": "约了会议室"})));
+    assert_eq!(run["done"][0]["id"], id, "{run}");
+    assert!(run["unblocked"].is_array());
+    assert!(call(&s.app, "tasksCommand", json!({"text": " "})).is_err());
+
+    let from = ok(call(&s.app, "tasksFromMail", json!({"mids": ["m1"], "target": id})));
+    assert_eq!((from["target"].clone(), from["mails"][0]["mid"].as_str()), (json!(id), Some("m1")), "{from}");
+    assert_eq!(from["actions"][0]["mails"][0]["mid"], "m1");
+    assert_eq!(from["actions"][0]["date"], "2026-12-02", "{from}");
+    assert!(from["preview"][0]["changes"].as_object().is_some_and(|c| !c.is_empty()), "{}", from["preview"]);
+    let limit = call(&s.app, "tasksFromMail", json!({"mids": []}));
+    assert_eq!(limit.err().map(|e| e.code), Some(ErrorCode::TaskMailLimit));
+
+    let auto = ok(call(&s.app, "tasksAutoMail", json!({"task": id, "mids": ["m1"]})));
+    assert_eq!(
+        (auto["applied"].clone(), auto["suggested"].clone(), auto["skipped"].as_str()),
+        (json!([]), json!([id]), Some("unsure")),
+        "{auto}"
+    );
+    let again = ok(call(&s.app, "tasksAutoMail", json!({"task": id, "mids": ["m1"]})));
+    assert_eq!(again["skipped"], "seen");
+    assert_eq!(ok(call(&s.app, "tasksNewMail", json!({}))), json!([]));
+    let story = ok(call(&s.app, "taskStoryTitles", json!({"id": id})));
+    assert!(story["missing"].as_array().is_some_and(|m| !m.is_empty()), "{story}");
+}

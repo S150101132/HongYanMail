@@ -11,6 +11,8 @@ pub const KINDS: [&str; 11] =
 pub const TITLE_VERSION: i64 = 2;
 /// 一次最多起名的环节数。
 pub const BATCH: usize = 40;
+/// 起标题一次的回答上限。
+pub const TITLE_TOKENS: u32 = 1500;
 
 /// 任务的（内容，系统，状态）和环节 [(编号, 日期, 文字)]（最新的在前）。
 pub fn title_messages(task: (&str, &str, &str), steps: &[(String, String, String)]) -> Vec<Value> {

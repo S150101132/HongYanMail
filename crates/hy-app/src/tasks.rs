@@ -56,7 +56,7 @@ impl App {
     }
 
     /// {任务: [邮件]}：任务关联邮件所在会话里更新、还没关联的邮件（主题去掉 Re:/Fwd: 后相同）。只是提示。
-    fn task_new_mail(&self, center: &TaskCenter) -> HashMap<i64, Vec<Value>> {
+    pub(crate) fn task_new_mail(&self, center: &TaskCenter) -> HashMap<i64, Vec<Value>> {
         let Ok(account) = self.account() else { return HashMap::new() };
         struct Thread {
             keys: HashSet<String>,
@@ -115,7 +115,7 @@ impl App {
     }
 
     /// 前置任务完成后可以继续的受阻任务（页面提示）。
-    fn unblocked(center: &TaskCenter, mut result: Value, ids: &[i64]) -> Value {
+    pub(crate) fn unblocked(center: &TaskCenter, mut result: Value, ids: &[i64]) -> Value {
         let tasks = center.store.tasks();
         let finished: Vec<i64> =
             ids.iter().copied().filter(|i| tasks.get(i).is_some_and(|t| t.status == DONE)).collect();
