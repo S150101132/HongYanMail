@@ -155,3 +155,22 @@ fn prefs_keep_known_values_within_limits() {
     );
     assert_eq!(ok(call(&s.app, "prefs", json!({})))["listWidth"], 900);
 }
+
+#[test]
+fn mail_actions_answer_in_the_shapes_the_page_expects() {
+    let s = setup("actions");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw"})));
+    ok(call(&s.app, "folders", json!({})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1"})));
+    assert_eq!(ok(call(&s.app, "setFlags", json!({"mid": "m1", "flagged": true}))), json!({"flagged": true}));
+    let many = ok(call(&s.app, "setFlags", json!({"mid": ["m1"], "read": true, "flagged": null})));
+    assert_eq!((many["flags"].clone(), many["done"].clone()), (json!({"read": true}), json!(["m1"])));
+    assert!(many["folders"].is_array() && many["shared"].is_array());
+    assert_eq!(ok(call(&s.app, "searchCapabilities", json!({})))["server"][0], "attachment");
+    assert_eq!(ok(call(&s.app, "threadCounts", json!({"ids": ["m1", "zz"]}))), json!({"m1": 1}));
+    assert_eq!(
+        call(&s.app, "addSenders", json!({"kind": "bogus", "values": []})).err().map(|e| e.code),
+        Some(ErrorCode::InvalidSender)
+    );
+    assert_eq!(ok(call(&s.app, "move", json!({"mid": "m1", "folder_id": "1"}))), json!(true));
+}

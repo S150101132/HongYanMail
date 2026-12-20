@@ -1,6 +1,7 @@
 //! 应用门面（替代原 `app/backend.py`）：界面的每个 bridge 方法在 `App::call` 的方法表里分派到一个用例；
 //! 结果里的错误码补上文字；会话与重登在 `Online`。不放领域规则：规则在下层 crate。
 
+mod actions;
 pub mod certificates;
 pub mod online;
 pub mod prefs;
@@ -183,7 +184,10 @@ impl App {
                 self.clear_documents();
                 self.certificates().status()
             }
-            _ => return Err(AppError::new(ErrorCode::OperationNotAllowed)),
+            _ => match self.mail_action(method, params)? {
+                Some(value) => value,
+                None => return Err(AppError::new(ErrorCode::OperationNotAllowed)),
+            },
         };
         hy_core::error::with_text(&mut result);
         Ok(result)
