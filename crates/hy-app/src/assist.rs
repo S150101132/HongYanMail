@@ -10,7 +10,7 @@ use hy_mail::read::Document;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-const ASSIST_METHODS: [&str; 2] = ["summarize", "replyIdeas"];
+const ASSIST_METHODS: [&str; 3] = ["summarize", "replyIdeas", "draftReply"];
 const MAX_FOLDER_DEPTH: usize = hy_mail::manage::MAX_FOLDER_DEPTH;
 
 impl App {
@@ -130,9 +130,40 @@ impl App {
         Ok(json!({"ideas": to_value(hy_ai::writing::parse_ideas(&content, &addresses)?)?, "encrypted": encrypted}))
     }
 
+    /// 用户的显示名（和它的几部分：'Wang Biao (王标)' → 'Wang Biao'、'王标'）和地址：草稿末尾是这些的行是签名。
+    pub(crate) fn my_names(&self) -> Vec<String> {
+        let Ok(account) = self.account() else { return Vec::new() };
+        let name = crate::guard(&account.identity).1.clone();
+        let mut out = vec![name.clone()];
+        out.extend(name.split(['(', ')', '（', '）']).map(|p| p.trim().to_owned()));
+        out.push(account.username.clone());
+        out.extend(crate::guard(&account.identity).0.clone());
+        out
+    }
+
+    /// 按选的方向写回复正文（流式）。收件人、主题、加密都来自普通回复，AI 只写文字。
+    fn draft_reply(&self, params: &Map<String, Value>) -> AppResult<Value> {
+        let a = Args(params);
+        let mid = a.str_or("mid", "")?;
+        let account = self.account()?;
+        self.ai_client()?;
+        let (document, _) = self.ai_document(&mid, a.bool_or("allow_encrypted", false)?)?;
+        let doc = &document.doc;
+        let date = account.cache.summary(&mid).map(|r| r.date).unwrap_or_default();
+        let messages = hy_ai::writing::draft_messages(doc, &a.str_or("idea", "")?, &a.str_or("note", "")?, &date, &[])?;
+        let seen = self.seen(&[doc], &[], "");
+        let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
+        let messages = self.with_about(messages, &about);
+        let text = self.ai_stream(&messages, &a.str_or("req", "")?, hy_ai::writing::WRITE_TOKENS)?;
+        Ok(json!({"text": hy_ai::writing::tidy_draft(&text, &self.my_names())}))
+    }
+
     pub(crate) fn assist_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {
         if !ASSIST_METHODS.contains(&method) {
             return Ok(None);
+        }
+        if method == "draftReply" {
+            return self.draft_reply(params).map(Some);
         }
         let a = Args(params);
         let mid = a.str_or("mid", "")?;

@@ -30,6 +30,30 @@ const SHIM: &str = include_str!("qwebchannel.js");
 const READERS: [&str; 7] =
     ["savedLogin", "prefs", "profile", "cachedView", "openMessage", "certificateStatus", "sharedMailboxes"];
 
+/// AI 调用要等最多一分钟：各自一个线程，邮件操作不排在它后面（原 AI_METHODS）。
+const AI_METHODS: [&str; 20] = [
+    "summarize",
+    "aiTest",
+    "aiModels",
+    "askMailbox",
+    "tasksCommand",
+    "tasksFromMail",
+    "taskStoryTitles",
+    "tasksAutoMail",
+    "weeklyGenerate",
+    "replyIdeas",
+    "draftReply",
+    "writeFromNote",
+    "styleTables",
+    "summarizeThread",
+    "understandMail",
+    "assistantDraftWrite",
+    "memoryWeekBrief",
+    "aboutDraft",
+    "contactCompanies",
+    "notesBackfill",
+];
+
 #[derive(Debug)]
 enum UserEvent {
     Reply(String, bool, String),
@@ -231,6 +255,10 @@ fn main() -> wry::Result<()> {
         });
     }
     app.set_opener(Box::new(natives::shell_open));
+    let events = proxy.clone();
+    app.set_events(Box::new(move |name, value| {
+        let _ = events.send_event(UserEvent::Event(name.to_owned(), value.to_string()));
+    }));
     let ipc_app = app.clone();
     let ipc_proxy = proxy.clone();
     let loop_serial = serial.clone();
@@ -261,7 +289,7 @@ fn main() -> wry::Result<()> {
                     };
                     let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
                 });
-            } else if READERS.contains(&method.as_str()) {
+            } else if READERS.contains(&method.as_str()) || AI_METHODS.contains(&method.as_str()) {
                 let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
                 std::thread::spawn(move || {
                     let (ok, payload) = run(&app, &method, &args, &proxy);

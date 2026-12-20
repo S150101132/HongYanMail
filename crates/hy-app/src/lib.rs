@@ -68,7 +68,12 @@ pub struct App {
     ai_cancel: std::sync::atomic::AtomicBool,
     /// 改资料时一次一个。
     notes_lock: Mutex<()>,
+    /// 宿主给页面发事件（流式文字、进度）。
+    events: Mutex<Option<Events>>,
 }
+
+/// 发给页面的事件：名字和内容。
+pub type Events = Box<dyn Fn(&str, Value) + Send + Sync>;
 
 impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -169,6 +174,7 @@ impl App {
             ai_lock: Mutex::new(()),
             ai_cancel: std::sync::atomic::AtomicBool::new(false),
             notes_lock: Mutex::new(()),
+            events: Mutex::new(None),
         })
     }
 
@@ -228,6 +234,17 @@ impl App {
         };
         hy_core::error::with_text(&mut result);
         Ok(result)
+    }
+
+    /// 宿主接收事件。
+    pub fn set_events(&self, events: Events) {
+        *guard(&self.events) = Some(events);
+    }
+
+    pub(crate) fn emit(&self, name: &str, value: Value) {
+        if let Some(events) = guard(&self.events).as_ref() {
+            events(name, value);
+        }
     }
 
     /// 换掉调用 AI 服务的 HTTP（测试用假的）。

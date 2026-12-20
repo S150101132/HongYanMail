@@ -153,6 +153,34 @@ impl App {
         result.map(|(text, _)| text)
     }
 
+    /// 流式调用：文字按段以 aiStream 事件 {req, delta} 发给页面（最多每 30 毫秒一次）；cancelAi 停下。返回整段文字。
+    pub(crate) fn ai_stream(&self, messages: &[Value], req: &str, max_tokens: u32) -> AppResult<String> {
+        let client = self.ai_client()?;
+        self.ai_cancel.store(false, Ordering::SeqCst);
+        let req: String = req.chars().take(40).collect();
+        let mut buffer = String::new();
+        let mut last = std::time::Instant::now();
+        let flush = |buffer: &mut String| {
+            if !buffer.is_empty() {
+                self.emit("aiStream", json!({"req": req, "delta": std::mem::take(buffer)}));
+            }
+        };
+        let cancelled = || self.ai_cancel.load(Ordering::SeqCst);
+        let result = {
+            let mut on_delta = |piece: &str| {
+                buffer.push_str(piece);
+                if last.elapsed() >= std::time::Duration::from_millis(30) {
+                    flush(&mut buffer);
+                    last = std::time::Instant::now();
+                }
+            };
+            client.stream(messages, &mut on_delta, &cancelled, max_tokens)
+        };
+        flush(&mut buffer);
+        self.count_ai(result.as_ref().map_or(0, |(_, t)| *t));
+        result.map(|(text, _)| text)
+    }
+
     /// 加密邮件给 AI：一次设置代替每封都问；排除的文件夹和发件人仍每次问。
     pub(crate) fn ai_encrypted(&self) -> Value {
         let value: Value = self.account().ok().and_then(|a| a.cache.get("aiEncrypted")).unwrap_or(Value::Null);

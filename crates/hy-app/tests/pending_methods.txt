@@ -75,7 +75,6 @@ weeklyGenerate
 weeklyOpen
 weeklySave
 assistantDraftWrite
-draftReply
 tasksCommand
 understandSetDone
 writeFromNote

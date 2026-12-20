@@ -438,3 +438,42 @@ fn summarize_and_reply_ideas_use_the_opened_mail() {
     assert_eq!(ideas["ideas"][0]["label"], "同意", "{ideas}");
     assert!(ideas["ideas"][1].get("to").is_none(), "{ideas}");
 }
+
+/// 流式回答的 AI 服务：两段文字。
+struct Streamed;
+
+impl hy_llm::Http for Streamed {
+    fn send(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+        _: Option<&[u8]>,
+    ) -> Result<(u16, Box<dyn std::io::Read + Send>), hy_llm::Failure> {
+        let piece = |t: &str| format!("data: {}\n\n", json!({"choices": [{"delta": {"content": t}}]}));
+        let body = format!("{}{}data: [DONE]\n\n", piece("好的，"), piece("我参加。"));
+        Ok((200, Box::new(std::io::Cursor::new(body.into_bytes()))))
+    }
+}
+
+/// 起草回复：文字以 aiStream 事件陆续发给页面，最后整段给回。
+#[test]
+fn draft_reply_streams_to_the_page() {
+    let s = setup("draft-reply");
+    s.app.set_ai_http(Arc::new(Streamed));
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = seen.clone();
+    s.app.set_events(Box::new(move |name, value| {
+        if name == "aiStream" && value["req"] == "r1" {
+            sink.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push_str(value["delta"].as_str().unwrap_or_default());
+        }
+    }));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
+    let got = ok(call(&s.app, "draftReply", json!({"mid": "m1", "idea": "同意", "req": "r1"})));
+    assert_eq!(got["text"], "好的，我参加。");
+    assert_eq!(*seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "好的，我参加。");
+}
