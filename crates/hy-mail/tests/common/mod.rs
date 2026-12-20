@@ -66,6 +66,8 @@ pub struct Fake {
     /// 移动调用超过这么多次后断网（0 = 不断）。
     pub moves_before_offline: usize,
     pub moves: AtomicUsize,
+    /// 下一次调用报会话过期（一次）。
+    pub expire: AtomicBool,
 }
 
 impl Fake {
@@ -74,6 +76,9 @@ impl Fake {
     }
     fn check(&self, call: String) -> AppResult<()> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).push(call);
+        if self.expire.swap(false, Ordering::SeqCst) {
+            return Err(AppError::new(ErrorCode::SessionExpired));
+        }
         if self.offline.load(Ordering::SeqCst) { Err(AppError::new(ErrorCode::NetworkError)) } else { Ok(()) }
     }
 }

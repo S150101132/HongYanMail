@@ -61,3 +61,7 @@ role = "工作记忆：「关于我」、工作事实、资料库与它们的加
 [crates.hy-tasks]
 layer = 2
 role = "任务中心：任务表规则、加密的正式记录、事件与关联、Excel 往返。不调 AI、不读邮箱。"
+
+[crates.hy-app]
+layer = 3
+role = "应用门面：bridge 方法表与分派、会话与重登（Online）、偏好、结果补文字。替代原 backend.py；只组合用例，不放领域规则。"

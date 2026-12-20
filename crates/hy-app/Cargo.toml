@@ -1,0 +1,22 @@
+[package]
+name = "hy-app"
+description = "应用门面：把界面的 bridge 方法分派到各用例，会话重登，结果补文字。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
+hy-mail = { version = "0.1.0", path = "../hy-mail" }
+hy-mime = { version = "0.1.0", path = "../hy-mime" }
+hy-protocol = { version = "0.1.0", path = "../hy-protocol" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
+serde = "1.0.230"
+serde_json = "1.0.157"
+sha2 = "0.11"

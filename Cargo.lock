@@ -788,6 +788,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hy-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hy-core",
+ "hy-crypto",
+ "hy-mail",
+ "hy-mime",
+ "hy-protocol",
+ "hy-vault",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "hy-core"
 version = "0.1.0"
 dependencies = [

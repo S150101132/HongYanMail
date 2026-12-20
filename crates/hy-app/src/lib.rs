@@ -1,0 +1,366 @@
+//! 应用门面（替代原 `app/backend.py`）：界面的每个 bridge 方法在 `App::call` 的方法表里分派到一个用例；
+//! 结果里的错误码补上文字；会话与重登在 `Online`。不放领域规则：规则在下层 crate。
+
+pub mod certificates;
+pub mod online;
+pub mod prefs;
+
+use certificates::Certificates;
+use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_crypto::service::CryptoService;
+use hy_mail::{Mail, MailCache};
+use hy_vault::Protector;
+use online::{Connector, Login, Online};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+
+pub const DEFAULT_SERVER: &str = "https://newmail.inspur.com/coremail/";
+
+/// 已打开的账号：加密缓存和它上面的邮件用例。
+#[derive(Debug)]
+pub struct Account {
+    pub username: String,
+    pub cache: Arc<MailCache>,
+    pub mail: Arc<Mail>,
+    identity: Mutex<(Vec<String>, String)>,
+}
+
+pub struct App {
+    pub data_dir: PathBuf,
+    protector: Arc<dyn Protector>,
+    pub crypto: Arc<CryptoService>,
+    online: Arc<Online>,
+    account: RwLock<Option<Arc<Account>>>,
+}
+
+impl std::fmt::Debug for App {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("App").field("data_dir", &self.data_dir).finish_non_exhaustive()
+    }
+}
+
+fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn invalid() -> AppError {
+    AppError::new(ErrorCode::InvalidRequest)
+}
+
+fn stored() -> AppError {
+    AppError::new(ErrorCode::LocalStorageUnavailable)
+}
+
+/// 页面参数里的字段。
+struct Args<'a>(&'a Map<String, Value>);
+
+impl Args<'_> {
+    fn str(&self, k: &str) -> AppResult<&str> {
+        match self.0.get(k) {
+            Some(Value::String(s)) => Ok(s),
+            _ => Err(invalid()),
+        }
+    }
+    fn str_or(&self, k: &str, default: &'static str) -> AppResult<String> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(default.to_owned()),
+            Some(Value::String(s)) => Ok(s.clone()),
+            Some(Value::Number(n)) => Ok(n.to_string()),
+            _ => Err(invalid()),
+        }
+    }
+    fn bool_or(&self, k: &str, default: bool) -> AppResult<bool> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(default),
+            Some(Value::Bool(b)) => Ok(*b),
+            _ => Err(invalid()),
+        }
+    }
+    fn opt_bool(&self, k: &str) -> AppResult<Option<bool>> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            _ => Err(invalid()),
+        }
+    }
+    fn int_or(&self, k: &str, default: i64) -> AppResult<i64> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(default),
+            Some(v) => v.as_i64().ok_or_else(invalid),
+        }
+    }
+    fn object(&self, k: &str) -> AppResult<&Map<String, Value>> {
+        self.0.get(k).and_then(Value::as_object).ok_or_else(invalid)
+    }
+}
+
+fn to_value(value: impl serde::Serialize) -> AppResult<Value> {
+    serde_json::to_value(value).map_err(|_| AppError::new(ErrorCode::Internal))
+}
+
+/// 数据目录：`HONGYAN_DATA_DIR`，否则 `%LOCALAPPDATA%\CoremailDesktopPreview`，写不了时程序旁的 `HongyanData`（与原系统相同）。
+pub fn data_root(beside_program: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("HONGYAN_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    let preferred =
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("CoremailDesktopPreview");
+    let writable = |dir: &Path| {
+        std::fs::create_dir_all(dir).is_ok() && {
+            let probe = dir.join(".write-test");
+            let ok = std::fs::write(&probe, b"").is_ok();
+            let _ = std::fs::remove_file(&probe);
+            ok
+        }
+    };
+    let beside = beside_program.join("HongyanData");
+    if writable(&preferred) || !writable(&beside) { preferred } else { beside }
+}
+
+impl App {
+    pub fn new(data_dir: &Path, protector: Arc<dyn Protector>, connect: Connector) -> AppResult<Self> {
+        std::fs::create_dir_all(data_dir).map_err(|_| stored())?;
+        Ok(Self {
+            data_dir: data_dir.to_owned(),
+            protector,
+            crypto: Arc::new(CryptoService::new()),
+            online: Arc::new(Online::new(connect)),
+            account: RwLock::new(None),
+        })
+    }
+
+    pub fn account(&self) -> AppResult<Arc<Account>> {
+        self.account
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| AppError::new(ErrorCode::NotAuthenticated))
+    }
+
+    fn certificates(&self) -> Certificates<'_> {
+        Certificates { file: self.data_dir.join("certificate.bin"), protector: &*self.protector, crypto: &self.crypto }
+    }
+
+    /// 界面的一次调用。方法名就是原系统 `BACKEND_METHODS` 的键；不认识的方法拒绝。
+    pub fn call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
+        let a = Args(params);
+        let mut result = match method {
+            "savedLogin" => self.saved_login(),
+            "login" => self.login(
+                &a.str_or("server", "")?,
+                &a.str_or("username", "")?,
+                &a.str_or("password", "")?,
+                a.bool_or("remember", false)?,
+            )?,
+            "autoLogin" => self.auto_login()?,
+            "logout" => self.logout(a.bool_or("forget", false)?)?,
+            "profile" => self.profile()?,
+            "prefs" => Value::Object(self.prefs()),
+            "setPrefs" => Value::Object(self.set_prefs(a.object("values")?)?),
+            "folders" => to_value(self.account()?.mail.folders(a.bool_or("refresh", true)?)?)?,
+            "sharedMailboxes" => to_value(self.account()?.mail.shared_mailboxes(a.bool_or("refresh", true)?)?)?,
+            "cachedView" => {
+                let limit = usize::try_from(a.int_or("limit", 50)?).map_err(|_| invalid())?;
+                to_value(self.account()?.mail.cached_view(
+                    &a.str_or("folder_id", "")?,
+                    a.bool_or("unread_only", false)?,
+                    limit,
+                ))?
+            }
+            "messages" => to_value(self.account()?.mail.messages(
+                &a.str_or("folder_id", "")?,
+                a.int_or("offset", 0)?,
+                a.int_or("limit", 50)?,
+                a.bool_or("unread_only", false)?,
+            )?)?,
+            "openMessage" => self.open_message(a.str("mid")?, a.opt_bool("mark_read")?)?,
+            "certificateStatus" => self.certificates().status(),
+            "forgetCertificate" => {
+                let text = |k: &str| params.get(k).and_then(Value::as_str);
+                self.certificates().forget(text("fingerprint"), text("path"))?;
+                self.clear_documents();
+                self.certificates().status()
+            }
+            _ => return Err(AppError::new(ErrorCode::OperationNotAllowed)),
+        };
+        hy_core::error::with_text(&mut result);
+        Ok(result)
+    }
+
+    // 账号 ----------------------------------------------------------------
+
+    fn account_file(&self) -> PathBuf {
+        self.data_dir.join("account.bin")
+    }
+
+    fn read_login(&self) -> Option<Map<String, Value>> {
+        let sealed = std::fs::read(self.account_file()).ok()?;
+        serde_json::from_slice::<Value>(&self.protector.unprotect(&sealed).ok()?).ok()?.as_object().cloned()
+    }
+
+    fn save_login(&self, server: &str, username: &str, password: &str, remember: bool) -> AppResult<()> {
+        // 与原系统同形（键序 server、username、password；原系统用 json.loads 读，写法不影响）。
+        let record = json!({"server": server, "username": username, "password": if remember { password } else { "" }});
+        let bytes = serde_json::to_vec(&record).map_err(|_| stored())?;
+        let sealed = self.protector.protect(&bytes).map_err(|_| stored())?;
+        std::fs::write(self.account_file(), sealed).map_err(|_| stored())
+    }
+
+    pub fn saved_login(&self) -> Value {
+        match self.read_login() {
+            Some(v) => {
+                let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                json!({"server": text("server"), "username": text("username"), "remember": !text("password").is_empty()})
+            }
+            None => json!({"server": DEFAULT_SERVER, "username": "", "remember": false}),
+        }
+    }
+
+    pub fn login(&self, server: &str, username: &str, password: &str, remember: bool) -> AppResult<Value> {
+        let server = Some(server.trim()).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_SERVER).to_owned();
+        let username = username.trim().to_owned();
+        if username.is_empty() || password.is_empty() {
+            return Err(AppError::new(ErrorCode::AuthRejected));
+        }
+        self.online.login(
+            Login { server: server.clone(), username: username.clone(), password: password.to_owned() },
+            remember,
+        )?;
+        self.save_login(&server, &username, password, remember)?;
+        self.open_account(&server, &username, true)?;
+        self.profile()
+    }
+
+    /// 快速启动：先打开加密缓存显示上次的邮箱，第一次需要服务器时再登录；离线时缓存照样显示。
+    pub fn auto_login(&self) -> AppResult<Value> {
+        let saved = self.read_login().ok_or_else(|| AppError::new(ErrorCode::NotAuthenticated))?;
+        let text = |k: &str| saved.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        if text("password").is_empty() {
+            return Err(AppError::new(ErrorCode::NotAuthenticated));
+        }
+        self.online.defer(Login { server: text("server"), username: text("username"), password: text("password") });
+        self.open_account(&text("server"), &text("username"), false)?;
+        self.profile()
+    }
+
+    pub fn logout(&self, forget: bool) -> AppResult<Value> {
+        self.online.logout();
+        if forget {
+            let saved = self.saved_login();
+            let text = |k: &str| saved.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            self.save_login(&text("server"), &text("username"), "", false)?;
+        }
+        *self.account.write().unwrap_or_else(PoisonError::into_inner) = None;
+        Ok(json!(true))
+    }
+
+    fn open_account(&self, server: &str, username: &str, online: bool) -> AppResult<()> {
+        let digest = Sha256::digest(format!("{server}\n{}", username.to_lowercase()).as_bytes());
+        let key: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+        let current = self.account.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let account = match current.filter(|a| a.username == username) {
+            Some(a) => a,
+            None => {
+                let dir = self.data_dir.join("cache");
+                std::fs::create_dir_all(&dir).map_err(|_| stored())?;
+                let cache =
+                    Arc::new(MailCache::open(&dir.join(format!("{key}.db")), &*self.protector).map_err(|_| stored())?);
+                let mail = Arc::new(Mail::new(self.online.clone(), cache.clone(), self.crypto.clone()));
+                let identity: Map<String, Value> = cache.get("identity").unwrap_or_default();
+                let names: Vec<String> = identity
+                    .get("identities")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .filter(|v: &Vec<String>| !v.is_empty())
+                    .unwrap_or_else(|| vec![username.to_owned()]);
+                let name = identity.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+                Arc::new(Account { username: username.to_owned(), cache, mail, identity: Mutex::new((names, name)) })
+            }
+        };
+        *self.account.write().unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
+        self.certificates().auto_unlock();
+        if online {
+            self.refresh_identity(&account);
+        } else {
+            let mut id = guard(&account.identity);
+            if !id.0.iter().any(|i| i == username) && username.contains('@') {
+                id.0.insert(0, username.to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    /// 发件地址和显示名从服务器读（存进缓存供下次启动）；读不到就保留已有的。
+    fn refresh_identity(&self, account: &Account) {
+        let (identities, name) =
+            self.online.run(|s| Ok((s.identities().ok(), s.display_name().ok()))).unwrap_or((None, None));
+        let mut id = guard(&account.identity);
+        if let Some(mut list) = identities {
+            list.sort();
+            id.0 = if list.is_empty() { vec![account.username.clone()] } else { list };
+        }
+        if let Some(name) = name {
+            id.1 = name;
+        }
+        let _ = account.cache.set("identity", &json!({"identities": id.0, "name": id.1}));
+        if !id.0.contains(&account.username) && account.username.contains('@') {
+            let username = account.username.clone();
+            id.0.insert(0, username);
+        }
+    }
+
+    /// 同事就是账号自己的邮件域里的地址。
+    pub fn internal_domains(&self) -> Vec<String> {
+        let Ok(account) = self.account() else { return Vec::new() };
+        let id = guard(&account.identity);
+        let mut domains: Vec<String> = std::iter::once(&account.username)
+            .chain(id.0.iter())
+            .filter_map(|a| a.rsplit_once('@').map(|(_, d)| d.to_lowercase()))
+            .collect();
+        domains.sort();
+        domains.dedup();
+        domains
+    }
+
+    pub fn profile(&self) -> AppResult<Value> {
+        let account = self.account().ok();
+        let (identities, name) = account.as_ref().map(|a| guard(&a.identity).clone()).unwrap_or_default();
+        Ok(json!({"account": account.as_ref().map(|a| a.username.clone()), "name": name, "identities": identities,
+            "prefs": self.prefs(), "internalDomains": self.internal_domains(), "certificate": self.certificates().status()}))
+    }
+
+    // 偏好 ----------------------------------------------------------------
+
+    pub fn prefs(&self) -> Map<String, Value> {
+        prefs::read(self.account().ok().and_then(|a| a.cache.get("prefs")))
+    }
+
+    pub fn set_prefs(&self, values: &Map<String, Value>) -> AppResult<Map<String, Value>> {
+        let account = self.account()?;
+        let merged = prefs::merge(self.prefs(), values)?;
+        account.cache.set("prefs", &merged).map_err(|_| stored())?;
+        Ok(merged)
+    }
+
+    // 读信 ----------------------------------------------------------------
+
+    fn clear_documents(&self) {
+        if let Ok(account) = self.account() {
+            account.mail.clear_documents();
+        }
+    }
+
+    /// 阅读窗格：邮件视图；按偏好（或页面指定）打开即标已读，只读的共享邮箱不改。
+    pub fn open_message(&self, mid: &str, mark_read: Option<bool>) -> AppResult<Value> {
+        let account = self.account()?;
+        let mut view = to_value(account.mail.message_view(mid)?)?;
+        let wanted =
+            mark_read.unwrap_or_else(|| self.prefs().get("markReadOnOpen").and_then(Value::as_bool).unwrap_or(true));
+        if wanted && account.mail.mark_read_on_open(mid) {
+            view["flags"]["read"] = json!(true);
+            view["markedRead"] = json!(true);
+        }
+        Ok(view)
+    }
+}
