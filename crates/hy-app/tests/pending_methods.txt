@@ -16,17 +16,7 @@ assistantRememberRun
 cancelAsk
 contactCompanies
 editScheduled
-followupDismiss
-followups
 mcpStatus
-memoryCorrect
-memoryFacts
-memoryPerson
-memoryProject
-memoryProjects
-memoryRecent
-memoryWeek
-memoryWeekBrief
 networkCheck
 notesBackfill
 notesBackfillPlan
@@ -40,7 +30,6 @@ tasksAutoMail
 tasksCommandRun
 tasksFromMail
 tasksNewMail
-todayWaiting
 understandAddRule
 understandCards
 understandClear

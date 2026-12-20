@@ -583,3 +583,35 @@ fn usage_counts_active_calls_and_hides_features() {
     let saved = std::fs::read_to_string(s.app.data_dir.join("usage.json")).unwrap_or_default();
     assert!(saved.contains("\"ai.notes\"") && !saved.contains("wang@"), "{saved}");
 }
+
+/// 工作记忆：项目清单加、改名（旧名成别名）、挂到项目下；理解层关着时本周、在等别人为空。
+#[test]
+fn memory_projects_and_waiting() {
+    let s = setup("facts");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "memoryProject", json!({"name": "鸿雁", "role": "own"})));
+    ok(call(&s.app, "memoryProject", json!({"name": "门户"})));
+    let renamed = ok(call(&s.app, "memoryProject", json!({"name": "鸿雁", "rename": "HY"})));
+    assert_eq!(
+        (renamed[0]["name"].as_str(), renamed[0]["aliases"][0].as_str()),
+        (Some("HY"), Some("鸿雁")),
+        "{renamed}"
+    );
+    let nested = ok(call(&s.app, "memoryProject", json!({"name": "门户", "parent": "hy"})));
+    assert_eq!((nested[0]["systems"].as_u64(), nested[1]["parent"].as_str()), (Some(1), Some("HY")), "{nested}");
+    let bad = call(&s.app, "memoryProject", json!({"name": "HY", "parent": "门户"}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::MemoryInvalid));
+    let facts = ok(call(&s.app, "memoryFacts", json!({"project": "鸿雁"})));
+    assert_eq!((facts["project"].as_str(), facts["systems"][0].as_str()), (Some("HY"), Some("门户")), "{facts}");
+    assert_eq!(
+        call(&s.app, "memoryFacts", json!({"project": "无"})).err().map(|e| e.code),
+        Some(ErrorCode::MemoryNotFound)
+    );
+    assert_eq!(ok(call(&s.app, "memoryWeek", json!({})))["from"], "");
+    ok(call(&s.app, "setPrefs", json!({"values": {"understand": "on"}})));
+    let week = ok(call(&s.app, "memoryWeek", json!({"offset": 1})));
+    assert_eq!(week["from"].as_str().map(str::len), Some(10), "{week}");
+    assert_eq!(ok(call(&s.app, "followupDismiss", json!({"mid": "m1"}))), json!(0));
+    assert_eq!(ok(call(&s.app, "memoryPerson", json!({"email": "li@x.invalid"})))["on"], true);
+    assert_eq!(ok(call(&s.app, "todayWaiting", json!({})))["mail"], json!([]));
+}

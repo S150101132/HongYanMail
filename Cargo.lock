@@ -1486,6 +1486,7 @@ dependencies = [
  "hy-protocol",
  "hy-tasks",
  "hy-vault",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

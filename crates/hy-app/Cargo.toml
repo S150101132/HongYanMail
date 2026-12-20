@@ -23,4 +23,5 @@ hy-tasks = { version = "0.1.0", path = "../hy-tasks" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
 serde = "1.0.230"
 serde_json = "1.0.157"
+regex = "1.13.2"
 sha2 = "0.11"
