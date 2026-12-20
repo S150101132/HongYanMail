@@ -146,19 +146,19 @@ fn hold_if_held(method: &str, ok: bool, payload: &str, serial: &mpsc::Sender<Job
     });
 }
 
-/// `HONGYAN_TRACE=1` 时把调用的方法名（只有名字）追加到数据目录的 trace.log，供不开窗口检查宿主是否在工作。
-fn trace(app: &App, method: &str) {
+/// `HONGYAN_TRACE=1` 时把方法名、耗时和结果（ok 或固定错误码，不含任何内容）追加到数据目录的 trace.log。
+fn trace(app: &App, method: &str, started: std::time::Instant, outcome: &str) {
     use std::io::Write;
     if std::env::var_os("HONGYAN_TRACE").is_some()
         && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(app.data_dir.join("trace.log"))
     {
-        let _ = writeln!(f, "{method}");
+        let _ = writeln!(f, "{method} {}ms {outcome}", started.elapsed().as_millis());
     }
 }
 
 /// 一次调用的结果：成功是结果 JSON；失败只给固定码和固定文字（从不回显服务器或异常文字）。
 fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -> (bool, String) {
-    trace(app, method);
+    let started = std::time::Instant::now();
     let params: Option<Map<String, Value>> =
         serde_json::from_str::<Value>(args).ok().and_then(|v| v.as_object().cloned());
     let result = match params {
@@ -166,9 +166,13 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
         None => Err(AppError::new(ErrorCode::InvalidRequest)),
     };
     match result {
-        Ok(value) => (true, value.to_string()),
+        Ok(value) => {
+            trace(app, method, started, "ok");
+            (true, value.to_string())
+        }
         Err(error) => {
             let code = error.code.as_str();
+            trace(app, method, started, code);
             let sign_in = matches!(method, "login" | "autoLogin");
             let text = if sign_in { login_message(code, &error.category) } else { user_message(code).to_owned() };
             if !sign_in && matches!(error.code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated) {
