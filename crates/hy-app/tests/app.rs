@@ -355,3 +355,45 @@ fn precheck_flags_a_greeting_and_rejects_bad_input() {
     let bad = call(&s.app, "precheck", json!({"text": 3}));
     assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::AiInvalidInput));
 }
+
+/// 固定回答的 AI 服务。
+struct Answer;
+
+impl hy_llm::Http for Answer {
+    fn send(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+        _: Option<&[u8]>,
+    ) -> Result<(u16, Box<dyn std::io::Read + Send>), hy_llm::Failure> {
+        let body =
+            json!({"choices": [{"message": {"content": "好"}}], "usage": {"prompt_tokens": 7, "completion_tokens": 1}});
+        Ok((200, Box::new(std::io::Cursor::new(body.to_string().into_bytes()))))
+    }
+}
+
+/// AI 设置：没 Key 时先说没设置；各服务商的 Key 分开保存；测试一次计入本月用量；加密邮件设置校验。
+#[test]
+fn ai_settings_keep_a_key_per_service_and_count_usage() {
+    let s = setup("ai");
+    s.app.set_ai_http(Arc::new(Answer));
+    assert_eq!(call(&s.app, "aiTest", json!({})).err().map(|e| e.code), Some(ErrorCode::AiNotConfigured));
+    let set = ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    assert_eq!((set["hasKey"].as_bool(), set["actions"].as_bool()), (Some(true), Some(true)));
+    let gemini = hy_llm::GEMINI_BASE_URL;
+    assert_eq!(ok(call(&s.app, "setAiSettings", json!({"base_url": gemini})))["hasKey"], false);
+    ok(call(&s.app, "setAiSettings", json!({"key": "gm-key-000002"})));
+    let back = ok(call(&s.app, "setAiSettings", json!({"base_url": hy_llm::DEFAULT_BASE_URL})));
+    assert_eq!(back["hasKey"], true, "{back}");
+    let tested = ok(call(&s.app, "aiTest", json!({})));
+    assert_eq!(tested["usage"], json!({"tokens": 8, "calls": 1}));
+    assert_eq!(ok(call(&s.app, "cancelAi", json!({}))), json!(true));
+
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let enc = ok(call(&s.app, "setAiEncrypted", json!({"allow": true, "senders": [" Boss@X.invalid ", "@y.invalid"]})));
+    assert_eq!(enc, json!({"allow": true, "folders": [], "senders": ["boss@x.invalid", "@y.invalid"]}));
+    let bad = call(&s.app, "setAiEncrypted", json!({"senders": ["no at"]}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::UnderstandInvalid));
+    assert_eq!(ok(call(&s.app, "aiEncrypted", json!({})))["allow"], true);
+}

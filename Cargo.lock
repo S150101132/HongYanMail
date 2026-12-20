@@ -1479,6 +1479,7 @@ dependencies = [
  "hy-ai",
  "hy-core",
  "hy-crypto",
+ "hy-llm",
  "hy-mail",
  "hy-mime",
  "hy-protocol",

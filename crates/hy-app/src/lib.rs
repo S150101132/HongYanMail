@@ -2,6 +2,7 @@
 //! 结果里的错误码补上文字；会话与重登在 `Online`。不放领域规则：规则在下层 crate。
 
 mod actions;
+mod ai;
 pub mod certificates;
 mod compose;
 pub mod online;
@@ -56,6 +57,11 @@ pub struct App {
     opener: Mutex<Option<sync::Opener>>,
     /// 任务中心：第一次用到时才打开。
     tasks: Mutex<Option<Arc<hy_tasks::center::TaskCenter>>>,
+    ai: Mutex<ai::AiState>,
+    /// 读改写 ai.bin 时一次一个。
+    ai_lock: Mutex<()>,
+    /// cancelAi：停下正在流式输出的回答。
+    ai_cancel: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for App {
@@ -153,6 +159,9 @@ impl App {
             account: RwLock::new(None),
             opener: Mutex::new(None),
             tasks: Mutex::new(None),
+            ai: Mutex::new(ai::AiState::new(Arc::new(hy_llm::UreqHttp::new(std::time::Duration::from_secs(60))))),
+            ai_lock: Mutex::new(()),
+            ai_cancel: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -214,6 +223,11 @@ impl App {
         Ok(result)
     }
 
+    /// 换掉调用 AI 服务的 HTTP（测试用假的）。
+    pub fn set_ai_http(&self, http: Arc<dyn hy_llm::Http>) {
+        *guard(&self.ai) = ai::AiState::new(http);
+    }
+
     /// 解锁个人证书（宿主弹出选文件对话框后调用）；返回证书状态。
     pub fn unlock_certificate(&self, path: &str, password: &str, remember: bool) -> AppResult<Value> {
         self.certificates().unlock(path, password, remember)?;
@@ -226,8 +240,14 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 5] =
-            [App::mail_action, App::compose_action, App::people_action, App::sync_action, App::task_action];
+        const DOMAINS: [Domain; 6] = [
+            App::mail_action,
+            App::compose_action,
+            App::people_action,
+            App::sync_action,
+            App::task_action,
+            App::ai_action,
+        ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {
                 return Ok(value);

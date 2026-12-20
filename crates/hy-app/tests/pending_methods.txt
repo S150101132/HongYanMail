@@ -8,9 +8,6 @@ aboutPrepare
 aboutRemove
 aboutRestore
 aboutToNote
-aiModels
-aiSettings
-aiTest
 archiveScan
 archiveStatus
 archiveView
@@ -23,7 +20,6 @@ assistantNudge
 assistantNudgeDismiss
 assistantPlanRun
 assistantRememberRun
-cancelAi
 cancelAsk
 contactCompanies
 editScheduled
@@ -50,8 +46,6 @@ notesList
 replyIdeas
 reschedule
 searchArchive
-setAiEncrypted
-setAiSettings
 setArchiveFolder
 setFeatureHidden
 setMcp
@@ -82,7 +76,6 @@ usageTrack
 weeklyGenerate
 weeklyOpen
 weeklySave
-aiEncrypted
 assistantDraftWrite
 draftReply
 tasksCommand
