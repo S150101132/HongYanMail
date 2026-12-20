@@ -147,8 +147,19 @@ impl App {
 
     /// 一次对话调用（计入用量）。
     pub(crate) fn ai_call(&self, messages: &[Value], max_tokens: u32, json_mode: bool) -> AppResult<String> {
+        self.ai_call_at(messages, max_tokens, json_mode, 0.3)
+    }
+
+    /// 同上，指定 temperature（0：同样的输入答案不变）。
+    pub(crate) fn ai_call_at(
+        &self,
+        messages: &[Value],
+        max_tokens: u32,
+        json_mode: bool,
+        temperature: f64,
+    ) -> AppResult<String> {
         let client = self.ai_client()?;
-        let result = client.chat(messages, max_tokens, json_mode, 0.3);
+        let result = client.chat(messages, max_tokens, json_mode, temperature);
         self.count_ai(result.as_ref().map_or(0, |(_, u): &(String, Usage)| u.total_tokens));
         result.map(|(text, _)| text)
     }

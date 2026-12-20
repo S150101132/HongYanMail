@@ -49,7 +49,6 @@ setArchiveFolder
 setFeatureHidden
 setMcp
 setUnderstand
-styleTables
 taskStoryTitles
 tasksAutoMail
 tasksCommandRun
@@ -75,4 +74,3 @@ weeklySave
 assistantDraftWrite
 tasksCommand
 understandSetDone
-writeFromNote

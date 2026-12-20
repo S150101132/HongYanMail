@@ -490,3 +490,21 @@ fn a_single_mail_is_not_a_thread() {
     let one = call(&s.app, "summarizeThread", json!({"mid": "m1"}));
     assert_eq!(one.err().map(|e| e.code), Some(ErrorCode::AiNotAThread));
 }
+
+/// 口述成信：不需要邮件也能写；收件人格式不对是固定码。表格整理：输入不对时不发给 AI。
+#[test]
+fn write_from_note_and_style_tables_check_their_input() {
+    let s = setup("note-write");
+    s.app.set_ai_http(Arc::new(Streamed));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let got = ok(call(
+        &s.app,
+        "writeFromNote",
+        json!({"note": "告诉李四周三开会", "to": [{"name": "李四", "email": "li@example.invalid"}], "req": "w"}),
+    ));
+    assert_eq!(got["text"], "好的，我参加。");
+    let bad = call(&s.app, "writeFromNote", json!({"note": "x", "to": "li"}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::AiInvalidInput));
+    assert!(call(&s.app, "styleTables", json!({"tables": "nope"})).is_err());
+}

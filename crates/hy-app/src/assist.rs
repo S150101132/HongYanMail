@@ -4,13 +4,14 @@
 use crate::memory::About;
 use crate::{App, Args, stored, to_value};
 use hy_core::consent::{Access, EncryptionState, access};
-use hy_core::error::{AppResult, ErrorCode};
+use hy_core::error::{AppError, AppResult, ErrorCode};
 use hy_mail::attachments::{AI_TOTAL_CHARS, attachment_texts};
 use hy_mail::read::Document;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-const ASSIST_METHODS: [&str; 5] = ["summarize", "replyIdeas", "draftReply", "threadAiStatus", "summarizeThread"];
+const ASSIST_METHODS: [&str; 7] =
+    ["summarize", "replyIdeas", "draftReply", "threadAiStatus", "summarizeThread", "styleTables", "writeFromNote"];
 const MAX_FOLDER_DEPTH: usize = hy_mail::manage::MAX_FOLDER_DEPTH;
 
 impl App {
@@ -246,12 +247,160 @@ impl App {
         Ok(result)
     }
 
+    /// AI 优化表格：每张表的回答按（结构摘要，模型，版本）保存，同一张表再问给同样的版式；again 时重问。
+    fn style_tables(&self, params: &Map<String, Value>) -> AppResult<Value> {
+        use hy_ai::tables::{TABLE_TOKENS, cache_key, check_tables, parse_plans, table_messages};
+        let tables = check_tables(params.get("tables").unwrap_or(&Value::Null))?; // 输入不对：发出去之前就说。
+        let again = params.get("again").and_then(Value::as_bool).unwrap_or(false);
+        let client = self.ai_client()?;
+        let keys: Vec<String> = tables.iter().map(|t| cache_key(t, client.model())).collect();
+        let account = self.account().ok();
+        let mut kept: Map<String, Value> =
+            account.as_ref().and_then(|a| a.cache.get("aiTablePlans")).unwrap_or_default();
+        let missing: Vec<usize> = (0..keys.len()).filter(|&n| again || !kept.contains_key(&keys[n])).collect();
+        if !missing.is_empty() {
+            let ask: Vec<Value> = missing.iter().map(|&n| tables[n].clone()).collect();
+            let tokens = TABLE_TOKENS * u32::try_from(ask.len()).unwrap_or(1);
+            let content = self.ai_call_at(&table_messages(&ask), tokens, true, 0.0)?;
+            for (n, plan) in missing.iter().zip(parse_plans(&content, &ask)?) {
+                kept.remove(&keys[*n]);
+                kept.insert(keys[*n].clone(), plan);
+            }
+            if let Some(a) = &account {
+                let skip = kept.len().saturating_sub(300);
+                let trimmed: Map<String, Value> = kept.clone().into_iter().skip(skip).collect();
+                a.cache.set("aiTablePlans", &trimmed).map_err(|_| stored())?;
+            }
+        }
+        let plans: Vec<Value> = keys.iter().map(|k| kept.get(k).cloned().unwrap_or(Value::Null)).collect();
+        Ok(json!({"plans": plans, "cached": missing.is_empty()}))
+    }
+
+    /// 学习写作风格：用户最近写给同类人（外部 / 同事）的已发邮件，只用本机已有且没加密的。
+    fn style_samples(&self, external: bool) -> Vec<String> {
+        let Ok(account) = self.account() else { return Vec::new() };
+        let sent = account
+            .mail
+            .known_folders()
+            .into_iter()
+            .find(|f| f.role == Some(hy_core::model::FolderRole::Sent))
+            .map_or_else(|| "3".to_owned(), |f| f.id);
+        let (rows, _) = account.cache.summaries(&sent, 0, 40, false);
+        let prefs = self.prefs();
+        let signature = hy_mime::html_to_text(prefs.get("signature").and_then(Value::as_str).unwrap_or_default());
+        let inside = self.internal_domains();
+        let mut samples: Vec<String> = Vec::new();
+        for row in rows {
+            let domains: Vec<String> = hy_core::address::parse_list(&row.to)
+                .into_iter()
+                .filter_map(|m| m.address.rsplit_once('@').map(|(_, d)| d.to_lowercase()))
+                .collect();
+            let outside = domains.iter().any(|d| !inside.contains(d));
+            if domains.is_empty() || outside != external || !account.cache.has_body(&row.id) {
+                continue;
+            }
+            let Ok(document) = account.mail.document(&row.id) else { continue };
+            let text = if document.doc.encryption_state == EncryptionState::None {
+                hy_ai::writing::style_sample(&document.doc, &signature)
+            } else {
+                String::new()
+            };
+            if !text.is_empty() && !samples.contains(&text) {
+                samples.push(text);
+            }
+            if samples.len() >= 3 {
+                break;
+            }
+        }
+        samples
+    }
+
+    /// 口述成信：用户的话写成整封正文（流式）。收件人只把名字和（同事）/（外部）交给 AI。
+    fn write_from_note(&self, params: &Map<String, Value>) -> AppResult<Value> {
+        let a = Args(params);
+        let bad = || AppError::new(ErrorCode::AiInvalidInput);
+        let list = |k: &str| match params.get(k) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(v)) => Ok(v.clone()),
+            Some(_) => Err(bad()),
+        };
+        let (to, cc, rounds) = (list("to")?, list("cc")?, list("rounds")?);
+        if !rounds.iter().all(Value::is_object) {
+            return Err(bad());
+        }
+        let text_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let rounds: Vec<(String, String)> = rounds.iter().map(|r| (text_of(r, "text"), text_of(r, "want"))).collect();
+        self.ai_client()?; // 没设置：先说。
+        let inside = self.internal_domains();
+        let domain_of =
+            |p: &Value| text_of(p, "email").rsplit_once('@').map(|(_, d)| d.to_lowercase()).unwrap_or_default();
+        let who = |items: &[Value]| -> Vec<String> {
+            items
+                .iter()
+                .take(20)
+                .filter(|p| p.is_object())
+                .map(|p| {
+                    let name = text_of(p, "name");
+                    let email = text_of(p, "email");
+                    let shown =
+                        if name.is_empty() { email.split('@').next().unwrap_or_default().to_owned() } else { name };
+                    let shown: String = shown.chars().take(80).collect();
+                    format!("{shown}（{}）", if inside.contains(&domain_of(p)) { "同事" } else { "外部" })
+                })
+                .collect()
+        };
+        let mid = a.str_or("mid", "")?;
+        let mut found: Option<(Arc<Document>, String)> = None;
+        if !mid.is_empty()
+            && let Ok(account) = self.account()
+        {
+            match self.ai_document(&mid, a.bool_or("allow_encrypted", false)?) {
+                Ok((doc, _)) => found = Some((doc, account.cache.summary(&mid).map(|r| r.date).unwrap_or_default())),
+                Err(e) if matches!(e.code, ErrorCode::AiMailUnavailable | ErrorCode::CertLocked) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let people: Vec<&Value> = to.iter().chain(&cc).filter(|p| p.is_object()).collect();
+        let external = people.iter().any(|p| !text_of(p, "email").is_empty() && !inside.contains(&domain_of(p)));
+        let samples = self.style_samples(external);
+        let how = match a.str_or("how", "new")?.as_str() {
+            "reply" => hy_ai::writing::How::Reply,
+            "forward" => hy_ai::writing::How::Forward,
+            "followup" => hy_ai::writing::How::Followup,
+            _ => hy_ai::writing::How::New,
+        };
+        let (note, subject) = (a.str_or("note", "")?, a.str_or("subject", "")?);
+        let (to_names, cc_names) = (who(&to), who(&cc));
+        let request = hy_ai::writing::NoteRequest {
+            note: &note,
+            subject: &subject,
+            to: &to_names,
+            cc: &cc_names,
+            document: found.as_ref().map(|(d, _)| &d.doc),
+            date: found.as_ref().map_or("", |(_, date)| date.as_str()),
+            how,
+            rounds: &rounds,
+            samples: &samples,
+        };
+        let messages = hy_ai::writing::note_messages(&request)?;
+        let docs: Vec<&hy_mime::MessageDocument> = found.as_ref().map(|(d, _)| &d.doc).into_iter().collect();
+        let addresses: Vec<String> = people.iter().map(|p| text_of(p, "email")).collect();
+        let seen = self.seen(&docs, &addresses, &subject);
+        let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
+        let messages = self.with_about(messages, &about);
+        let text = self.ai_stream(&messages, &a.str_or("req", "")?, hy_ai::writing::WRITE_TOKENS)?;
+        Ok(json!({"text": hy_ai::writing::tidy_draft(&text, &self.my_names())}))
+    }
+
     pub(crate) fn assist_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {
         if !ASSIST_METHODS.contains(&method) {
             return Ok(None);
         }
-        if method == "draftReply" {
-            return self.draft_reply(params).map(Some);
+        match method {
+            "draftReply" => return self.draft_reply(params).map(Some),
+            "styleTables" => return self.style_tables(params).map(Some),
+            "writeFromNote" => return self.write_from_note(params).map(Some),
+            _ => {}
         }
         let a = Args(params);
         let mid = a.str_or("mid", "")?;
