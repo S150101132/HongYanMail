@@ -1,6 +1,7 @@
 //! 应用门面（替代原 `app/backend.py`）：界面的每个 bridge 方法在 `App::call` 的方法表里分派到一个用例；
 //! 结果里的错误码补上文字；会话与重登在 `Online`。不放领域规则：规则在下层 crate。
 
+mod about;
 mod actions;
 mod ai;
 mod assist;
@@ -264,7 +265,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 7] = [
+        const DOMAINS: [Domain; 8] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -272,6 +273,7 @@ impl App {
             App::task_action,
             App::ai_action,
             App::assist_action,
+            App::about_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

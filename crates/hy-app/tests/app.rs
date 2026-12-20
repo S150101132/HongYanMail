@@ -508,3 +508,30 @@ fn write_from_note_and_style_tables_check_their_input() {
     assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::AiInvalidInput));
     assert!(call(&s.app, "styleTables", json!({"tables": "nope"})).is_err());
 }
+
+/// 关于我：加、改、批量加（已有的跳过）、删；格式不对是 PROFILE_INVALID。
+#[test]
+fn about_me_entries_are_the_users() {
+    let s = setup("about");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let added = ok(call(&s.app, "aboutEntry", json!({"group": "role", "text": "  负责 BI  报表 "})));
+    let entry = added["entries"][0].clone();
+    assert_eq!(
+        (entry["text"].as_str(), entry["by"].as_str(), entry["state"].as_str()),
+        (Some("负责 BI 报表"), Some("user"), Some("current"))
+    );
+    assert_eq!(added["groups"].as_array().map(Vec::len), Some(4));
+    let id = entry["id"].as_str().unwrap_or_default().to_owned();
+    let changed = ok(call(&s.app, "aboutEntry", json!({"id": id, "text": "负责 BI 和 CRM"})));
+    assert_eq!(changed["entries"][0]["id"], id.as_str());
+    let more = ok(call(
+        &s.app,
+        "aboutAdd",
+        json!({"entries": [{"group": "role", "text": "负责BI和CRM"}, {"group": "ways", "text": "先邮件后电话"}]}),
+    ));
+    assert_eq!(more["added"], 1, "{more}");
+    let bad = call(&s.app, "aboutEntry", json!({"group": "nope", "text": "x"}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::ProfileInvalid));
+    let left = ok(call(&s.app, "aboutRemove", json!({"ids": [id]})));
+    assert_eq!(left["entries"].as_array().map(Vec::len), Some(1));
+}
