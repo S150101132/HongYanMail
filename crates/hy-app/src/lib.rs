@@ -3,12 +3,21 @@
 
 mod actions;
 pub mod certificates;
+mod compose;
 pub mod online;
 pub mod prefs;
 
 use certificates::Certificates;
 use hy_core::error::{AppError, AppResult, ErrorCode};
 use hy_crypto::service::CryptoService;
+use hy_mail::certs::Certificates as MailCerts;
+use hy_mail::contacts::Contacts;
+use hy_mail::draft::DraftStore;
+use hy_mail::outbox::{BuildSmime, Outbox};
+use hy_mail::rules::Rules;
+use hy_mail::send::Submitter;
+use hy_mail::sending::Sending;
+use hy_mail::smime::SmimeBuilder;
 use hy_mail::{Mail, MailCache};
 use hy_vault::Protector;
 use online::{Connector, Login, Online};
@@ -25,7 +34,12 @@ pub struct Account {
     pub username: String,
     pub cache: Arc<MailCache>,
     pub mail: Arc<Mail>,
-    identity: Mutex<(Vec<String>, String)>,
+    pub contacts: Arc<Contacts>,
+    pub rules: Arc<Rules>,
+    pub drafts: Arc<DraftStore>,
+    pub submitter: Arc<Submitter>,
+    pub sending: Arc<Sending>,
+    identity: Arc<Mutex<(Vec<String>, String)>>,
 }
 
 pub struct App {
@@ -186,7 +200,10 @@ impl App {
             }
             _ => match self.mail_action(method, params)? {
                 Some(value) => value,
-                None => return Err(AppError::new(ErrorCode::OperationNotAllowed)),
+                None => match self.compose_action(method, params)? {
+                    Some(value) => value,
+                    None => return Err(AppError::new(ErrorCode::OperationNotAllowed)),
+                },
             },
         };
         hy_core::error::with_text(&mut result);
@@ -279,7 +296,8 @@ impl App {
                     .filter(|v: &Vec<String>| !v.is_empty())
                     .unwrap_or_else(|| vec![username.to_owned()]);
                 let name = identity.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
-                Arc::new(Account { username: username.to_owned(), cache, mail, identity: Mutex::new((names, name)) })
+                let identity = Arc::new(Mutex::new((names, name)));
+                self.services(username, cache, mail, identity)
             }
         };
         *self.account.write().unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
@@ -293,6 +311,38 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// 账号上的用例：通讯录、规则、草稿、发件箱与发送（草稿和发件箱在数据目录下，原系统同位置）。
+    fn services(
+        &self,
+        username: &str,
+        cache: Arc<MailCache>,
+        mail: Arc<Mail>,
+        identity: Arc<Mutex<(Vec<String>, String)>>,
+    ) -> Arc<Account> {
+        let certs = Arc::new(MailCerts::new(mail.clone()));
+        let drafts = Arc::new(DraftStore::new(&self.data_dir.join("drafts"), self.protector.clone()));
+        let submitter = Arc::new(Submitter::new(self.online.clone(), mail.clone()));
+        let (m, c, id) = (mail.clone(), certs.clone(), identity.clone());
+        let build: BuildSmime = Box::new(move |draft| {
+            let display_name = guard(&id).1.clone();
+            SmimeBuilder { mail: m.clone(), certificates: c.clone(), display_name }.build(draft)
+        });
+        let outbox =
+            Arc::new(Outbox::new(&self.data_dir.join("outbox"), self.protector.clone(), submitter.clone(), build));
+        let sending = Arc::new(Sending::new(mail.clone(), drafts.clone(), outbox, certs, self.online.clone()));
+        Arc::new(Account {
+            username: username.to_owned(),
+            contacts: Arc::new(Contacts::new(self.online.clone(), mail.clone())),
+            rules: Arc::new(Rules::new(self.online.clone(), mail.clone())),
+            cache,
+            mail,
+            drafts,
+            submitter,
+            sending,
+            identity,
+        })
     }
 
     /// 发件地址和显示名从服务器读（存进缓存供下次启动）；读不到就保留已有的。

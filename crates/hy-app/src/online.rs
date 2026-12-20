@@ -1,12 +1,22 @@
 //! 在线会话（原 `_online` / `_connect`）：需要服务器时才登录（快速启动先显示缓存）；会话过期时用记住的密码重登一次再试。
 //! 几个线程同时发现过期时只有一个重登，其余等它并在它的会话上重试（第二次登录会顶掉第一次）。
 
+use hy_core::attachment::DraftAttachment;
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::model::MessageSummary;
 use hy_core::model::{Folder, MessagePage};
 use hy_core::search::SearchFilters;
 use hy_mail::MailServer;
+use hy_mail::contacts::DirectoryServer;
+use hy_mail::rules::RuleServer;
+use hy_mail::send::ComposeServer;
+use hy_mail::sending::SentServer;
 use hy_protocol::client::{Coremail, Mailbox, SearchResult, SenderLists, SharedMailbox};
+use hy_protocol::compose::{ComposeAction, ReplyKind};
 use hy_protocol::delivery::InviteAnswer;
+use hy_protocol::delivery::{DeliveryRecord, RecallResult};
+use hy_protocol::directory::{Candidate, Department, Person, PersonDetails};
+use hy_protocol::settings::AutoReply;
 use hy_protocol::settings::{Tag, TagOp};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -30,7 +40,7 @@ impl std::fmt::Debug for Login {
 pub type Connector = Box<dyn Fn(&Login) -> AppResult<Arc<dyn Server>> + Send + Sync>;
 
 /// 邮件用例的服务器操作，加上账号信息。
-pub trait Server: MailServer {
+pub trait Server: MailServer + ComposeServer + SentServer + DirectoryServer + RuleServer {
     fn identities(&self) -> AppResult<Vec<String>>;
     fn display_name(&self) -> AppResult<String>;
     fn close(&self);
@@ -173,14 +183,15 @@ impl Online {
 }
 
 macro_rules! online {
-    ($( fn $name:ident(&self $(, $arg:ident : $ty:ty)*) -> $ret:ty; )*) => {
-        impl MailServer for Online {
-            $( fn $name(&self $(, $arg: $ty)*) -> $ret { self.run(|s| s.$name($($arg),*)) } )*
-        }
+    ($( $tr:path { $( fn $name:ident(&self $(, $arg:ident : $ty:ty)*) -> $ret:ty; )* } )*) => {
+        $( impl $tr for Online {
+            $( fn $name(&self $(, $arg: $ty)*) -> $ret { self.run(|s| <dyn Server as $tr>::$name(s $(, $arg)*)) } )*
+        } )*
     };
 }
 
 online! {
+MailServer {
     fn list_folders(&self, mailbox: &Mailbox) -> AppResult<Vec<Folder>>;
     fn list_messages(&self, folder_id: &str, offset: i64, limit: i64, mailbox: &Mailbox) -> AppResult<MessagePage>;
     fn fetch_mime(&self, message_id: &str, mailbox: &Mailbox) -> AppResult<Vec<u8>>;
@@ -205,4 +216,39 @@ online! {
     fn sender_lists(&self) -> AppResult<SenderLists>;
     fn set_sender_lists(&self, safelist: Option<&[String]>, refuselist: Option<&[String]>) -> AppResult<()>;
     fn search(&self, pattern: &str, offset: i64, limit: i64, filters: &SearchFilters) -> AppResult<SearchResult>;
+}
+ComposeServer {
+    fn compose_continue(&self, attrs: &Map<String, Value>) -> AppResult<String>;
+    fn prepare_reply(&self, source_id: &str, kind: ReplyKind, is_html: bool, mailbox: &Mailbox) -> AppResult<String>;
+    fn upload_attachment(&self, compose_id: &str, attachment: &DraftAttachment, inlined: bool) -> AppResult<Value>;
+    fn compose_data_url(&self, compose_id: &str, attachment_id: &str) -> AppResult<String>;
+    fn compose_submit(&self, action: ComposeAction, compose_id: &str, attrs: &Map<String, Value>) -> AppResult<Value>;
+    fn deliver_preencoded(&self, compose_id: &str, fields: &[(&str, &str)], letter: &str) -> AppResult<Value>;
+    fn account_zone(&self) -> AppResult<chrono::FixedOffset>;
+}
+SentServer {
+    fn delivery_history(&self, message_id: &str, mailbox: &Mailbox) -> AppResult<Vec<DeliveryRecord>>;
+    fn recall(&self, message_id: &str) -> AppResult<RecallResult>;
+    fn scheduled_messages(&self, limit: i64) -> AppResult<Vec<MessageSummary>>;
+    fn unschedule(&self, message_id: &str) -> AppResult<String>;
+}
+DirectoryServer {
+    fn match_contacts(&self, keyword: &str, limit: usize) -> AppResult<Vec<Candidate>>;
+    fn directory_tree(&self) -> AppResult<Vec<Department>>;
+    fn directory_members(&self, dn: &str) -> AppResult<(Vec<Person>, usize)>;
+    fn person_details(&self, email: &str) -> AppResult<Option<PersonDetails>>;
+    fn head_image(&self, uid: &str) -> AppResult<Option<Vec<u8>>>;
+    fn personal_contacts(&self) -> AppResult<Vec<Candidate>>;
+}
+RuleServer {
+    fn mail_rules(&self) -> AppResult<Vec<Map<String, Value>>>;
+    fn add_mail_rule(&self, rule: &Map<String, Value>) -> AppResult<()>;
+    fn update_mail_rule(&self, rule: &Value) -> AppResult<()>;
+    fn remove_mail_rule(&self, id: &Value) -> AppResult<()>;
+    fn move_mail_rule(&self, id: &Value, neighbour: &Value) -> AppResult<()>;
+    fn set_mail_rule_disabled(&self, id: &Value, disabled: bool) -> AppResult<()>;
+    fn rule_matches(&self, id: &Value, folder_id: &str, offset: i64, limit: i64) -> AppResult<MessagePage>;
+    fn auto_reply(&self) -> AppResult<AutoReply>;
+    fn set_auto_reply(&self, view: &AutoReply) -> AppResult<AutoReply>;
+}
 }

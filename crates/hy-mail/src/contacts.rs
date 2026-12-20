@@ -396,6 +396,11 @@ impl Contacts {
         self.server.match_contacts(query, 20)
     }
 
+    /// 往来邮件里认识的人：小写地址 → 名字（写信时给收件人配名字）。
+    pub fn known_names(&self, own: &Own<'_>) -> HashMap<String, String> {
+        self.recent(own).into_iter().filter(|(_, r)| !r.name.is_empty()).map(|(k, r)| (k, r.name)).collect()
+    }
+
     /// 往来邮件里的人：发出的邮件看收件人（权重 3），收到的看发件人（权重 1），越近越靠前。
     fn recent(&self, own: &Own<'_>) -> HashMap<String, Recent> {
         let (count, entries) = self.mail.cache.addresses();

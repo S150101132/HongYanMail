@@ -74,7 +74,7 @@ impl App {
         Ok(Value::Object(out))
     }
 
-    fn own(&self, account: &Account) -> (Vec<String>, Vec<String>) {
+    pub(crate) fn own(&self, account: &Account) -> (Vec<String>, Vec<String>) {
         let mut addresses = crate::guard(&account.identity).0.clone();
         addresses.push(account.username.clone());
         (addresses, self.internal_domains())
@@ -206,7 +206,7 @@ impl App {
                 mail.respond_invitation(a.str("mid")?, a.str("answer")?)?;
                 json!(true)
             }
-            _ => unreachable!("listed in MAIL_ACTIONS"),
+            _ => return Ok(None),
         };
         Ok(Some(value))
     }

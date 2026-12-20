@@ -1,0 +1,12 @@
+[
+ {
+  "raw": "From: \"Li, Ming\" <li@example.invalid>\r\nTo: wang@example.invalid, Zhang <z@example.invalid>\r\nCc: c@example.invalid\r\nSubject: =?utf-8?b?5rWL6K+V?= <x>\r\nDate: Wed, 02 Dec 2026 07:00:00 +0000\r\nMessage-ID: <a@b>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nline1 <tag>\r\nline2 & 'q'\r\n",
+  "quote": "<br><div class=\"hy-quote\" style=\"border-top:1px solid #d0d5dd;padding-top:8px;margin-top:12px;color:#475467\"><div style=\"font-size:12px;margin-bottom:8px\">------------------ 原始邮件 ------------------<div><b>发件人：</b>&quot;Li, Ming&quot; &lt;li@example.invalid&gt;</div><div><b>发送时间：</b>Wed, 02 Dec 2026 07:00:00 +0000</div><div><b>收件人：</b>wang@example.invalid, Zhang &lt;z@example.invalid&gt;</div><div><b>抄送：</b>c@example.invalid</div><div><b>主题：</b>测试 &lt;x&gt;</div></div><blockquote style=\"margin:0 0 0 4px;padding-left:12px;border-left:3px solid #d0d5dd\"><div style=\"white-space:pre-wrap\">line1 &lt;tag&gt;\r\nline2 &amp; &#x27;q&#x27;\r\n</div></blockquote></div>",
+  "stem": "测试  x"
+ },
+ {
+  "raw": "From: li@example.invalid\r\nSubject: html\r\nContent-Type: multipart/related; boundary=XX\r\n\r\n--XX\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi <img src=\"cid:img1\"></p>\r\n--XX\r\nContent-Type: image/png\r\nContent-ID: <img1>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--XX--\r\n",
+  "quote": "<br><div class=\"hy-quote\" style=\"border-top:1px solid #d0d5dd;padding-top:8px;margin-top:12px;color:#475467\"><div style=\"font-size:12px;margin-bottom:8px\">------------------ 原始邮件 ------------------<div><b>发件人：</b>li@example.invalid</div><div><b>主题：</b>html</div></div><blockquote style=\"margin:0 0 0 4px;padding-left:12px;border-left:3px solid #d0d5dd\"><p>Hi <img src=\"data:image/png;base64,iVBORw0KGgo=\"></p></blockquote></div>",
+  "stem": "html"
+ }
+]

@@ -84,6 +84,31 @@ fn serve(web: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>>
     }
 }
 
+/// 邮件线程上的一件事：界面的调用，或撤销等待结束后的发出。
+enum Job {
+    Page(String, String, String),
+    Release(String, i64),
+}
+
+/// 发送进入撤销等待（state Held）时，等 delayMs 后把发出排到邮件线程上（原 hold_send 计时器）。
+fn hold_if_held(method: &str, ok: bool, payload: &str, serial: &mpsc::Sender<Job>) {
+    if method != "send" || !ok {
+        return;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(payload) else { return };
+    if value.get("state").and_then(Value::as_str) != Some("Held") {
+        return;
+    }
+    let local_id = value.get("localId").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let revision = value.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    let ms = value.get("delayMs").and_then(Value::as_u64).unwrap_or(0);
+    let serial = serial.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        let _ = serial.send(Job::Release(local_id, revision));
+    });
+}
+
 /// `HONGYAN_TRACE=1` 时把调用的方法名（只有名字）追加到数据目录的 trace.log，供不开窗口检查宿主是否在工作。
 fn trace(app: &App, method: &str) {
     use std::io::Write;
@@ -137,13 +162,26 @@ fn main() -> wry::Result<()> {
         .map_err(|_| wry::Error::InitScriptError)?;
 
     // 邮件线程：写操作按到达顺序执行。
-    let (serial, queue) = mpsc::channel::<(String, String, String)>();
+    let (serial, queue) = mpsc::channel::<Job>();
     {
-        let (app, proxy) = (app.clone(), proxy.clone());
+        let (app, proxy, again) = (app.clone(), proxy.clone(), serial.clone());
         std::thread::spawn(move || {
-            for (id, method, args) in queue {
-                let (ok, payload) = run(&app, &method, &args, &proxy);
-                let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
+            for job in queue {
+                match job {
+                    Job::Page(id, method, args) => {
+                        let (ok, payload) = run(&app, &method, &args, &proxy);
+                        hold_if_held(&method, ok, &payload, &again);
+                        let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
+                    }
+                    Job::Release(local_id, revision) => {
+                        // 撤销等待结束：结果作为 sendResult 事件广播（原 internal:release）。
+                        let value = app.release_send(&local_id, revision).unwrap_or_else(|e| {
+                            let code = e.code.as_str();
+                            json!({"state": "Error", "localId": local_id, "code": code, "message": user_message(code)})
+                        });
+                        let _ = proxy.send_event(UserEvent::Event("sendResult".into(), value.to_string()));
+                    }
+                }
             }
         });
     }
@@ -163,7 +201,7 @@ fn main() -> wry::Result<()> {
                     let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
                 });
             } else {
-                let _ = serial.send((id, method, args));
+                let _ = serial.send(Job::Page(id, method, args));
             }
         })
         .with_url(APP_URL)

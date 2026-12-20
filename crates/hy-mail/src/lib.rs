@@ -5,6 +5,7 @@
 pub mod attachments;
 pub mod cache;
 pub mod certs;
+pub mod compose;
 pub mod contacts;
 pub mod draft;
 pub mod folders;

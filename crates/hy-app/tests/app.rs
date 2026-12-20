@@ -6,11 +6,65 @@ mod common;
 use common::{Fake, Identity, Scratch, folder, ok, summary};
 use hy_app::App;
 use hy_app::online::{Connector, Server};
+use hy_core::attachment::DraftAttachment;
 use hy_core::error::{AppError, AppResult, ErrorCode};
-use hy_core::model::FolderRole;
+use hy_core::model::{FolderRole, MessagePage, MessageSummary};
+use hy_mail::contacts::DirectoryServer;
+use hy_mail::rules::RuleServer;
+use hy_mail::send::ComposeServer;
+use hy_mail::sending::SentServer;
+use hy_protocol::client::Mailbox;
+use hy_protocol::compose::{ComposeAction, ReplyKind};
+use hy_protocol::delivery::{DeliveryRecord, RecallResult};
+use hy_protocol::directory::{Candidate, Department, Person, PersonDetails};
+use hy_protocol::settings::AutoReply;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// 这些服务器操作在这里的用例里不该被调到：一律报断网。
+macro_rules! offline {
+    ($( $tr:path { $( fn $name:ident(&self $(, $ty:ty)*) -> $ret:ty; )* } )*) => {
+        $( impl $tr for Fake { $( fn $name(&self $(, _: $ty)*) -> $ret { Err(AppError::new(ErrorCode::NetworkError)) } )* } )*
+    };
+}
+
+offline! {
+    ComposeServer {
+        fn compose_continue(&self, &Map<String, Value>) -> AppResult<String>;
+        fn prepare_reply(&self, &str, ReplyKind, bool, &Mailbox) -> AppResult<String>;
+        fn upload_attachment(&self, &str, &DraftAttachment, bool) -> AppResult<Value>;
+        fn compose_data_url(&self, &str, &str) -> AppResult<String>;
+        fn compose_submit(&self, ComposeAction, &str, &Map<String, Value>) -> AppResult<Value>;
+        fn deliver_preencoded(&self, &str, &[(&str, &str)], &str) -> AppResult<Value>;
+        fn account_zone(&self) -> AppResult<chrono::FixedOffset>;
+    }
+    SentServer {
+        fn delivery_history(&self, &str, &Mailbox) -> AppResult<Vec<DeliveryRecord>>;
+        fn recall(&self, &str) -> AppResult<RecallResult>;
+        fn scheduled_messages(&self, i64) -> AppResult<Vec<MessageSummary>>;
+        fn unschedule(&self, &str) -> AppResult<String>;
+    }
+    DirectoryServer {
+        fn match_contacts(&self, &str, usize) -> AppResult<Vec<Candidate>>;
+        fn directory_tree(&self) -> AppResult<Vec<Department>>;
+        fn directory_members(&self, &str) -> AppResult<(Vec<Person>, usize)>;
+        fn person_details(&self, &str) -> AppResult<Option<PersonDetails>>;
+        fn head_image(&self, &str) -> AppResult<Option<Vec<u8>>>;
+        fn personal_contacts(&self) -> AppResult<Vec<Candidate>>;
+    }
+    RuleServer {
+        fn mail_rules(&self) -> AppResult<Vec<Map<String, Value>>>;
+        fn add_mail_rule(&self, &Map<String, Value>) -> AppResult<()>;
+        fn update_mail_rule(&self, &Value) -> AppResult<()>;
+        fn remove_mail_rule(&self, &Value) -> AppResult<()>;
+        fn move_mail_rule(&self, &Value, &Value) -> AppResult<()>;
+        fn set_mail_rule_disabled(&self, &Value, bool) -> AppResult<()>;
+        fn rule_matches(&self, &Value, &str, i64, i64) -> AppResult<MessagePage>;
+        fn auto_reply(&self) -> AppResult<AutoReply>;
+        fn set_auto_reply(&self, &AutoReply) -> AppResult<AutoReply>;
+    }
+}
 
 impl Server for Fake {
     fn identities(&self) -> AppResult<Vec<String>> {
@@ -173,4 +227,40 @@ fn mail_actions_answer_in_the_shapes_the_page_expects() {
         Some(ErrorCode::InvalidSender)
     );
     assert_eq!(ok(call(&s.app, "move", json!({"mid": "m1", "folder_id": "1"}))), json!(true));
+}
+
+#[test]
+fn compose_save_hold_and_undo_a_send() {
+    let s = setup("compose");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw"})));
+    ok(call(&s.app, "setPrefs", json!({"values": {"signature": "<p>王</p>", "undoSeconds": 10}})));
+    let new = ok(call(&s.app, "compose", json!({"mode": "new"})));
+    assert_eq!(new["fromChoices"], json!(["alias@example.invalid", "wang@example.invalid"]));
+    assert!(new["html"].as_str().unwrap_or_default().ends_with("<div class=\"hy-signature\"><p>王</p></div>"));
+    ok(call(&s.app, "folders", json!({})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1"})));
+    let reply = ok(call(&s.app, "compose", json!({"mode": "reply", "mid": "m1"})));
+    assert_eq!(
+        (reply["to"].clone(), reply["subject"].as_str(), reply["replySourceId"].as_str()),
+        (json!(["li@example.invalid"]), Some("Re: hi"), Some("m1"))
+    );
+    let mut value = new.clone();
+    value["subject"] = json!("周报");
+    let saved = ok(call(&s.app, "saveDraft", json!({"value": value})));
+    assert_eq!(saved["revision"], 1);
+    value["revision"] = saved["revision"].clone(); // 页面每次保存后记下新版本号。
+    assert_eq!(ok(call(&s.app, "listDrafts", json!({})))[0]["subject"], "周报");
+    assert_eq!(
+        call(&s.app, "send", json!({"value": value, "hold": true})).err().map(|e| e.code),
+        Some(ErrorCode::RecipientRequired)
+    );
+    value["to"] = json!(["li@example.invalid"]);
+    let held = ok(call(&s.app, "send", json!({"value": value, "hold": true})));
+    assert_eq!((held["state"].as_str(), held["delayMs"].as_u64()), (Some("Held"), Some(10_000)));
+    assert_eq!(ok(call(&s.app, "heldSends", json!({})))[0]["subject"], "周报");
+    let back = ok(call(&s.app, "cancelSend", json!({"local_id": value["localId"]})));
+    assert_eq!((back["subject"].as_str(), back["to"].clone()), (Some("周报"), json!(["li@example.invalid"])));
+    assert_eq!(call(&s.app, "releaseSend", json!({})).err().map(|e| e.code), Some(ErrorCode::OperationNotAllowed));
+    let restored = ok(call(&s.app, "restoreDraft", json!({"local_id": value["localId"]})));
+    assert_eq!(restored["revision"], 2);
 }
