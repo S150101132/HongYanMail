@@ -136,6 +136,11 @@ impl MemoryStore {
         self.state().cards.get(mid).cloned()
     }
 
+    /// 有卡片的邮件 id（一份快照：之后写进来的不在里面）。
+    pub fn card_ids(&self) -> Vec<String> {
+        self.state().cards.keys().cloned().collect()
+    }
+
     pub fn has_card(&self, mid: &str) -> bool {
         self.state().cards.contains_key(mid)
     }

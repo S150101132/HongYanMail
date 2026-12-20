@@ -15,6 +15,7 @@ mod people;
 pub mod prefs;
 mod sync;
 mod tasks;
+mod understand;
 pub mod usage;
 
 use certificates::Certificates;
@@ -54,6 +55,8 @@ pub struct Account {
     identity: Arc<Mutex<(Vec<String>, String)>>,
     /// 这次运行已从服务器刷新过身份（快速启动时还是缓存的）。
     identity_fresh: std::sync::atomic::AtomicBool,
+    /// 这次登录里理解层失败过的邮件等。
+    pub(crate) understood: Mutex<understand::Session>,
 }
 
 pub struct App {
@@ -271,7 +274,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 11] = [
+        const DOMAINS: [Domain; 12] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -283,6 +286,7 @@ impl App {
             App::note_action,
             App::usage_action,
             App::fact_action,
+            App::understand_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {
@@ -428,6 +432,7 @@ impl App {
             memory,
             identity,
             identity_fresh: std::sync::atomic::AtomicBool::new(false),
+            understood: Mutex::new(understand::Session::default()),
         })
     }
 

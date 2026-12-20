@@ -615,3 +615,32 @@ fn memory_projects_and_waiting() {
     assert_eq!(ok(call(&s.app, "memoryPerson", json!({"email": "li@x.invalid"})))["on"], true);
     assert_eq!(ok(call(&s.app, "todayWaiting", json!({})))["mail"], json!([]));
 }
+
+/// 理解层：打开后待读队列有收件箱的邮件，下载正文后不再缺；规则、改正、清除。
+#[test]
+fn understand_queue_rules_and_status() {
+    let s = setup("understand");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "folders", json!({})));
+    let page = ok(call(&s.app, "messages", json!({"folder_id": "1"})));
+    assert_eq!(page["rows"][0]["ts"].as_f64().map(|t| t > 1.7e9), Some(true), "{page}");
+    assert_eq!(ok(call(&s.app, "understandPending", json!({})))["ids"], json!([]));
+    let status = ok(call(&s.app, "setUnderstand", json!({"state": "on"})));
+    assert_eq!((status["state"].as_str(), status["available"].as_bool()), (Some("on"), Some(true)), "{status}");
+    let pending = ok(call(&s.app, "understandPending", json!({})));
+    assert_eq!(
+        (pending["ids"].clone(), pending["missing"].clone(), pending["left"].as_u64()),
+        (json!(["m1"]), json!(["m1"]), Some(1))
+    );
+    assert_eq!(ok(call(&s.app, "understandFetch", json!({"ids": ["m1"]}))), json!(0));
+    assert_eq!(ok(call(&s.app, "understandPending", json!({})))["missing"], json!([]));
+    assert_eq!(ok(call(&s.app, "understandCards", json!({"ids": ["m1"]}))), json!({}));
+    let added = ok(call(&s.app, "understandAddRule", json!({"sender": "LI@example.invalid", "kind": "ignore"})));
+    assert_eq!((added["rule"]["sender"].as_str(), added["changed"].as_u64()), (Some("li@example.invalid"), Some(0)));
+    assert_eq!(ok(call(&s.app, "understandRules", json!({}))).as_array().map(Vec::len), Some(1));
+    let missing = call(&s.app, "understandCorrect", json!({"mid": "m1", "kind": "act"}));
+    assert_eq!(missing.err().map(|e| e.code), Some(ErrorCode::UnderstandNotFound));
+    assert_eq!(ok(call(&s.app, "understandView", json!({"kind": "act"})))["total"], 0);
+    assert_eq!(ok(call(&s.app, "understandClear", json!({})))["rules"], 0);
+    assert!(call(&s.app, "setUnderstand", json!({"state": "maybe"})).is_err());
+}

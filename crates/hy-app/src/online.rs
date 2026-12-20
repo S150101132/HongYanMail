@@ -92,7 +92,7 @@ fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-const REAUTH: [ErrorCode; 2] = [ErrorCode::SessionExpired, ErrorCode::NotAuthenticated];
+pub(crate) const REAUTH: [ErrorCode; 2] = [ErrorCode::SessionExpired, ErrorCode::NotAuthenticated];
 const REJECTED: [ErrorCode; 2] = [ErrorCode::AuthRejected, ErrorCode::AuthChallenge];
 
 impl Online {

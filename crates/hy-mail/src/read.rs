@@ -322,8 +322,10 @@ impl Mail {
     }
 
     /// 已知的文件夹（不读网络）。
+    /// 已知的文件夹：这次运行列过的，否则上次存的（不读网络）。
     pub fn known_folders(&self) -> Vec<FolderView> {
-        lock(&self.folders).clone()
+        let known = lock(&self.folders).clone();
+        if known.is_empty() { self.cache.get::<Vec<FolderView>>("folders").unwrap_or_default() } else { known }
     }
 
     /// 已在内存里的邮件（不读网络、不解析）；关联到任务时取信头用。
