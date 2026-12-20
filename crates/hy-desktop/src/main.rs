@@ -167,7 +167,10 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
     };
     match result {
         Ok(value) => {
-            trace(app, method, started, "ok");
+            // 发送等结果的状态（Accepted、NeedsSigningKey……）是固定词，一起记下。
+            let state =
+                value.get("state").and_then(Value::as_str).filter(|s| s.chars().all(|c| c.is_ascii_alphabetic()));
+            trace(app, method, started, state.unwrap_or("ok"));
             (true, value.to_string())
         }
         Err(error) => {
