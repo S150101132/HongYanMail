@@ -344,3 +344,14 @@ fn tasks_go_through_the_app_and_link_the_open_mail() {
     assert_eq!(done["unblocked"], json!([]), "{done}");
     assert!(ok(call(&s.app, "taskStory", json!({"id": id})))["steps"].is_array());
 }
+
+/// 发送前检查不需要登录；参数类型不对时是固定错误码。
+#[test]
+fn precheck_flags_a_greeting_and_rejects_bad_input() {
+    let s = setup("precheck");
+    let got =
+        ok(call(&s.app, "precheck", json!({"text": "张三：你好", "to": [{"name": "李四", "email": "li@x.invalid"}]})));
+    assert!(got["issues"].as_array().is_some_and(|i| !i.is_empty()), "{got}");
+    let bad = call(&s.app, "precheck", json!({"text": 3}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::AiInvalidInput));
+}

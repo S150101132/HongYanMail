@@ -47,7 +47,6 @@ noteUndo
 notesBackfill
 notesBackfillPlan
 notesList
-precheck
 replyIdeas
 reschedule
 searchArchive

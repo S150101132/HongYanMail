@@ -7,8 +7,9 @@ use hy_mail::manage::Own;
 use hy_mail::sending::Sent;
 use serde_json::{Map, Value, json};
 
-const COMPOSE_METHODS: [&str; 17] = [
+const COMPOSE_METHODS: [&str; 18] = [
     "compose",
+    "precheck",
     "saveDraft",
     "editServerDraft",
     "listDrafts",
@@ -61,10 +62,43 @@ impl App {
         Ok(out)
     }
 
+    /// 本机发送前检查（不联网）：过去的日期、称呼不在主送里、正文里的外部地址。
+    fn precheck(&self, params: &Map<String, Value>) -> AppResult<Value> {
+        let bad = || AppError::new(ErrorCode::AiInvalidInput);
+        let text = params.get("text").and_then(Value::as_str).ok_or_else(bad)?;
+        let list = |k: &str| match params.get(k) {
+            None => Ok(Vec::new()),
+            Some(Value::Array(v)) => Ok(v.clone()),
+            Some(_) => Err(bad()),
+        };
+        let cut = |v: Option<&Value>, n: usize| -> String {
+            let text = match v {
+                Some(Value::String(s)) => s.clone(),
+                None | Some(Value::Null) => String::new(),
+                Some(other) => other.to_string(),
+            };
+            text.chars().take(n).collect()
+        };
+        let to: Vec<(String, String)> = list("to")?
+            .iter()
+            .take(200)
+            .filter_map(Value::as_object)
+            .map(|p| (cut(p.get("name"), 100), cut(p.get("email"), 320)))
+            .collect();
+        let recipients: Vec<String> = list("recipients")?.iter().take(500).map(|r| cut(Some(r), 320)).collect();
+        let text: String = text.chars().take(50_000).collect();
+        let today = chrono::Local::now().date_naive();
+        let issues = hy_ai::precheck::check(&text, &to, &recipients, &self.internal_domains(), today);
+        Ok(json!({"issues": to_value(issues)?}))
+    }
+
     /// 写信与发送；不是这类方法时 None。
     pub(crate) fn compose_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {
         if !COMPOSE_METHODS.contains(&method) {
             return Ok(None);
+        }
+        if method == "precheck" {
+            return self.precheck(params).map(Some);
         }
         let a = Args(params);
         let account = self.account()?;
