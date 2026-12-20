@@ -1,0 +1,401 @@
+{
+"features": [
+[
+"mail.threads",
+"收件箱与阅读",
+"会话分组",
+"把同主题往来邮件折叠成一条会话查看",
+false
+],
+[
+"mail.adv_search",
+"收件箱与阅读",
+"高级搜索",
+"多条件组合筛选（发件人 / 日期 / 附件 / 仅主题）",
+false
+],
+[
+"mail.tags",
+"收件箱与阅读",
+"邮件标签",
+"新建标签、给邮件贴标签及按标签筛选",
+false
+],
+[
+"mail.rules",
+"收件箱与阅读",
+"邮件规则",
+"收信规则配置与对已有邮件手动运行",
+false
+],
+[
+"mail.groups",
+"收件箱与阅读",
+"收件人组",
+"本机保存常用批量收件人与抄送人组",
+false
+],
+[
+"mail.shared",
+"收件箱与阅读",
+"共享邮箱",
+"部门或公共邮箱挂载展示与轮询同步",
+true
+],
+[
+"mail.scheduled",
+"收件箱与阅读",
+"定时发送",
+"预约未来时间由服务器定时投递与定时列表管理",
+false
+],
+[
+"mail.autoreply",
+"收件箱与阅读",
+"自动回复",
+"休假或外出期间的自动回信设置",
+false
+],
+[
+"mail.popout",
+"收件箱与阅读",
+"独立阅读窗口",
+"双击在新窗口单独阅读长邮件或历史附件邮件",
+false
+],
+[
+"mail.pdf",
+"收件箱与阅读",
+"导出 PDF",
+"把邮件正文与抬头导出成 PDF 文件保存",
+false
+],
+[
+"mail.monitor",
+"收件箱与阅读",
+"巡检邮件看板",
+"[OT-MON] 服务器巡检邮件自动转状态看板视图",
+false
+],
+[
+"compose.tables",
+"写信增强",
+"表格自动优化",
+"粘贴/插入表格自动排版、主题、结构分析与 AI 优化",
+false
+],
+[
+"compose.ai_write",
+"写信增强",
+"AI 帮写",
+"根据几条要点生成完整邮件正文",
+false
+],
+[
+"compose.ai_reply",
+"写信增强",
+"AI 回复建议",
+"阅读邮件时生成回复方向并一键起草",
+false
+],
+[
+"compose.precheck",
+"写信增强",
+"发前预检",
+"发信前检查过期日期、错漏称呼与外部地址",
+false
+],
+[
+"ai.understand",
+"AI 理解与记忆",
+"理解新邮件",
+"后台分类要我做/知会/忽略并提取列表要点",
+true
+],
+[
+"ai.understand_rules",
+"AI 理解与记忆",
+"理解纠错与规则",
+"手动改判分类及添加自动忽略/归类规则",
+false
+],
+[
+"ai.summary",
+"AI 理解与记忆",
+"总结这封",
+"阅读栏单封邮件 AI 要点总结",
+false
+],
+[
+"ai.thread_summary",
+"AI 理解与记忆",
+"会话总结",
+"多轮来往邮件会话的脉络与结论提炼",
+false
+],
+[
+"ai.about",
+"AI 理解与记忆",
+"关于我",
+"长期背景记忆、待确认条目与身份约束维护",
+false
+],
+[
+"ai.notes",
+"AI 理解与记忆",
+"资料库",
+"按组织/接口人维护的长期资料与理解层自动整理",
+true
+],
+[
+"ask.chat",
+"问鸿雁",
+"邮箱问答",
+"多轮对话检索邮件、附件与任务并引用作答",
+false
+],
+[
+"ask.plans",
+"问鸿雁",
+"计划卡片执行",
+"对话生成的任务改动、邮件批量操作与起草确认卡",
+false
+],
+[
+"ask.nudge",
+"问鸿雁",
+"提醒回信卡片",
+"更新任务进展后主动提醒是否给对方回一封信",
+false
+],
+[
+"ask.mcp",
+"问鸿雁",
+"MCP 本机服务",
+"开放本机只读命名管道给外部 AI 工具查邮箱",
+true
+],
+[
+"today.wait",
+"今天页",
+"在等别人",
+"发出询问多日未获回复的催办列表",
+false
+],
+[
+"today.confirm",
+"今天页",
+"待我确认",
+"集中处理 AI 新邮件理解卡片与待确认建议",
+false
+],
+[
+"today.week",
+"今天页",
+"本周概括",
+"按项目归纳本周记住的事与关键结论",
+false
+],
+[
+"tasks.core",
+"任务中心",
+"任务日常查看与编辑",
+"任务中心页面、增删改查、进展与阻塞管理",
+true
+],
+[
+"tasks.from_mail",
+"任务中心",
+"邮件转任务与命令框",
+"把选中邮件转为任务更新或执行自然语言指令",
+false
+],
+[
+"tasks.auto_mail",
+"任务中心",
+"新邮件自动更新",
+"已关联任务的会话来新邮件时后台提取进展",
+true
+],
+[
+"tasks.story",
+"任务中心",
+"演进图与故事线",
+"单条任务的时间线整理与历史回溯",
+false
+],
+[
+"tasks.excel",
+"任务中心",
+"Excel 导入导出与核对",
+"任务表导入预览、写回导出与线上台账对比",
+false
+],
+[
+"weekly.plan",
+"周报",
+"公司周计划",
+"按本周任务与邮件生成每日总结及下周计划",
+false
+],
+[
+"tools.archive",
+"效率与历史",
+"本地存档",
+"扫描并搜索官方客户端本地存档或 Outlook PST",
+true
+],
+[
+"tools.contacts",
+"效率与历史",
+"通讯录与公司归类",
+"公司通讯录、个人往来联系人及 AI 公司归类",
+false
+],
+[
+"tools.cmd",
+"效率与历史",
+"统一命令框",
+"Ctrl+K 快捷切换文件夹、命令、搜索与 AI 问答",
+false
+],
+[
+"tools.appearance",
+"效率与历史",
+"外观与精简工具栏",
+"深浅/多彩主题、列表密度与工具栏精简模式切换",
+false
+]
+],
+"methods": {
+"tags": "mail.tags",
+"saveTag": "mail.tags",
+"deleteTag": "mail.tags",
+"tagMessages": "mail.tags",
+"tagView": "mail.tags",
+"rules": "mail.rules",
+"saveRule": "mail.rules",
+"setRuleEnabled": "mail.rules",
+"deleteRule": "mail.rules",
+"moveRule": "mail.rules",
+"ruleMatches": "mail.rules",
+"applyRule": "mail.rules",
+"undoRuleApply": "mail.rules",
+"recipientGroups": "mail.groups",
+"saveRecipientGroup": "mail.groups",
+"deleteRecipientGroup": "mail.groups",
+"applyRecipientGroups": "mail.groups",
+"scheduled": "mail.scheduled",
+"unschedule": "mail.scheduled",
+"editScheduled": "mail.scheduled",
+"reschedule": "mail.scheduled",
+"autoReply": "mail.autoreply",
+"setAutoReply": "mail.autoreply",
+"openReader": "mail.popout",
+"native_openReader": "mail.popout",
+"openAttachedMail": "mail.popout",
+"native_openAttachedMail": "mail.popout",
+"exportPdf": "mail.pdf",
+"native_exportPdf": "mail.pdf",
+"styleTables": "compose.tables",
+"writeFromNote": "compose.ai_write",
+"replyIdeas": "compose.ai_reply",
+"draftReply": "compose.ai_reply",
+"precheck": "compose.precheck",
+"understandView": "ai.understand",
+"understandCorrect": "ai.understand_rules",
+"understandRules": "ai.understand_rules",
+"understandAddRule": "ai.understand_rules",
+"understandDeleteRule": "ai.understand_rules",
+"understandClear": "ai.understand",
+"summarize": "ai.summary",
+"summarizeThread": "ai.thread_summary",
+"threadAiStatus": "ai.thread_summary",
+"aboutMe": "ai.about",
+"aboutEntry": "ai.about",
+"aboutAdd": "ai.about",
+"aboutPrepare": "ai.about",
+"aboutDraft": "ai.about",
+"aboutRestore": "ai.about",
+"aboutRemove": "ai.about",
+"assistantRememberRun": "ai.about",
+"notesList": "ai.notes",
+"noteSave": "ai.notes",
+"noteRemove": "ai.notes",
+"noteState": "ai.notes",
+"noteUndo": "ai.notes",
+"noteStale": "ai.notes",
+"notesBackfill": "ai.notes",
+"notesBackfillPlan": "ai.notes",
+"aboutToNote": "ai.notes",
+"noteImport": "ai.notes",
+"native_noteImport": "ai.notes",
+"noteExport": "ai.notes",
+"native_noteExport": "ai.notes",
+"askMailbox": "ask.chat",
+"assistantPlanRun": "ask.plans",
+"assistantMailRun": "ask.plans",
+"assistantMailUndo": "ask.plans",
+"assistantLinkRun": "ask.plans",
+"assistantDraftCompose": "ask.plans",
+"assistantDraftWrite": "ask.plans",
+"assistantNudge": "ask.nudge",
+"assistantNudgeDismiss": "ask.nudge",
+"setMcp": "ask.mcp",
+"todayWaiting": "today.wait",
+"followups": "today.wait",
+"followupDismiss": "today.wait",
+"memoryWeek": "today.week",
+"memoryWeekBrief": "today.week",
+"memoryProjects": "today.confirm",
+"memoryProject": "today.confirm",
+"memoryFacts": "today.confirm",
+"memoryRecent": "today.confirm",
+"memoryCorrect": "today.confirm",
+"memoryPerson": "tools.contacts",
+"tasksOverview": "tasks.core",
+"taskGet": "tasks.core",
+"taskCreate": "tasks.core",
+"taskUpdate": "tasks.core",
+"taskProgress": "tasks.core",
+"taskComplete": "tasks.core",
+"taskCancel": "tasks.core",
+"taskReopen": "tasks.core",
+"taskReview": "tasks.core",
+"tasksPending": "tasks.core",
+"taskLink": "tasks.core",
+"taskUnlink": "tasks.core",
+"taskUndo": "tasks.core",
+"tasksFromMail": "tasks.from_mail",
+"tasksCommand": "tasks.from_mail",
+"tasksCommandRun": "tasks.from_mail",
+"taskStory": "tasks.story",
+"taskStoryTitles": "tasks.story",
+"tasksVerify": "tasks.excel",
+"tasksImportPreview": "tasks.excel",
+"tasksImport": "tasks.excel",
+"tasksExport": "tasks.excel",
+"tasksCompare": "tasks.excel",
+"tasksResolve": "tasks.excel",
+"tasksSetFolder": "tasks.excel",
+"tasksRestore": "tasks.excel",
+"weeklyOpen": "weekly.plan",
+"weeklyGenerate": "weekly.plan",
+"weeklySave": "weekly.plan",
+"setArchiveFolder": "tools.archive",
+"archiveScan": "tools.archive",
+"archiveView": "tools.archive",
+"searchArchive": "tools.archive",
+"pickPst": "tools.archive",
+"native_pickPst": "tools.archive",
+"directory": "tools.contacts",
+"members": "tools.contacts",
+"personalContacts": "tools.contacts",
+"findPeople": "tools.contacts",
+"person": "tools.contacts",
+"contactsScan": "tools.contacts",
+"contactCompanies": "tools.contacts",
+"renameContactCompany": "tools.contacts",
+"setContactHidden": "tools.contacts"
+}
+}

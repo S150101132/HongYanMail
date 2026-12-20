@@ -557,3 +557,29 @@ fn notes_are_saved_and_people_move_into_them() {
         Some(ErrorCode::NoteInvalid)
     );
 }
+
+/// 功能表和方法表与原系统一字不差；主动调用计数，试隐藏可撤回，导出有周报。
+#[test]
+fn usage_counts_active_calls_and_hides_features() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/usage_features.json")).unwrap_or_else(|e| panic!("{e}"));
+    let features: Vec<Value> = hy_app::usage::FEATURES.iter().map(|f| json!([f.0, f.1, f.2, f.3, f.4])).collect();
+    assert_eq!(json!(features), fixture["features"]);
+    for (method, feature) in fixture["methods"].as_object().cloned().unwrap_or_default() {
+        assert_eq!(hy_app::usage::resolve_feature(&method, &Map::new()), feature.as_str(), "{method}");
+    }
+    let s = setup("usage");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "notesList", json!({})));
+    let report = ok(call(&s.app, "usageReport", json!({})));
+    let notes =
+        report["items"].as_array().and_then(|i| i.iter().find(|x| x["id"] == "ai.notes").cloned()).unwrap_or_default();
+    assert_eq!((notes["total"].as_i64(), notes["tier"].as_str()), (Some(1), Some("low")), "{notes}");
+    let hidden = ok(call(&s.app, "setFeatureHidden", json!({"feature_id": "ai.notes", "hidden": true})));
+    assert_eq!(hidden["counts"]["hidden"], 1);
+    assert!(call(&s.app, "setFeatureHidden", json!({"feature_id": "nope", "hidden": true})).is_err());
+    let (name, text) = s.app.usage_export();
+    assert!(name.starts_with("hongyan-usage-") && text.contains("当前「试隐藏」验证中"), "{text}");
+    let saved = std::fs::read_to_string(s.app.data_dir.join("usage.json")).unwrap_or_default();
+    assert!(saved.contains("\"ai.notes\"") && !saved.contains("wang@"), "{saved}");
+}

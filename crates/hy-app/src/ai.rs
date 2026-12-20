@@ -130,7 +130,10 @@ impl App {
     }
 
     /// 按月计用量（只有次数和 token 数，从不记内容）。数据目录写不进去也不挡住结果。
-    pub(crate) fn count_ai(&self, tokens: u64) {
+    pub(crate) fn count_ai(&self, tokens: u64, usage: Option<&Usage>) {
+        if let Some(u) = usage {
+            self.bump_feedback(&[("promptTokens", u.prompt_tokens as i64), ("cachedTokens", u.cached_tokens as i64)]);
+        }
         let _one = guard(&self.ai_lock);
         let mut record = self.ai_record();
         let month = month();
@@ -160,7 +163,8 @@ impl App {
     ) -> AppResult<String> {
         let client = self.ai_client()?;
         let result = client.chat(messages, max_tokens, json_mode, temperature);
-        self.count_ai(result.as_ref().map_or(0, |(_, u): &(String, Usage)| u.total_tokens));
+        let usage = result.as_ref().ok().map(|(_, u): &(String, Usage)| u);
+        self.count_ai(usage.map_or(0, |u| u.total_tokens), usage);
         result.map(|(text, _)| text)
     }
 
@@ -188,7 +192,7 @@ impl App {
             client.stream(messages, &mut on_delta, &cancelled, max_tokens)
         };
         flush(&mut buffer);
-        self.count_ai(result.as_ref().map_or(0, |(_, t)| *t));
+        self.count_ai(result.as_ref().map_or(0, |(_, t)| *t), None);
         result.map(|(text, _)| text)
     }
 

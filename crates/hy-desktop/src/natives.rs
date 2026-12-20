@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
-pub const NATIVE: [&str; 17] = [
+pub const NATIVE: [&str; 20] = [
     "setTitleBar",
     "runtimeStatus",
     "startSync",
@@ -27,6 +27,9 @@ pub const NATIVE: [&str; 17] = [
     "copyText",
     "closeWindow",
     "quit",
+    "noteImport",
+    "noteExport",
+    "usageExport",
 ];
 
 /// 宿主方法：原系统有的全部名字（含尚未接入的），用来把它们和后端方法分开。
@@ -159,12 +162,27 @@ fn bool_arg(params: &Map<String, Value>, key: &str) -> bool {
     params.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// 问存到哪里，写成 UTF-8 文字；取消时 false。
+fn save_text(app: &App, title: &str, name: &str, text: &str, failed: ErrorCode) -> AppResult<Value> {
+    let picked = rfd::FileDialog::new()
+        .set_title(title)
+        .set_directory(save_dir(app))
+        .set_file_name(name)
+        .add_filter("Markdown", &["md"])
+        .save_file();
+    let Some(target) = picked else { return Ok(json!(false)) };
+    std::fs::write(&target, text).map_err(|_| AppError::new(failed))?;
+    saved(&target);
+    Ok(json!(true))
+}
+
 /// 一个宿主方法。`window` 把窗口上的事交回事件循环线程。
 pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn Fn(Window)) -> AppResult<Value> {
     use base64::Engine;
     if !NATIVE.contains(&method) {
         return Err(ErrorCode::OperationNotAllowed.into());
     }
+    app.track_native(method, params);
     let value = match method {
         "setTitleBar" | "allowRemoteImages" => json!(true), // 标题栏着色、远程图片拦截由页面自己的 CSP 管。
         "runtimeStatus" => json!({"sandboxed": true, "dataDir": app.data_dir.display().to_string()}),
@@ -252,6 +270,28 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                     bool_arg(params, "remember"),
                 )?,
             }
+        }
+        "noteImport" => {
+            let Some(path) =
+                rfd::FileDialog::new().set_title("导入资料").add_filter("文本", &["md", "markdown", "txt"]).pick_file()
+            else {
+                return Ok(Value::Null);
+            };
+            let bad = || AppError::new(ErrorCode::NoteImport);
+            if std::fs::metadata(&path).map_err(|_| bad())?.len() > 64 * 1024 {
+                return Err(bad());
+            }
+            let bytes = std::fs::read(&path).map_err(|_| bad())?;
+            let bytes = bytes.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&bytes);
+            app.note_import(std::str::from_utf8(bytes).map_err(|_| bad())?)?
+        }
+        "noteExport" => {
+            let (name, text) = app.note_export(str_arg(params, "id"))?;
+            save_text(app, "导出资料", &name, &text, ErrorCode::NoteExport)?
+        }
+        "usageExport" => {
+            let (name, text) = app.usage_export();
+            save_text(app, "导出功能使用周报", &name, &text, ErrorCode::WriteDenied)?
         }
         "saveAttachment" => {
             let account = app.account()?;

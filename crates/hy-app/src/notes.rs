@@ -138,6 +138,7 @@ impl App {
                 for g in gone {
                     remember_gone(self, g)?;
                 }
+                self.bump_feedback(&[("notesUndone", 1)]);
             }
             "noteStale" => {
                 let (note, stale) = (s("note")?, s("stale")?);
@@ -215,6 +216,42 @@ impl App {
         out["note"] = json!(result.note);
         out["added"] = json!(result.added);
         Ok(out)
+    }
+
+    /// 导入 .md（宿主读文件，只把文字交进来）：一份资料，每行都算用户的。
+    pub fn note_import(&self, text: &str) -> AppResult<Value> {
+        if text.len() > 64 * 1024 {
+            return Err(AppError::new(ErrorCode::NoteImport));
+        }
+        let made = notes::from_md(text, now()).map_err(|e| {
+            AppError::new(if e.code == ErrorCode::NoteFull { ErrorCode::NoteFull } else { ErrorCode::NoteImport })
+        })?;
+        let id = made.id.clone();
+        self.notes_change(|mut items| {
+            if notes::current(&items).len() >= MAX_NOTES {
+                return Err(AppError::new(ErrorCode::NoteFull));
+            }
+            items.push(made);
+            Ok((items, ()))
+        })?;
+        let mut out = self.notes_list()?;
+        out["saved"] = json!(id);
+        Ok(out)
+    }
+
+    /// 导出 .md →（文件名，文字）；宿主问存到哪里。
+    pub fn note_export(&self, id: &str) -> AppResult<(String, String)> {
+        let items = self.note_items();
+        let found = items.iter().find(|n| n.id == id).ok_or_else(invalid)?;
+        let mut name = String::new();
+        for c in found.title.chars() {
+            let bad = c.is_whitespace() || r#"\/:*?"<>|"#.contains(c);
+            if !(bad && name.ends_with('_')) {
+                name.push(if bad { '_' } else { c });
+            }
+        }
+        let name: String = name.trim_matches('_').chars().take(60).collect();
+        Ok((format!("{name}.md"), notes::to_md(found)))
     }
 
     pub(crate) fn note_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {

@@ -14,6 +14,7 @@ mod people;
 pub mod prefs;
 mod sync;
 mod tasks;
+pub mod usage;
 
 use certificates::Certificates;
 use hy_core::error::{AppError, AppResult, ErrorCode};
@@ -72,6 +73,7 @@ pub struct App {
     notes_lock: Mutex<()>,
     /// 宿主给页面发事件（流式文字、进度）。
     events: Mutex<Option<Events>>,
+    usage: usage::UsageTracker,
 }
 
 /// 发给页面的事件：名字和内容。
@@ -177,6 +179,7 @@ impl App {
             ai_cancel: std::sync::atomic::AtomicBool::new(false),
             notes_lock: Mutex::new(()),
             events: Mutex::new(None),
+            usage: usage::UsageTracker::new(data_dir.join("usage.json")),
         })
     }
 
@@ -194,6 +197,7 @@ impl App {
 
     /// 界面的一次调用。方法名就是原系统 `BACKEND_METHODS` 的键；不认识的方法拒绝。
     pub fn call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
+        self.usage.record_method(method, params); // 只计主动用到的功能，被动的轮询不算。
         let a = Args(params);
         let mut result = match method {
             "savedLogin" => self.saved_login(),
@@ -266,7 +270,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 9] = [
+        const DOMAINS: [Domain; 10] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -276,6 +280,7 @@ impl App {
             App::assist_action,
             App::about_action,
             App::note_action,
+            App::usage_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

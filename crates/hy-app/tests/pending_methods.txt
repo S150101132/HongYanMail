@@ -33,7 +33,6 @@ notesBackfillPlan
 reschedule
 searchArchive
 setArchiveFolder
-setFeatureHidden
 setMcp
 setUnderstand
 taskStoryTitles
@@ -53,8 +52,6 @@ understandPending
 understandRules
 understandStatus
 understandView
-usageReport
-usageTrack
 weeklyGenerate
 weeklyOpen
 weeklySave
