@@ -321,6 +321,11 @@ impl Mail {
         Ok(raw)
     }
 
+    /// 已在内存里的邮件（不读网络、不解析）；关联到任务时取信头用。
+    pub fn cached_document(&self, mid: &str) -> Option<Arc<Document>> {
+        lock(&self.docs).map.get(mid).cloned()
+    }
+
     /// 解析好的邮件（内存里有就直接用）。超大邮件按部分读。证书未解锁的不留在内存里，解锁后重开会解密。
     pub fn document(&self, mid: &str) -> AppResult<Arc<Document>> {
         let generation = {

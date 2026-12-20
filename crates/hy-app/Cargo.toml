@@ -11,11 +11,13 @@ workspace = true
 
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+hy-ai = { version = "0.1.0", path = "../hy-ai" }
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
 hy-mail = { version = "0.1.0", path = "../hy-mail" }
 hy-mime = { version = "0.1.0", path = "../hy-mime" }
 hy-protocol = { version = "0.1.0", path = "../hy-protocol" }
+hy-tasks = { version = "0.1.0", path = "../hy-tasks" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
 serde = "1.0.230"
 serde_json = "1.0.157"

@@ -307,3 +307,40 @@ fn poll_reports_new_unread_mail_after_the_first_sync() {
     }));
     assert_eq!(ok(call(&s.app, "encryptionCheck", json!({"recipients": []}))), json!({"missing": [], "covered": []}));
 }
+
+/// 任务中心经应用层：试导入后可建任务、完成时带上可继续的受阻任务、关联当前邮件、邮件旁的 #编号。
+#[test]
+fn tasks_go_through_the_app_and_link_the_open_mail() {
+    let s = setup("tasks");
+    let folder = s._scratch.0.join("任务");
+    ok(std::fs::create_dir_all(&folder).map_err(|_| AppError::new(ErrorCode::Internal)));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hy-tasks/tests/fixtures/books/default");
+    for f in [hy_tasks::transfer::OPEN_FILE, hy_tasks::transfer::DONE_FILE] {
+        ok(std::fs::copy(fixture.join(f), folder.join(f)).map_err(|_| AppError::new(ErrorCode::Internal)));
+    }
+    let refused = call(&s.app, "taskCreate", json!({"fields": {"content": "x"}}));
+    assert_eq!(refused.err().map(|e| e.code), Some(ErrorCode::TaskNotImported));
+    ok(call(&s.app, "tasksSetFolder", json!({"folder": folder.to_string_lossy()})));
+    ok(call(&s.app, "tasksImport", json!({"mode": "trial"})));
+    let created = ok(call(&s.app, "taskCreate", json!({"fields": {"content": "写周报"}})));
+    let id = created["ids"][0].as_i64().unwrap_or_default();
+    assert!(id > 0, "{created}");
+
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
+    ok(call(&s.app, "taskLink", json!({"id": id, "mid": "m1"})));
+    assert_eq!(ok(call(&s.app, "tasksMailIndex", json!({})))["m1"], json!([id]));
+
+    let got = ok(call(&s.app, "taskGet", json!({"id": id})));
+    assert_eq!(got["newMails"], json!([]));
+    assert!(got["relations"].is_object(), "{got}");
+    let rev = got["rev"].clone();
+    assert!(rev.is_i64(), "{got}");
+    let overview = ok(call(&s.app, "tasksOverview", json!({"view": "open"})));
+    let row = overview["rows"].as_array().and_then(|r| r.iter().find(|r| r["id"] == id)).cloned().unwrap_or_default();
+    assert_eq!(row["newMail"], 0, "{overview}");
+
+    let done = ok(call(&s.app, "taskComplete", json!({"id": id, "rev": rev})));
+    assert_eq!(done["unblocked"], json!([]), "{done}");
+    assert!(ok(call(&s.app, "taskStory", json!({"id": id})))["steps"].is_array());
+}

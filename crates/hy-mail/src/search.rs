@@ -68,7 +68,7 @@ impl Mail {
     }
 
     /// 会话不跨入的文件夹 id（已删除、垃圾、草稿……），本人和共享邮箱都算。
-    fn skipped_folders(&self) -> HashSet<String> {
+    pub fn skipped_folders(&self) -> HashSet<String> {
         let own = lock(&self.folders).clone();
         let shared = lock(&self.shared).clone();
         own.iter()

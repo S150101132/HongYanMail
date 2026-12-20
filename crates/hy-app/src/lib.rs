@@ -8,6 +8,7 @@ pub mod online;
 mod people;
 pub mod prefs;
 mod sync;
+mod tasks;
 
 use certificates::Certificates;
 use hy_core::error::{AppError, AppResult, ErrorCode};
@@ -53,6 +54,8 @@ pub struct App {
     online: Arc<Online>,
     account: RwLock<Option<Arc<Account>>>,
     opener: Mutex<Option<sync::Opener>>,
+    /// 任务中心：第一次用到时才打开。
+    tasks: Mutex<Option<Arc<hy_tasks::center::TaskCenter>>>,
 }
 
 impl std::fmt::Debug for App {
@@ -149,6 +152,7 @@ impl App {
             online: Arc::new(Online::new(connect)),
             account: RwLock::new(None),
             opener: Mutex::new(None),
+            tasks: Mutex::new(None),
         })
     }
 
@@ -222,7 +226,8 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 4] = [App::mail_action, App::compose_action, App::people_action, App::sync_action];
+        const DOMAINS: [Domain; 5] =
+            [App::mail_action, App::compose_action, App::people_action, App::sync_action, App::task_action];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {
                 return Ok(value);
