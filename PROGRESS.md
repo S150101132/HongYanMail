@@ -112,3 +112,12 @@
     （与原系统 parse_plan 规范化结果相同；模型回答解析放 hy-ai）、center 第一部分（原系统 CenterTests 9 个用例照搬通过）。
   - 原系统用线程局部变量传「谁在操作 / 只预览 / 来源邮件」，Rust 改为显式 `center::Ctx`。
   - 约束：hy-tasks 与 hy-ai 同层不互相依赖；演进图标题、任务助手的 AI 部分在 hy-ai，用普通数据交接，由应用层组合。
+- B13 完成：任务中心（center 三部分、周报、任务助手的模型部分 planner），与原系统输出逐字节对照。
+- B14 进行中（2026-12-20）：
+  - ADR-0008：宿主用 wry/tao（WebView2），原 web/ 原样复制，qwebchannel.js 换成垫片，契约不变。
+  - hy-app（L3）：方法分派、登录与快速启动、会话过期重登一次、被拒的保存密码不再重试、偏好校正、证书、
+    邮件操作、写信与发送（写信内容生成在 hy-mail compose.rs，引用原文与原系统逐字一致）。
+  - hy-desktop（L4）：窗口、hongyan:// 资源（只给 web 目录内文件）、写操作排邮件线程、只读另开线程、撤销发送计时器。
+    冒烟：试运行数据目录启动不崩溃，界面调用了 savedLogin。GNU 工具链需要 WebView2Loader.dll 放程序旁（scripts/desktop.ps1）。
+  - 新检查 tests/methods.rs：界面每个 api('…') 方法要么已接入，要么在 pending_methods.txt；接入即删，清单只减不增。
+  - 未验证：真实账号登录、真实发送（按规则只能发给自己，需用户在场）；宿主的 native_* 方法尚未接。
