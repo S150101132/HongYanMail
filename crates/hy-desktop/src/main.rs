@@ -1,0 +1,187 @@
+//! 鸿雁桌面宿主（ADR-0008）：tao 窗口 + wry（WebView2）承载 `web/` 里的原界面。
+//! 界面经 `qwebchannel.js` 垫片调用 `bridge.call(id, method, args)`；这里把调用交给 `hy_app::App`，
+//! 写操作排在一个邮件线程上按顺序执行，只读的另开线程（读信不排在收信后面）。
+#![windows_subsystem = "windows"]
+
+use hy_app::App;
+use hy_core::error::{AppError, ErrorCode, login_message, user_message};
+use serde_json::{Map, Value, json};
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::WindowBuilder;
+use wry::WebViewBuilder;
+#[cfg(windows)]
+use wry::WebViewBuilderExtWindows;
+use wry::http::{Request, Response, StatusCode, header::CONTENT_TYPE};
+
+/// WebView2 上私有协议 `hongyan://app/` 表现为 `https://hongyan.app/`。
+#[cfg(windows)]
+const APP_URL: &str = "https://hongyan.app/index.html";
+#[cfg(not(windows))]
+const APP_URL: &str = "hongyan://app/index.html";
+const SHIM: &str = include_str!("qwebchannel.js");
+/// 只读、不排队的方法（原系统的 fast / reader 线程池）。
+const READERS: [&str; 7] =
+    ["savedLogin", "prefs", "profile", "cachedView", "openMessage", "certificateStatus", "sharedMailboxes"];
+
+#[derive(Debug)]
+enum UserEvent {
+    Reply(String, bool, String),
+    Event(String, String),
+}
+
+/// 界面文件夹：`HONGYAN_WEB_DIR`，否则程序旁的 `web`，开发时是仓库里的 `web`。
+fn web_dir(beside: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("HONGYAN_WEB_DIR") {
+        return PathBuf::from(dir);
+    }
+    let candidate = beside.join("web");
+    if candidate.join("index.html").is_file() {
+        return candidate;
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web")
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or_default() {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `hongyan://` 资源：只给 web 文件夹里的文件；`..` 和绝对路径一律 404。
+fn serve(web: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let path = request.uri().path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    let not_found =
+        || Response::builder().status(StatusCode::NOT_FOUND).body(Cow::Borrowed(&b""[..])).unwrap_or_default();
+    if path == "qwebchannel.js" {
+        return Response::builder()
+            .header(CONTENT_TYPE, content_type(path))
+            .body(Cow::Borrowed(SHIM.as_bytes()))
+            .unwrap_or_else(|_| not_found());
+    }
+    if path.split('/').any(|p| p == ".." || p.is_empty() || p.contains(':') || p.contains('\\')) {
+        return not_found();
+    }
+    match std::fs::read(web.join(path)) {
+        Ok(body) => Response::builder()
+            .header(CONTENT_TYPE, content_type(path))
+            .body(Cow::Owned(body))
+            .unwrap_or_else(|_| not_found()),
+        Err(_) => not_found(),
+    }
+}
+
+/// `HONGYAN_TRACE=1` 时把调用的方法名（只有名字）追加到数据目录的 trace.log，供不开窗口检查宿主是否在工作。
+fn trace(app: &App, method: &str) {
+    use std::io::Write;
+    if std::env::var_os("HONGYAN_TRACE").is_some()
+        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(app.data_dir.join("trace.log"))
+    {
+        let _ = writeln!(f, "{method}");
+    }
+}
+
+/// 一次调用的结果：成功是结果 JSON；失败只给固定码和固定文字（从不回显服务器或异常文字）。
+fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -> (bool, String) {
+    trace(app, method);
+    let params: Option<Map<String, Value>> =
+        serde_json::from_str::<Value>(args).ok().and_then(|v| v.as_object().cloned());
+    let result = match params {
+        Some(p) => app.call(method, &p),
+        None => Err(AppError::new(ErrorCode::InvalidRequest)),
+    };
+    match result {
+        Ok(value) => (true, value.to_string()),
+        Err(error) => {
+            let code = error.code.as_str();
+            let sign_in = matches!(method, "login" | "autoLogin");
+            let text = if sign_in { login_message(code, &error.category) } else { user_message(code).to_owned() };
+            if !sign_in && matches!(error.code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated) {
+                let _ = proxy.send_event(UserEvent::Event("authRequired".into(), "null".into()));
+            } else if !sign_in && matches!(error.code, ErrorCode::AuthRejected | ErrorCode::AuthChallenge) {
+                let payload = json!({"message": login_message(code, &error.category)}).to_string();
+                let _ = proxy.send_event(UserEvent::Event("authRequired".into(), payload));
+            }
+            (false, json!({"code": code, "message": text}).to_string())
+        }
+    }
+}
+
+fn main() -> wry::Result<()> {
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let data = hy_app::data_root(&beside);
+    let app = match App::new(&data, Arc::new(hy_vault::Dpapi), hy_app::online::coremail()) {
+        Ok(app) => Arc::new(app),
+        Err(_) => return Ok(()),
+    };
+    let web = web_dir(&beside);
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let window = WindowBuilder::new()
+        .with_title("鸿雁")
+        .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
+        .build(&event_loop)
+        .map_err(|_| wry::Error::InitScriptError)?;
+
+    // 邮件线程：写操作按到达顺序执行。
+    let (serial, queue) = mpsc::channel::<(String, String, String)>();
+    {
+        let (app, proxy) = (app.clone(), proxy.clone());
+        std::thread::spawn(move || {
+            for (id, method, args) in queue {
+                let (ok, payload) = run(&app, &method, &args, &proxy);
+                let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
+            }
+        });
+    }
+    let ipc_app = app.clone();
+    let ipc_proxy = proxy.clone();
+    let webview = WebViewBuilder::new()
+        .with_custom_protocol("hongyan".into(), move |_id, request| serve(&web, &request))
+        .with_https_scheme(true)
+        .with_ipc_handler(move |request: Request<String>| {
+            let Some(call) = serde_json::from_str::<Value>(request.body()).ok() else { return };
+            let text = |k: &str| call.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let (id, method, args) = (text("id"), text("method"), text("args"));
+            if READERS.contains(&method.as_str()) {
+                let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
+                std::thread::spawn(move || {
+                    let (ok, payload) = run(&app, &method, &args, &proxy);
+                    let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
+                });
+            } else {
+                let _ = serial.send((id, method, args));
+            }
+        })
+        .with_url(APP_URL)
+        .build(&window)?;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(UserEvent::Reply(id, ok, payload)) => {
+                let script = format!("window.__hyReply({},{ok},{})", Value::String(id), Value::String(payload));
+                let _ = webview.evaluate_script(&script);
+            }
+            Event::UserEvent(UserEvent::Event(name, payload)) => {
+                let script = format!("window.__hyEvent({},{})", Value::String(name), Value::String(payload));
+                let _ = webview.evaluate_script(&script);
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
+            _ => {}
+        }
+    });
+}

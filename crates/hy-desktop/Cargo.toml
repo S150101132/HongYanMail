@@ -1,0 +1,22 @@
+[package]
+name = "hy-desktop"
+description = "桌面宿主：wry/tao 窗口承载原 web 界面，bridge 调用交给 hy-app。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hongyan"
+path = "src/main.rs"
+
+[dependencies]
+hy-app = { version = "0.1.0", path = "../hy-app" }
+hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
+serde_json = "1.0.157"
+tao = "0.38"
+wry = "0.58"

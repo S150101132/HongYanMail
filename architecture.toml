@@ -65,3 +65,7 @@ role = "任务中心：任务表规则、加密的正式记录、事件与关联
 [crates.hy-app]
 layer = 3
 role = "应用门面：bridge 方法表与分派、会话与重登（Online）、偏好、结果补文字。替代原 backend.py；只组合用例，不放领域规则。"
+
+[crates.hy-desktop]
+layer = 4
+role = "桌面宿主：窗口、hongyan:// 资源、qwebchannel 垫片、工作线程、系统调用（native_*）。不放业务规则。"
