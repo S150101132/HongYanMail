@@ -74,6 +74,11 @@ pub struct MessageView {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub server_draft: bool,
+    /// 只在这台电脑上的邮件（本地存档）：只读，不在服务器上。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation: Option<InvitationView>,
 }
@@ -208,7 +213,7 @@ impl Mail {
         let doc = &document.doc;
         let header = |key: &str| doc.headers.get(key).map(|v| v.join(", ")).unwrap_or_default();
         let html = doc.html.as_ref().map(|h| cid_to_data(h, &doc.cid_resources));
-        let row = self.cache.summary(mid);
+        let row = self.summary(mid);
         let mailbox = self.box_view(self.locate(mid).1.as_deref());
         let date = row.as_ref().map(|r| r.date.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| header("date"));
         let invitation = if doc.encryption_state == EncryptionState::None {
@@ -252,7 +257,9 @@ impl Mail {
                     size: a.size,
                 })
                 .collect(),
-            server_draft: row.as_ref().is_some_and(|r| self.is_server_draft(r)),
+            server_draft: !Self::local_only(mid) && row.as_ref().is_some_and(|r| self.is_server_draft(r)),
+            imported: Self::local_only(mid),
+            archived: mid.starts_with("arc:"),
             tags: row.as_ref().map(|r| r.tags.clone()).unwrap_or_default(),
             invitation: invitation.map(|card| InvitationView {
                 card,

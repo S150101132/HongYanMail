@@ -4,6 +4,7 @@
 mod about;
 mod actions;
 mod ai;
+mod archive;
 mod assist;
 pub mod certificates;
 mod compose;
@@ -62,6 +63,8 @@ pub struct Account {
     pub(crate) understood: Mutex<understand::Session>,
     /// 理解的几封同时调 AI，写记忆一封一封来。
     pub(crate) understand_write: Mutex<()>,
+    /// 本地存档（只读）。
+    pub(crate) archive: Arc<archive::Archive>,
 }
 
 pub struct App {
@@ -283,7 +286,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 15] = [
+        const DOMAINS: [Domain; 16] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -299,6 +302,7 @@ impl App {
             App::understand_ai_action,
             App::weekly_action,
             App::task_ai_action,
+            App::archive_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {
@@ -396,7 +400,7 @@ impl App {
                 let name = identity.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
                 let identity = Arc::new(Mutex::new((names, name)));
                 let memory = memory::open_store(&dir.join(format!("{key}.memory.db")), &*self.protector);
-                self.services(username, cache, mail, identity, memory)
+                self.services(username, cache, mail, identity, memory, dir.join(format!("{key}.archive.db")))
             }
         };
         *self.account.write().unwrap_or_else(PoisonError::into_inner) = Some(account.clone());
@@ -420,7 +424,10 @@ impl App {
         mail: Arc<Mail>,
         identity: Arc<Mutex<(Vec<String>, String)>>,
         memory: Result<Arc<hy_memory::store::MemoryStore>, ErrorCode>,
+        archive_path: PathBuf,
     ) -> Arc<Account> {
+        let archive = Arc::new(archive::Archive::new(archive_path, self.protector.clone(), cache.clone()));
+        mail.set_local(archive.clone());
         let certs = Arc::new(MailCerts::new(mail.clone()));
         let drafts = Arc::new(DraftStore::new(&self.data_dir.join("drafts"), self.protector.clone()));
         let submitter = Arc::new(Submitter::new(self.online.clone(), mail.clone()));
@@ -446,6 +453,7 @@ impl App {
             identity_fresh: std::sync::atomic::AtomicBool::new(false),
             understood: Mutex::new(understand::Session::default()),
             understand_write: Mutex::new(()),
+            archive,
         })
     }
 

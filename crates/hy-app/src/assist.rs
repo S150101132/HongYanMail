@@ -85,7 +85,7 @@ impl App {
             kept["cached"] = json!(true);
             return Ok(kept);
         }
-        let date = account.cache.summary(mid).map(|r| r.date).unwrap_or_default();
+        let date = account.mail.summary(mid).map(|r| r.date).unwrap_or_default();
         let (own, _) = self.own(&account);
         let mut identities = vec![account.username.clone()];
         identities.extend(own.into_iter().filter(|a| *a != account.username));
@@ -118,7 +118,7 @@ impl App {
         self.ai_client()?;
         let (document, encrypted) = self.ai_document(mid, allowed)?;
         let doc = &document.doc;
-        let date = account.cache.summary(mid).map(|r| r.date).unwrap_or_default();
+        let date = account.mail.summary(mid).map(|r| r.date).unwrap_or_default();
         let seen = self.seen(&[doc], &[], "");
         let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
         let messages = self.with_about(hy_ai::writing::idea_messages(doc, &date), &about);

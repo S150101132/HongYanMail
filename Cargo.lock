@@ -1477,6 +1477,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "hy-ai",
+ "hy-archive",
  "hy-core",
  "hy-crypto",
  "hy-llm",

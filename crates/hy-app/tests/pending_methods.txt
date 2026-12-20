@@ -1,9 +1,6 @@
 # 界面调用、Rust 版尚未接入的方法（每行一个）。接入一个删一行；tests/methods.rs 检查。
 aboutDraft
 aboutPrepare
-archiveScan
-archiveStatus
-archiveView
 askMailbox
 assistantDraftCompose
 assistantLinkRun
@@ -15,7 +12,5 @@ assistantPlanRun
 assistantRememberRun
 cancelAsk
 mcpStatus
-searchArchive
-setArchiveFolder
 setMcp
 assistantDraftWrite

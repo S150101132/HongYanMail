@@ -25,5 +25,5 @@ pub mod tracking;
 pub mod view;
 
 pub use cache::{MailCache, Row};
-pub use read::{Document, Mail};
+pub use read::{Document, LocalSource, Mail};
 pub use server::MailServer;

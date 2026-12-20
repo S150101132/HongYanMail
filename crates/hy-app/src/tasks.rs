@@ -133,7 +133,7 @@ impl App {
 
     /// 关联到任务：这封邮件现在的 id、主题和日期。
     fn task_link(&self, center: &TaskCenter, id: i64, mid: &str) -> AppResult<Value> {
-        let summary = self.account().ok().and_then(|a| a.cache.summary(mid));
+        let summary = self.account().ok().and_then(|a| a.mail.summary(mid));
         let doc = self.account().ok().and_then(|a| a.mail.cached_document(mid));
         let header =
             |k: &str| doc.as_ref().and_then(|d| d.doc.headers.get(k).map(|v| v.join(", "))).unwrap_or_default();

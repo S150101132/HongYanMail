@@ -544,6 +544,22 @@ pub trait PstScan {
     fn raw(&self, catalog: &Catalog, row: &ArchiveRow) -> AppResult<Vec<u8>>;
 }
 
+/// 还读不了 .pst 时：已有的行留着，这次扫描记一条失败，打开时说格式不支持。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoPst;
+
+impl PstScan for NoPst {
+    fn units(&self, _: &Catalog) -> usize {
+        1
+    }
+    fn scan(&self, _: &Catalog, result: &mut ScanResult, _: &dyn Fn(usize)) {
+        result.failed.push(failure(PST_PACK, "", ErrorCode::ArchiveUnsupported.as_str()));
+    }
+    fn raw(&self, _: &Catalog, _: &ArchiveRow) -> AppResult<Vec<u8>> {
+        Err(AppError::new(ErrorCode::ArchiveUnsupported))
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

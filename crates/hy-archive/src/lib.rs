@@ -6,4 +6,4 @@
 pub mod catalog;
 pub mod reader;
 
-pub use catalog::{ArchiveRow, Catalog, PstScan, ScanResult, Search, archive_dir, describe};
+pub use catalog::{ArchiveRow, Catalog, NoPst, PstScan, ScanResult, Search, archive_dir, describe};

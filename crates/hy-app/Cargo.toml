@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
 hy-ai = { version = "0.1.0", path = "../hy-ai" }
+hy-archive = { version = "0.1.0", path = "../hy-archive" }
 hy-llm = { version = "0.1.0", path = "../hy-llm" }
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-crypto = { version = "0.1.0", path = "../hy-crypto" }

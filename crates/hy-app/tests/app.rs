@@ -794,3 +794,52 @@ fn scheduled_edits_check_first_and_companies_need_unknown_domains() {
     assert_eq!(code(call(&s.app, "editScheduled", json!({"mid": "arc:x"}))), Some(ErrorCode::DraftUnavailable));
     assert_eq!(ok(call(&s.app, "contactCompanies", json!({}))), json!({"found": 0}));
 }
+
+/// 本地存档：没设时为空，设了账号文件夹后扫描、列表、搜索；打开存档邮件只读，不标已读。
+#[test]
+fn archive_is_off_until_set_then_scanned_listed_searched_and_opened() {
+    let s = setup("archive");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let code = |r: AppResult<Value>| r.err().map(|e| e.code);
+    assert_eq!(ok(call(&s.app, "archiveView", json!({}))), json!({"rows": [], "total": 0}));
+    assert_eq!(code(call(&s.app, "archiveScan", json!({}))), Some(ErrorCode::ArchiveNotFound));
+    let status = ok(call(&s.app, "archiveStatus", json!({})));
+    assert_eq!((status["folder"].as_str(), status["messages"].as_i64()), (Some(""), Some(0)));
+
+    let account = s._scratch.0.join("官方客户端").join("me@inspur.com");
+    let packs =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hy-archive/tests/fixtures/archive/me/archmails");
+    ok(std::fs::create_dir_all(account.join("archmails")).map_err(|_| AppError::new(ErrorCode::Internal)));
+    for name in ["00.cmpack", "01.cmpack"] {
+        ok(std::fs::copy(packs.join(name), account.join("archmails").join(name))
+            .map_err(|_| AppError::new(ErrorCode::Internal)));
+    }
+    let nowhere = call(&s.app, "setArchiveFolder", json!({"folder": s._scratch.0.join("nowhere").to_string_lossy()}));
+    assert_eq!(code(nowhere), Some(ErrorCode::ArchiveNotFound));
+    let bad_pst =
+        call(&s.app, "setArchiveFolder", json!({"folder": "", "pst": account.join("x.txt").to_string_lossy()}));
+    assert_eq!(code(bad_pst), Some(ErrorCode::ArchivePstNotFound));
+    let set = ok(call(&s.app, "setArchiveFolder", json!({"folder": format!("\"{}\"", account.to_string_lossy())})));
+    assert_eq!(set["folder"].as_str(), Some(account.to_string_lossy().as_ref()));
+
+    let scanned = ok(call(&s.app, "archiveScan", json!({})));
+    assert_eq!(
+        (scanned["messages"].as_i64(), scanned["failed"].clone(), scanned["scanning"].clone()),
+        (Some(4), json!([]), Value::Null)
+    );
+    assert_eq!(scanned["lastScan"]["scanned"], 2);
+    let view = ok(call(&s.app, "archiveView", json!({"offset": 0, "limit": 2})));
+    assert_eq!((view["total"].as_i64(), view["rows"].as_array().map(Vec::len)), (Some(4), Some(2)));
+    let found = ok(call(&s.app, "searchArchive", json!({"query": "team", "filters": {"attachment": true}})));
+    assert_eq!(found["total"], 1, "{found}");
+    let none = ok(call(&s.app, "searchArchive", json!({"query": "uat", "filters": {"unread": true}})));
+    assert_eq!(none["total"], 0);
+    let mid = found["rows"][0]["id"].as_str().unwrap_or_default().to_owned();
+    let opened = ok(call(&s.app, "openMessage", json!({"mid": mid})));
+    assert_eq!(
+        (opened["imported"].clone(), opened["archived"].clone(), opened["fid"].as_str()),
+        (json!(true), json!(true), Some("archive"))
+    );
+    assert_eq!(opened["subject"], "周报");
+    assert!(opened.get("markedRead").is_none(), "{opened}");
+}

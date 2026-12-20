@@ -167,6 +167,12 @@ pub struct Page {
 }
 
 /// 一个账号的邮件读取。所有方法可从多个线程调用；网络调用不持锁。
+/// 只在这台电脑上的邮件（本地存档 `arc:`）：原文和列表行由它给，不经服务器、不进缓存。
+pub trait LocalSource: Send + Sync {
+    fn raw(&self, mid: &str) -> AppResult<Vec<u8>>;
+    fn summary(&self, mid: &str) -> Option<Row>;
+}
+
 pub struct Mail {
     pub(crate) server: Arc<dyn MailServer>,
     pub(crate) cache: Arc<MailCache>,
@@ -176,6 +182,7 @@ pub struct Mail {
     docs: Mutex<Docs>,
     /// 打开与预取可能同时要同一封新邮件：后到的等先到的，不重复下载。
     body_locks: [Mutex<()>; 16],
+    local: Mutex<Option<Arc<dyn LocalSource>>>,
 }
 
 impl std::fmt::Debug for Mail {
@@ -196,7 +203,25 @@ impl Mail {
             shared: Mutex::new(shared),
             docs: Mutex::new(Docs::default()),
             body_locks: std::array::from_fn(|_| Mutex::new(())),
+            local: Mutex::new(None),
         }
+    }
+
+    /// 接上本地存档（应用层登录时）。
+    pub fn set_local(&self, source: Arc<dyn LocalSource>) {
+        *lock(&self.local) = Some(source);
+    }
+
+    fn local_source(&self) -> AppResult<Arc<dyn LocalSource>> {
+        lock(&self.local).clone().ok_or_else(|| AppError::new(ErrorCode::ArchiveNotFound))
+    }
+
+    /// 列表行：缓存里的，本地存档的由存档给。
+    pub fn summary(&self, mid: &str) -> Option<Row> {
+        if Self::local_only(mid) {
+            return lock(&self.local).clone().and_then(|s| s.summary(mid));
+        }
+        self.cache.summary(mid)
     }
 
     pub fn cache(&self) -> &MailCache {
@@ -303,6 +328,9 @@ impl Mail {
 
     /// 缓存的原始邮件，或下载一次放进缓存。
     pub fn raw(&self, mid: &str) -> AppResult<Vec<u8>> {
+        if Self::local_only(mid) {
+            return self.local_source()?.raw(mid);
+        }
         if let Some(raw) = self.cache.get_body(mid).map_err(stored)? {
             return Ok(raw);
         }

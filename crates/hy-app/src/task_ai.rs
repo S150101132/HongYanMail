@@ -83,7 +83,7 @@ impl App {
         let (document, _) = self.ai_document(mid, allowed)?;
         let doc = &document.doc;
         let header = |k: &str| doc.headers.get(k).map(|v| v.join(", ")).unwrap_or_default();
-        let summary = self.account().ok().and_then(|a| a.cache.summary(mid));
+        let summary = self.account().ok().and_then(|a| a.mail.summary(mid));
         let when = chrono::DateTime::parse_from_rfc2822(header("date").trim())
             .map(|d| d.with_timezone(&chrono::Local))
             .ok()
