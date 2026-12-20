@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod center;
 pub mod plan;
+pub mod report;
 pub mod rules;
 pub mod store;
 pub mod story;

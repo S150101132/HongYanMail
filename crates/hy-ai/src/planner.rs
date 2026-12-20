@@ -338,8 +338,8 @@ pub fn plan_shape(content: &str) -> String {
 
 /// 邮件作为资料放在随机标记之间（邮件文字冒充不了结束标记）。邮件的键：subject、fromText、day、time、toText、attachments、text。
 pub fn mail_material(mails: &[Map<String, Value>]) -> (String, String, String) {
-    let token = hy_core::id::random_hex(6);
-    let (open, close) = (format!("<<<MAIL-{token}>>>"), format!("<<<END-{token}>>>"));
+    let marks = crate::material::Marks::new();
+    let (open, close) = (marks.open.clone(), marks.close.clone());
     let get = |m: &Map<String, Value>, k: &str| clip(m.get(k), usize::MAX);
     let parts: Vec<String> = mails
         .iter()
@@ -369,7 +369,7 @@ pub fn mail_material(mails: &[Map<String, Value>]) -> (String, String, String) {
             lines.join("\n")
         })
         .collect();
-    let material = parts.join("\n\n").replace(&open, "").replace(&close, "");
+    let material = marks.clean(&parts.join("\n\n"));
     let block = format!("{open}\n{material}\n{close}");
     (open, close, block)
 }

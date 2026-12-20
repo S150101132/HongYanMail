@@ -1,0 +1,369 @@
+{
+ "tasks": [
+  {
+   "id": 5,
+   "system": "BI",
+   "content": "任务5",
+   "priority": "",
+   "status": "进行中",
+   "latest": "",
+   "owner": "",
+   "start": "",
+   "due": {
+    "text": "下周"
+   },
+   "end": "",
+   "history": "2026-03-01：旧的\n2026-03-03：这周做了\n2026-03-04：撤掉的\n2026-03-05：撤销记录进展：撤掉的",
+   "blockers": "",
+   "next": "n",
+   "updated": "",
+   "acceptance": ""
+  },
+  {
+   "id": 3,
+   "system": "BI",
+   "content": "任务3",
+   "priority": "",
+   "status": "已完成",
+   "latest": "",
+   "owner": "",
+   "start": "",
+   "due": "",
+   "end": "2026-03-06",
+   "history": "2026-03-06：已完成。",
+   "blockers": "",
+   "next": "",
+   "updated": "",
+   "acceptance": ""
+  },
+  {
+   "id": 4,
+   "system": "BI",
+   "content": "任务4",
+   "priority": "",
+   "status": "已取消",
+   "latest": "",
+   "owner": "",
+   "start": "",
+   "due": "",
+   "end": {
+    "text": "不详"
+   },
+   "history": "",
+   "blockers": "",
+   "next": "",
+   "updated": "",
+   "acceptance": ""
+  },
+  {
+   "id": 6,
+   "system": "BI",
+   "content": "任务6",
+   "priority": "",
+   "status": "受阻",
+   "latest": "",
+   "owner": "",
+   "start": "",
+   "due": "",
+   "end": "",
+   "history": "",
+   "blockers": "b",
+   "next": "",
+   "updated": "",
+   "acceptance": ""
+  }
+ ],
+ "events": [
+  [
+   1,
+   "confirmed",
+   {
+    "task": 5,
+    "kind": "created",
+    "date": "2026-03-02",
+    "changes": {}
+   }
+  ],
+  [
+   2,
+   "confirmed",
+   {
+    "task": 5,
+    "kind": "progress",
+    "date": "2026-03-04",
+    "changes": {
+     "history": [
+      "2026-03-01：旧的\n2026-03-03：这周做了",
+      "2026-03-01：旧的\n2026-03-03：这周做了\n2026-03-04：撤掉的"
+     ]
+    }
+   }
+  ],
+  [
+   3,
+   "confirmed",
+   {
+    "task": 5,
+    "kind": "undone",
+    "date": "2026-03-05",
+    "undoes": 2,
+    "changes": {
+     "history": [
+      "2026-03-01：旧的\n2026-03-03：这周做了\n2026-03-04：撤掉的",
+      "2026-03-01：旧的\n2026-03-03：这周做了\n2026-03-04：撤掉的\n2026-03-05：撤销记录进展：撤掉的"
+     ]
+    }
+   }
+  ],
+  [
+   4,
+   "confirmed",
+   {
+    "task": 3,
+    "kind": "completed",
+    "date": "2026-03-06",
+    "changes": {}
+   }
+  ],
+  [
+   5,
+   "pending",
+   {
+    "task": 6,
+    "kind": "created",
+    "date": "2026-03-03",
+    "changes": {}
+   }
+  ]
+ ],
+ "gather": {
+  "from": "2026-03-02",
+  "to": "2026-03-08",
+  "active": [
+   {
+    "id": 3,
+    "system": "BI",
+    "content": "任务3",
+    "status": "已完成",
+    "end": "2026-03-06",
+    "records": [
+     {
+      "date": "2026-03-06",
+      "text": "已完成。"
+     }
+    ],
+    "changes": [
+     {
+      "date": "2026-03-06",
+      "kind": "completed"
+     }
+    ]
+   },
+   {
+    "id": 5,
+    "system": "BI",
+    "content": "任务5",
+    "status": "进行中",
+    "end": "",
+    "records": [
+     {
+      "date": "2026-03-03",
+      "text": "这周做了"
+     }
+    ],
+    "changes": [
+     {
+      "date": "2026-03-02",
+      "kind": "created"
+     }
+    ]
+   }
+  ],
+  "unfinished": [
+   {
+    "id": 5,
+    "system": "BI",
+    "content": "任务5",
+    "status": "进行中",
+    "due": "下周",
+    "latest": "",
+    "next": "n",
+    "blockers": ""
+   },
+   {
+    "id": 6,
+    "system": "BI",
+    "content": "任务6",
+    "status": "受阻",
+    "due": "",
+    "latest": "",
+    "next": "",
+    "blockers": "b"
+   }
+  ]
+ },
+ "expand": [
+  {
+   "morning": [
+    "a"
+   ],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [
+    "a",
+    "b"
+   ],
+   "afternoon": [
+    "c"
+   ],
+   "evening": []
+  },
+  {
+   "morning": [
+    "b"
+   ],
+   "afternoon": [
+    "c"
+   ],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  }
+ ],
+ "plan": [
+  {
+   "morning": [
+    "a",
+    " "
+   ],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [
+    "b"
+   ],
+   "afternoon": [
+    "c"
+   ],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  },
+  {
+   "morning": [],
+   "afternoon": [],
+   "evening": []
+  }
+ ],
+ "weeks": [
+  [
+   "2026-03-02",
+   "2026-03-08",
+   2026,
+   10,
+   "2026-W10"
+  ],
+  [
+   "2026-12-28",
+   "2027-01-03",
+   2026,
+   53,
+   "2026-W53"
+  ],
+  [
+   "2026-12-28",
+   "2027-01-03",
+   2026,
+   53,
+   "2026-W53"
+  ]
+ ],
+ "empty": {
+  "days": [
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   ""
+  ],
+  "plan": [
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   },
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   },
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   },
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   },
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   },
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   },
+   {
+    "morning": [],
+    "afternoon": [],
+    "evening": []
+   }
+  ],
+  "pastedPlan": ""
+ }
+}
