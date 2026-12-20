@@ -7,7 +7,7 @@ use hy_mail::manage::Own;
 use hy_mail::sending::Sent;
 use serde_json::{Map, Value, json};
 
-const COMPOSE_METHODS: [&str; 18] = [
+const COMPOSE_METHODS: [&str; 20] = [
     "compose",
     "precheck",
     "saveDraft",
@@ -26,6 +26,8 @@ const COMPOSE_METHODS: [&str; 18] = [
     "deliveryStatus",
     "recall",
     "scheduled",
+    "editScheduled",
+    "reschedule",
 ];
 
 /// 一次发送的结果，和原 `_dispatch` 同形：失败码给 `failureCode`（排队的不算失败），定时的给 `scheduledAt`。
@@ -174,9 +176,77 @@ impl App {
             "deliveryStatus" => to_value(account.sending.delivery_status(a.str("mid")?)?)?,
             "recall" => to_value(account.sending.recall(a.str("mid")?)?)?,
             "scheduled" => json!({"rows": account.sending.scheduled()?}),
+            "editScheduled" => {
+                let mid = a.str("mid")?;
+                let (row, document) = Self::load_scheduled(account, mid)?;
+                let draft_id = account.sending.unschedule(mid)?;
+                let who = self.sender(account, &identities, &signature);
+                let mut value = mail.draft_from_document(&who, &document, &draft_id)?;
+                value["scheduleAt"] = json!(row.schedule_at);
+                (value["encrypt"], value["sign"], value["fromScheduled"]) = (json!(false), json!(false), json!(true));
+                value
+            }
+            "reschedule" => {
+                // 先检查新时间和收件人，再取消原来的定时：失败时原定时邮件还在。
+                let mid = a.str("mid")?;
+                let at = params.get("schedule_at");
+                if hy_mail::compose::schedule_iso(at)?.is_none() {
+                    return Err(ErrorCode::InvalidSchedule.into());
+                }
+                let (_, document) = Self::load_scheduled(account, mid)?;
+                let who = self.sender(account, &identities, &signature);
+                let mut value = mail.draft_from_document(&who, &document, "")?;
+                value["scheduleAt"] = at.cloned().unwrap_or(Value::Null);
+                (value["encrypt"], value["sign"]) = (json!(false), json!(false));
+                let mut draft = mail.draft_from_value(value.as_object().ok_or(ErrorCode::Internal)?, &identities)?;
+                draft.check_schedule(chrono::Utc::now())?;
+                if draft.to.is_empty() && draft.cc.is_empty() && draft.bcc.is_empty() {
+                    return Err(ErrorCode::RecipientRequired.into());
+                }
+                draft.revision = 0; // 发送时加一：和原系统的第 1 版一样。
+                draft.server_draft_id = account.sending.unschedule(mid)?;
+                let draft_id = draft.server_draft_id.clone();
+                let subject = draft.subject.clone();
+                let mut result = sent_value(account.sending.send(draft, 0, false)?)?;
+                result["draftId"] = json!(draft_id);
+                if result["state"] == "Accepted" {
+                    let _ = account.cache.purge(&draft_id);
+                    let at = result["scheduledAt"].clone();
+                    if let Ok(rows) = account.sending.scheduled()
+                        && let Some(found) =
+                            rows.iter().find(|r| r.id != mid && json!(r.schedule_at) == at && r.subject == subject)
+                    {
+                        result["newMid"] = json!(found.id);
+                    }
+                }
+                result
+            }
             _ => return Ok(None),
         };
         Ok(Some(value))
+    }
+
+    /// 还在等待发出的定时邮件和它的内容；加密邮件证书没解锁时读不到。
+    fn load_scheduled(
+        account: &Account,
+        mid: &str,
+    ) -> AppResult<(hy_mail::Row, std::sync::Arc<hy_mail::read::Document>)> {
+        let mail = &account.mail;
+        if mid.is_empty() || mail.locate(mid).1.is_some() || hy_mail::Mail::local_only(mid) {
+            return Err(ErrorCode::DraftUnavailable.into());
+        }
+        let row = match account.cache.summary(mid) {
+            Some(row) => Some(row),
+            None => account.sending.scheduled()?.into_iter().find(|r| r.id == mid),
+        };
+        let row = row
+            .filter(|r| r.flag("scheduleDelivery") && r.fid == hy_protocol::client::DRAFTS)
+            .ok_or(ErrorCode::NotScheduled)?;
+        let document = mail.document(mid)?;
+        if document.doc.encryption_state == hy_core::consent::EncryptionState::Locked {
+            return Err(ErrorCode::CertLocked.into());
+        }
+        Ok((row, document))
     }
 
     /// 撤销等待结束（宿主的计时器调用，界面不能直接调）：没被撤销就发出。

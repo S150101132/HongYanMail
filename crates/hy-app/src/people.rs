@@ -7,13 +7,14 @@ use hy_mail::manage::Own;
 use hy_protocol::settings::{AutoReply, RuleInput};
 use serde_json::{Map, Value, json};
 
-const PEOPLE_METHODS: [&str; 24] = [
+const PEOPLE_METHODS: [&str; 25] = [
     "directory",
     "members",
     "person",
     "findPeople",
     "suggest",
     "personalContacts",
+    "contactCompanies",
     "contactsScan",
     "renameContactCompany",
     "setContactHidden",
@@ -79,6 +80,24 @@ impl App {
             }
             "personalContacts" => to_value(contacts.personal_contacts(a.bool_or("refresh", false)?, &own))?,
             "contactsScan" => json!({"done": contacts.scan_step()?}),
+            "contactCompanies" => {
+                // 只有域名离开这台电脑；一次一批。
+                let domains: Vec<String> =
+                    contacts.personal_contacts(false, &own).unknown.into_iter().take(hy_ai::companies::BATCH).collect();
+                if domains.is_empty() {
+                    return Ok(Some(json!({"found": 0})));
+                }
+                let messages = hy_ai::companies::build_messages(&domains);
+                let content = self.ai_call(&messages, hy_ai::companies::COMPANY_TOKENS, true)?;
+                let found = hy_ai::companies::parse(&content, &domains);
+                let count = found.len();
+                let mut merged: Map<String, Value> = found.into_iter().map(|(k, v)| (k, json!(v))).collect();
+                // 期间用户改过的名字为准。
+                let kept: Map<String, Value> = account.cache.get("contactCompanies").unwrap_or_default();
+                merged.extend(kept);
+                account.cache.set("contactCompanies", &Value::Object(merged)).map_err(|_| crate::stored())?;
+                json!({"found": count})
+            }
             "renameContactCompany" => {
                 to_value(contacts.rename_company(&strings(params.get("domains")), &a.str_or("company", "")?, &own)?)?
             }

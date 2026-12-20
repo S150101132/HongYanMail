@@ -772,3 +772,25 @@ fn task_assistant_previews_plans_and_auto_mail_only_suggests() {
     let story = ok(call(&s.app, "taskStoryTitles", json!({"id": id})));
     assert!(story["missing"].as_array().is_some_and(|m| !m.is_empty()), "{story}");
 }
+
+/// 定时邮件改期、改内容只对还在等待的定时邮件；时间不对先拒绝。公司名一批也没有未知域名时不问 AI。
+#[test]
+fn scheduled_edits_check_first_and_companies_need_unknown_domains() {
+    let s = setup("scheduled");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
+    let code = |r: AppResult<Value>| r.err().map(|e| e.code);
+    assert_eq!(code(call(&s.app, "editScheduled", json!({"mid": "m1"}))), Some(ErrorCode::NotScheduled));
+    assert_eq!(
+        code(call(&s.app, "reschedule", json!({"mid": "m1", "schedule_at": 0}))),
+        Some(ErrorCode::InvalidSchedule)
+    );
+    let later = (chrono::Utc::now().timestamp() + 3600) * 1000;
+    assert_eq!(
+        code(call(&s.app, "reschedule", json!({"mid": "m1", "schedule_at": later}))),
+        Some(ErrorCode::NotScheduled)
+    );
+    assert_eq!(code(call(&s.app, "editScheduled", json!({"mid": "arc:x"}))), Some(ErrorCode::DraftUnavailable));
+    assert_eq!(ok(call(&s.app, "contactCompanies", json!({}))), json!({"found": 0}));
+}

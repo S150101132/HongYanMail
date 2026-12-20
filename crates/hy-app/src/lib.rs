@@ -210,6 +210,10 @@ impl App {
         let a = Args(params);
         let mut result = match method {
             "savedLogin" => self.saved_login(),
+            "networkCheck" => {
+                let server = self.saved_login()["server"].as_str().unwrap_or(DEFAULT_SERVER).to_owned();
+                hy_protocol::netcheck::check(&server, &hy_protocol::netcheck::SystemProbe::default())
+            }
             "login" => self.login(
                 &a.str_or("server", "")?,
                 &a.str_or("username", "")?,

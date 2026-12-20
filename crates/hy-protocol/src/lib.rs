@@ -9,6 +9,7 @@ pub mod directory;
 pub mod ext_json;
 pub mod http;
 pub mod login_page;
+pub mod netcheck;
 pub mod push;
 pub mod settings;
 pub mod transport;

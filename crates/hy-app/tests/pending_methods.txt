@@ -14,11 +14,7 @@ assistantNudgeDismiss
 assistantPlanRun
 assistantRememberRun
 cancelAsk
-contactCompanies
-editScheduled
 mcpStatus
-networkCheck
-reschedule
 searchArchive
 setArchiveFolder
 setMcp
