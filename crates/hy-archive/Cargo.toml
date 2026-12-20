@@ -1,0 +1,28 @@
+[package]
+name = "hy-archive"
+description = "本地存档：官方客户端存档包（archmails/*.cmpack）与 Outlook .pst 的只读目录与原文读取。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
+hy-mime = { version = "0.1.0", path = "../hy-mime" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
+regex = "1.13.2"
+rusqlite = { version = "0.44", features = ["bundled"] }
+ruzstd = "0.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11"
+
+[dev-dependencies]
+ruzstd = "0.9"
+serde_json = "1.0.157"
+sha2 = "0.11"

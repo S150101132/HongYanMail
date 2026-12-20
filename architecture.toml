@@ -69,3 +69,7 @@ role = "应用门面：bridge 方法表与分派、会话与重登（Online）�
 [crates.hy-desktop]
 layer = 4
 role = "桌面宿主：窗口、hongyan:// 资源、qwebchannel 垫片、工作线程、系统调用（native_*）。不放业务规则。"
+
+[crates.hy-archive]
+layer = 2
+role = "本地存档（只读）：官方客户端存档包解码、Outlook .pst、加密目录与搜索；原文回原包读取并核对。不联网、不碰界面。"

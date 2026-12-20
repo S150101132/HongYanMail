@@ -1,0 +1,164 @@
+{
+ "lastScan": {
+  "failedCount": 0,
+  "messages": 4,
+  "packs": 2,
+  "scanned": 2,
+  "skipped": 0
+ },
+ "listing": [
+  "arc:0ac34fb855215a6a12ba3549",
+  "arc:6f0c9b9bef155e21f9ec1206",
+  "arc:296d1893ce07a934956dea46",
+  "arc:b68d535e1fff3ad6a94f366d"
+ ],
+ "rows": {
+  "arc:0ac34fb855215a6a12ba3549": {
+   "attachments": [
+    "plan.pdf"
+   ],
+   "cc": "li@inspur.com",
+   "date": "2026-02-11 11:00:00",
+   "encrypted": false,
+   "from": "张三 <zhang@inspur.com>",
+   "id": "arc:0ac34fb855215a6a12ba3549",
+   "length": 1365,
+   "messageId": "h1@example.invalid",
+   "offset": 6656,
+   "pack": "00.cmpack",
+   "preview": "Hello team Second line",
+   "sha256": "0ac34fb855215a6a12ba35497d4ea055a5d58550333dd8f6bc30b3f3c97445e3",
+   "size": 513,
+   "subject": "周报",
+   "text": "Hello team\n\nSecond line",
+   "to": "me@inspur.com",
+   "ts": 1770796800.0
+  },
+  "arc:296d1893ce07a934956dea46": {
+   "attachments": [],
+   "cc": "",
+   "date": "2026-02-10 14:17:45",
+   "encrypted": false,
+   "from": "Zeeshan <z2@inspur.com>",
+   "id": "arc:296d1893ce07a934956dea46",
+   "length": 779,
+   "messageId": "m2@example.invalid",
+   "offset": 4608,
+   "pack": "00.cmpack",
+   "preview": "网络申请 DMZ",
+   "sha256": "296d1893ce07a934956dea4692afeb4ade7e79b2bf87d11d9cff9a42b899407c",
+   "size": 269,
+   "subject": "CRM 网络",
+   "text": "网络申请 DMZ",
+   "to": "Bowen <me@inspur.com>",
+   "ts": 1770722265.0
+  },
+  "arc:6f0c9b9bef155e21f9ec1206": {
+   "attachments": [],
+   "cc": "",
+   "date": "2026-02-10 14:17:45",
+   "encrypted": false,
+   "from": "Zeeshan <z1@inspur.com>",
+   "id": "arc:6f0c9b9bef155e21f9ec1206",
+   "length": 850,
+   "messageId": "m1@example.invalid",
+   "offset": 2560,
+   "pack": "00.cmpack",
+   "preview": "正文内容 UAT 签收",
+   "sha256": "6f0c9b9bef155e21f9ec12062b67f7ec19bad8999496589f5d5243b79867bd2d",
+   "size": 283,
+   "subject": "BI UAT Sign-Off 1",
+   "text": "正文内容 UAT 签收",
+   "to": "Bowen <me@inspur.com>",
+   "ts": 1770722265.0
+  },
+  "arc:b68d535e1fff3ad6a94f366d": {
+   "attachments": [],
+   "cc": "",
+   "date": "2026-01-05 09:00:00",
+   "encrypted": false,
+   "from": "Zeeshan <z3@inspur.com>",
+   "id": "arc:b68d535e1fff3ad6a94f366d",
+   "length": 850,
+   "messageId": "m3@example.invalid",
+   "offset": 2560,
+   "pack": "01.cmpack",
+   "preview": "正文内容 UAT 签收",
+   "sha256": "b68d535e1fff3ad6a94f366d4e668ef8d5876580a362577d296892e432b4e6b5",
+   "size": 283,
+   "subject": "BI UAT Sign-Off 3",
+   "text": "正文内容 UAT 签收",
+   "to": "Bowen <me@inspur.com>",
+   "ts": 1767592800.0
+  }
+ },
+ "search": {
+  "team": [
+   {
+    "archived": true,
+    "date": "2026-02-11 11:00:00",
+    "encrypted": false,
+    "fid": "archive",
+    "flags": {
+     "attached": true,
+     "read": true
+    },
+    "from": "张三 <zhang@inspur.com>",
+    "fromEmail": "zhang@inspur.com",
+    "fromName": "张三",
+    "id": "arc:0ac34fb855215a6a12ba3549",
+    "preview": "Hello team Second line",
+    "scheduleAt": null,
+    "size": 513,
+    "subject": "周报",
+    "tags": [],
+    "to": "me@inspur.com",
+    "ts": 1770796800.0
+   }
+  ],
+  "uat": [
+   {
+    "archived": true,
+    "date": "2026-02-10 14:17:45",
+    "encrypted": false,
+    "fid": "archive",
+    "flags": {
+     "attached": false,
+     "read": true
+    },
+    "from": "Zeeshan <z1@inspur.com>",
+    "fromEmail": "z1@inspur.com",
+    "fromName": "Zeeshan",
+    "id": "arc:6f0c9b9bef155e21f9ec1206",
+    "preview": "正文内容 UAT 签收",
+    "scheduleAt": null,
+    "size": 283,
+    "subject": "BI UAT Sign-Off 1",
+    "tags": [],
+    "to": "Bowen <me@inspur.com>",
+    "ts": 1770722265.0
+   },
+   {
+    "archived": true,
+    "date": "2026-01-05 09:00:00",
+    "encrypted": false,
+    "fid": "archive",
+    "flags": {
+     "attached": false,
+     "read": true
+    },
+    "from": "Zeeshan <z3@inspur.com>",
+    "fromEmail": "z3@inspur.com",
+    "fromName": "Zeeshan",
+    "id": "arc:b68d535e1fff3ad6a94f366d",
+    "preview": "正文内容 UAT 签收",
+    "scheduleAt": null,
+    "size": 283,
+    "subject": "BI UAT Sign-Off 3",
+    "tags": [],
+    "to": "Bowen <me@inspur.com>",
+    "ts": 1767592800.0
+   }
+  ]
+ }
+}
