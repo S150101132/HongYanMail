@@ -477,3 +477,16 @@ fn draft_reply_streams_to_the_page() {
     assert_eq!(got["text"], "好的，我参加。");
     assert_eq!(*seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "好的，我参加。");
 }
+
+/// 会话总结：一封邮件不算会话；状态列出要用的和还没下载的。
+#[test]
+fn a_single_mail_is_not_a_thread() {
+    let s = setup("thread-ai");
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    let status = ok(call(&s.app, "threadAiStatus", json!({"mid": "m1"})));
+    assert_eq!(status, json!({"ids": ["m1"], "missing": ["m1"], "encrypted": 0, "leftOut": 0}));
+    let one = call(&s.app, "summarizeThread", json!({"mid": "m1"}));
+    assert_eq!(one.err().map(|e| e.code), Some(ErrorCode::AiNotAThread));
+}

@@ -10,7 +10,7 @@ use hy_mail::read::Document;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-const ASSIST_METHODS: [&str; 3] = ["summarize", "replyIdeas", "draftReply"];
+const ASSIST_METHODS: [&str; 5] = ["summarize", "replyIdeas", "draftReply", "threadAiStatus", "summarizeThread"];
 const MAX_FOLDER_DEPTH: usize = hy_mail::manage::MAX_FOLDER_DEPTH;
 
 impl App {
@@ -158,6 +158,94 @@ impl App {
         Ok(json!({"text": hy_ai::writing::tidy_draft(&text, &self.my_names())}))
     }
 
+    /// 会话里交给 AI 的邮件（旧的在前；太长时去掉中间的）→（行，去掉了几封）。
+    fn thread_rows(&self, mid: &str) -> AppResult<(Vec<hy_mail::Row>, usize)> {
+        let mut rows = self.account()?.mail.thread(mid)?.rows;
+        rows.sort_by(|a, b| a.ts.total_cmp(&b.ts));
+        let (picked, left_out) = hy_ai::thread::pick(rows.len());
+        Ok((picked.into_iter().filter_map(|i| rows.get(i).cloned()).collect(), left_out))
+    }
+
+    /// 总结整个会话之前：要用的邮件、还没下载的（页面去打开，不标已读）、有几封加密的要问。
+    fn thread_ai_status(&self, mid: &str) -> AppResult<Value> {
+        let account = self.account()?;
+        let (rows, left_out) = self.thread_rows(mid)?;
+        let ids: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+        let missing: Vec<&String> = ids
+            .iter()
+            .filter(|m| {
+                !hy_mail::Mail::local_only(m) && account.mail.cached_document(m).is_none() && !account.cache.has_body(m)
+            })
+            .collect();
+        let mut encrypted = 0;
+        for m in ids.iter().filter(|m| !missing.contains(m)) {
+            let state = account.mail.document(m)?.doc.encryption_state;
+            if self.ai_access(m, state, false) != Access::Ok {
+                encrypted += 1;
+            }
+        }
+        Ok(json!({"ids": ids, "missing": missing, "encrypted": encrypted, "leftOut": left_out}))
+    }
+
+    /// 总结整个会话。加密邮件只有用户同意才发（否则列出但不发）；含加密邮件的结果不保存。
+    fn summarize_thread(&self, mid: &str, allowed: bool, refresh: bool) -> AppResult<Value> {
+        let account = self.account()?;
+        let client = self.ai_client()?;
+        let (rows, left_out) = self.thread_rows(mid)?;
+        if rows.len() < 2 {
+            return Err(ErrorCode::AiNotAThread.into());
+        }
+        let key = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(":");
+        let mut saved: Map<String, Value> = account.cache.get("aiThreads").unwrap_or_default();
+        if !refresh && let Some(found) = saved.get(&key) {
+            let mut found = found.clone();
+            found["cached"] = json!(true);
+            return Ok(found);
+        }
+        let mut docs: Vec<Option<(Arc<Document>, bool)>> = Vec::new();
+        for row in &rows {
+            match self.ai_document(&row.id, allowed) {
+                Ok(found) => docs.push(Some(found)),
+                Err(e) if matches!(e.code, ErrorCode::AiEncryptedConfirm | ErrorCode::CertLocked) => docs.push(None),
+                Err(e) => return Err(e),
+            }
+        }
+        let skipped = docs.iter().filter(|d| d.is_none()).count();
+        let mails: Vec<hy_ai::thread::ThreadMail<'_>> = rows
+            .iter()
+            .zip(&docs)
+            .map(|(r, d)| hy_ai::thread::ThreadMail { date: &r.date, document: d.as_ref().map(|(doc, _)| &doc.doc) })
+            .collect();
+        let shown: Vec<&hy_mime::MessageDocument> = docs.iter().flatten().map(|(d, _)| &d.doc).collect();
+        let seen = self.seen(&shown, &[], "");
+        let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
+        let messages = self.with_about(hy_ai::thread::build_messages(&mails, left_out), &about);
+        let content = self.ai_call(&messages, hy_ai::thread::THREAD_TOKENS, true)?;
+        let summary = hy_ai::thread::parse(&content, mails.len())?;
+        let timeline: Vec<Value> = summary
+            .timeline
+            .iter()
+            .map(|step| {
+                let row = &rows[step.n - 1];
+                let who = docs[step.n - 1].as_ref().map(|(d, _)| hy_ai::thread::sender(&d.doc)).unwrap_or_default();
+                let date: String = row.date.chars().skip(5).take(5).collect();
+                json!({"text": step.text, "mid": row.id, "date": date, "who": who})
+            })
+            .collect();
+        let encrypted = docs.iter().flatten().any(|(_, e)| *e);
+        let result = json!({"conclusion": summary.conclusion, "timeline": timeline, "open": summary.open,
+            "actions": summary.actions, "count": mails.len(), "leftOut": left_out, "skipped": skipped,
+            "encrypted": encrypted, "model": client.model(), "at": chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()});
+        if !encrypted {
+            saved.remove(&key);
+            saved.insert(key, result.clone());
+            let skip = saved.len().saturating_sub(100);
+            let trimmed: Map<String, Value> = saved.into_iter().skip(skip).collect();
+            account.cache.set("aiThreads", &trimmed).map_err(|_| stored())?;
+        }
+        Ok(result)
+    }
+
     pub(crate) fn assist_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {
         if !ASSIST_METHODS.contains(&method) {
             return Ok(None);
@@ -171,6 +259,8 @@ impl App {
         let value = match method {
             "summarize" => self.summarize(&mid, allowed, a.bool_or("refresh", false)?)?,
             "replyIdeas" => self.reply_ideas(&mid, allowed)?,
+            "threadAiStatus" => self.thread_ai_status(&mid)?,
+            "summarizeThread" => self.summarize_thread(&mid, allowed, a.bool_or("refresh", false)?)?,
             _ => return Ok(None),
         };
         Ok(Some(value))

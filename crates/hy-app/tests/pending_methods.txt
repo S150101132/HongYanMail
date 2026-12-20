@@ -50,13 +50,11 @@ setFeatureHidden
 setMcp
 setUnderstand
 styleTables
-summarizeThread
 taskStoryTitles
 tasksAutoMail
 tasksCommandRun
 tasksFromMail
 tasksNewMail
-threadAiStatus
 todayWaiting
 understandAddRule
 understandCards
