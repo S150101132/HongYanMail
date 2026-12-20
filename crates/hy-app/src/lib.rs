@@ -18,6 +18,7 @@ mod tasks;
 mod understand;
 mod understand_ai;
 pub mod usage;
+mod weekly;
 
 use certificates::Certificates;
 use hy_core::error::{AppError, AppResult, ErrorCode};
@@ -277,7 +278,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 13] = [
+        const DOMAINS: [Domain; 14] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -291,6 +292,7 @@ impl App {
             App::fact_action,
             App::understand_action,
             App::understand_ai_action,
+            App::weekly_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

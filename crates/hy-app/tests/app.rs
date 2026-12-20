@@ -686,3 +686,28 @@ fn understand_mail_keeps_the_card_facts_and_ideas() {
     let fixed = ok(call(&s.app, "understandCorrect", json!({"mid": "m1", "kind": "know"})));
     assert_eq!((fixed["actor"].as_str(), fixed["ask"].as_str()), (Some("user"), Some("")));
 }
+
+/// 周报：打开本周，保存用户改的总结；生成下周计划时保留总结，周不对时拒绝保存。
+#[test]
+fn weekly_open_save_and_generate_the_plan() {
+    let s = setup("weekly");
+    let slot = json!({"morning": ["整理需求"], "afternoon": ["评审"], "evening": ["写周报"]});
+    let answers = vec![json!({"days": vec![slot; 7]}).to_string()];
+    s.app.set_ai_http(Arc::new(Replies(std::sync::Mutex::new(answers))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let mut record = ok(call(&s.app, "weeklyOpen", json!({"offset": 0})));
+    assert_eq!(record["key"].as_str().map(|k| k.contains("-W")), Some(true), "{record}");
+    record["days"][0] = json!("周一做了评审");
+    assert_eq!(ok(call(&s.app, "weeklySave", json!({"record": record.clone()}))), json!(true));
+    let made = ok(call(&s.app, "weeklyGenerate", json!({"part": "plan", "offset": 0})));
+    assert_eq!(
+        (made["days"][0].as_str(), made["plan"][6]["evening"][0].as_str()),
+        (Some("周一做了评审"), Some("写周报")),
+        "{made}"
+    );
+    record["key"] = json!("1999-W01");
+    let stale = call(&s.app, "weeklySave", json!({"record": record}));
+    assert_eq!(stale.err().map(|e| e.code), Some(ErrorCode::WeeklyWeekChanged));
+    assert!(call(&s.app, "weeklyGenerate", json!({"part": "x"})).is_err());
+}

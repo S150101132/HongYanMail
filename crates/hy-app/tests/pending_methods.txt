@@ -27,8 +27,5 @@ tasksAutoMail
 tasksCommandRun
 tasksFromMail
 tasksNewMail
-weeklyGenerate
-weeklyOpen
-weeklySave
 assistantDraftWrite
 tasksCommand
