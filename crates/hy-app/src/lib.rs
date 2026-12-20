@@ -2,6 +2,7 @@
 //! 结果里的错误码补上文字；会话与重登在 `Online`。不放领域规则：规则在下层 crate。
 
 mod about;
+mod about_draft;
 mod actions;
 mod ai;
 mod archive;
@@ -286,7 +287,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 16] = [
+        const DOMAINS: [Domain; 17] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -303,6 +304,7 @@ impl App {
             App::weekly_action,
             App::task_ai_action,
             App::archive_action,
+            App::about_draft_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

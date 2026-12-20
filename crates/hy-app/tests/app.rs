@@ -843,3 +843,47 @@ fn archive_is_off_until_set_then_scanned_listed_searched_and_opened() {
     assert_eq!(opened["subject"], "周报");
     assert!(opened.get("markedRead").is_none(), "{opened}");
 }
+
+/// 「关于我」初版：准备只读；没配 AI 只看通讯录；参考资料只收文本文件；AI 的草稿去重、限组、邮箱只留材料里有的。
+#[test]
+fn about_draft_prepares_then_drafts_only_new_checked_entries() {
+    let s = setup("about-draft");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let prepared = ok(call(&s.app, "aboutPrepare", json!({})));
+    assert!(prepared["sent"].is_u64() && prepared["failed"] == 0, "{prepared}");
+    let plain = ok(call(&s.app, "aboutDraft", json!({})));
+    assert_eq!(plain["ai"], false, "{plain}");
+    let pdf = call(&s.app, "aboutDraft", json!({"reference": "x.pdf"}));
+    assert_eq!(pdf.err().map(|e| e.code), Some(ErrorCode::ProfileReference));
+
+    let note = s._scratch.0.join("me.md");
+    ok(std::fs::write(&note, "我在利雅得做 BI 报表。\r\n\r\n\r\n\r\n负责 CRM 交付。")
+        .map_err(|_| AppError::new(ErrorCode::Internal)));
+    let answer = json!({"entries": [
+        {"group": "role", "text": "浪潮 BI 交付", "src": "ref"},
+        {"group": "role", "text": "浪潮 BI 交付", "src": "ref"},
+        {"group": "boss", "text": "不认识的组"},
+        {"group": "people", "text": "张三：客户方对接人", "email": "nobody@example.invalid", "src": "mail"},
+        {"group": "ways", "text": "对客户用英文", "src": "zzz"}]});
+    s.app.set_ai_http(Arc::new(Replies(std::sync::Mutex::new(vec![format!("```json\n{answer}\n```")]))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    let made = ok(call(&s.app, "aboutDraft", json!({"reference": note.to_string_lossy()})));
+    let entries = made["entries"].as_array().cloned().unwrap_or_default();
+    let brief: Vec<(String, String, String, String)> = entries
+        .iter()
+        .map(|e| {
+            let f = |k: &str| e[k].as_str().unwrap_or_default().to_owned();
+            (f("group"), f("text"), f("email"), f("src"))
+        })
+        .collect();
+    assert_eq!(
+        brief,
+        [
+            ("role".into(), "浪潮 BI 交付".into(), String::new(), "ref".into()),
+            ("people".into(), "张三：客户方对接人".into(), String::new(), "mail".into()),
+            ("ways".into(), "对客户用英文".into(), String::new(), String::new()),
+        ],
+        "{made}"
+    );
+    assert_eq!((made["ai"].clone(), made["used"]["reference"].clone()), (json!(true), json!(true)));
+}

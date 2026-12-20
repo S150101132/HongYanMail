@@ -10,6 +10,7 @@ pub mod json;
 pub mod material;
 pub mod planner;
 pub mod precheck;
+pub mod profile;
 mod prompts;
 pub mod story;
 pub mod summary;
