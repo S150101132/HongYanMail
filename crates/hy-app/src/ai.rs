@@ -39,7 +39,7 @@ impl App {
     }
 
     /// 设置记录；读不出来当作空的（不会因此在保存时丢掉 Key：保存总是先读）。
-    fn ai_record(&self) -> Map<String, Value> {
+    pub(crate) fn ai_record(&self) -> Map<String, Value> {
         let Ok(sealed) = std::fs::read(self.ai_path()) else { return Map::new() };
         self.protector
             .unprotect(&sealed)

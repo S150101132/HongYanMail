@@ -887,3 +887,154 @@ fn about_draft_prepares_then_drafts_only_new_checked_entries() {
     );
     assert_eq!((made["ai"].clone(), made["used"]["reference"].clone()), (json!(true), json!(true)));
 }
+
+/// AI 服务按顺序给出的回复：文字或工具调用（name, arguments）。
+struct Script(std::sync::Mutex<Vec<Value>>);
+
+impl hy_llm::Http for Script {
+    fn send(
+        &self,
+        _: &str,
+        _: &str,
+        _: &[(&str, &str)],
+        _: Option<&[u8]>,
+    ) -> Result<(u16, Box<dyn std::io::Read + Send>), hy_llm::Failure> {
+        let next = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(0);
+        let message = match next {
+            Value::String(text) => json!({"role": "assistant", "content": text}),
+            call => json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function",
+                "function": {"name": call[0], "arguments": call[1].to_string()}}]}),
+        };
+        let body = json!({"choices": [{"message": message}], "usage": {"total_tokens": 10}});
+        Ok((200, Box::new(std::io::Cursor::new(body.to_string().into_bytes()))))
+    }
+}
+
+/// 问鸿雁：计划只在用户点执行时写入，一次；邮件操作能撤销；对话接着问；过期或不认识的计划拒绝。
+#[test]
+fn ask_mailbox_keeps_plans_until_the_user_runs_them() {
+    let s = setup("ask");
+    let folder = s._scratch.0.join("任务");
+    ok(std::fs::create_dir_all(&folder).map_err(|_| AppError::new(ErrorCode::Internal)));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hy-tasks/tests/fixtures/books/default");
+    for f in [hy_tasks::transfer::OPEN_FILE, hy_tasks::transfer::DONE_FILE] {
+        ok(std::fs::copy(fixture.join(f), folder.join(f)).map_err(|_| AppError::new(ErrorCode::Internal)));
+    }
+    ok(call(&s.app, "tasksSetFolder", json!({"folder": folder.to_string_lossy()})));
+    ok(call(&s.app, "tasksImport", json!({"mode": "trial"})));
+    let id = ok(call(&s.app, "taskCreate", json!({"fields": {"content": "准备评审会"}})))["ids"][0]
+        .as_i64()
+        .unwrap_or_default();
+    let task = format!("T{id}");
+    let answers = vec![
+        json!(["plan_tasks", {"summary": "记进展", "actions": [{"op": "progress", "task": task, "text": "约了会议室"}]}]),
+        json!(format!("已拟好计划 [{task}]")),
+        json!(["plan_mail", {"action": "read", "mails": ["M1"], "summary": "标为已读"}]),
+        json!("已拟好 [M1]"),
+    ];
+    s.app.set_ai_http(Arc::new(Script(std::sync::Mutex::new(answers))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+
+    let bad = call(&s.app, "askMailbox", json!({"question": " "}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::InvalidQuestion));
+    let asked = ok(call(&s.app, "askMailbox", json!({"question": "记一下约了会议室", "current_task": id})));
+    let chat = asked["chat"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(
+        (asked["turn"].clone(), asked["restarted"].clone(), chat.len()),
+        (json!(1), json!(false), 16),
+        "{asked}"
+    );
+    let plan = &asked["plans"][0];
+    assert_eq!((plan["kind"].as_str(), plan["preview"].as_array().map(Vec::len)), (Some("tasks"), Some(1)), "{asked}");
+    let plan_id = plan["id"].as_str().unwrap_or_default().to_owned();
+    let wrong = call(&s.app, "assistantMailRun", json!({"plan": plan_id}));
+    assert_eq!(wrong.err().map(|e| e.code), Some(ErrorCode::AiPlanExpired));
+    let run = ok(call(&s.app, "assistantPlanRun", json!({"plan": plan_id})));
+    assert_eq!(run["done"][0]["id"], id, "{run}");
+    assert!(run["unblocked"].is_array() && run["nudge"].as_str().is_some_and(|n| n.len() == 16), "{run}");
+    assert_eq!(ok(call(&s.app, "assistantNudge", json!({"nudge": run["nudge"]}))), Value::Null); // 任务没关联邮件。
+    let twice = call(&s.app, "assistantPlanRun", json!({"plan": plan_id}));
+    assert_eq!(twice.err().map(|e| e.code), Some(ErrorCode::AiPlanExpired));
+
+    let next = ok(call(&s.app, "askMailbox", json!({"question": "把这封标为已读", "chat": chat, "current": "m1"})));
+    assert_eq!((next["chat"].as_str(), next["turn"].clone()), (Some(chat.as_str()), json!(2)), "{next}");
+    let mail = &next["plans"][0];
+    assert_eq!((mail["kind"].as_str(), mail["mail"]["count"].clone()), (Some("mail"), json!(1)), "{next}");
+    let done = ok(call(&s.app, "assistantMailRun", json!({"plan": mail["id"]})));
+    assert_eq!(done["done"], json!(["m1"]), "{done}");
+    let undone = ok(call(&s.app, "assistantMailUndo", json!({"undo": done["undo"]})));
+    assert_eq!(undone["done"], json!(["m1"]), "{undone}");
+    let again = call(&s.app, "assistantMailUndo", json!({"undo": done["undo"]}));
+    assert_eq!(again.err().map(|e| e.code), Some(ErrorCode::AiPlanExpired));
+
+    assert_eq!(ok(call(&s.app, "cancelAsk", json!({}))), json!(true));
+    let gone = call(&s.app, "assistantDraftCompose", json!({"plan": "nope"}));
+    assert_eq!(gone.err().map(|e| e.code), Some(ErrorCode::AiPlanExpired));
+}
+
+/// 助理卡片：记住写进「关于我」待确认；关联只关联勾选的；回复卡片不给地址，不是提醒的不能「不用」。
+#[test]
+fn assistant_cards_remember_link_and_draft() {
+    let s = setup("assist-cards");
+    let folder = s._scratch.0.join("任务");
+    ok(std::fs::create_dir_all(&folder).map_err(|_| AppError::new(ErrorCode::Internal)));
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hy-tasks/tests/fixtures/books/default");
+    for f in [hy_tasks::transfer::OPEN_FILE, hy_tasks::transfer::DONE_FILE] {
+        ok(std::fs::copy(fixture.join(f), folder.join(f)).map_err(|_| AppError::new(ErrorCode::Internal)));
+    }
+    ok(call(&s.app, "tasksSetFolder", json!({"folder": folder.to_string_lossy()})));
+    ok(call(&s.app, "tasksImport", json!({"mode": "trial"})));
+    let id = ok(call(&s.app, "taskCreate", json!({"fields": {"content": "准备评审会"}})))["ids"][0]
+        .as_i64()
+        .unwrap_or_default();
+    let task = format!("T{id}");
+    let answers = vec![
+        json!(["remember_me", {"items": [{"group": "role", "text": "负责 BI 报表"}, {"group": "ways", "text": "周五写周报"}]}]),
+        json!("好的"),
+        json!(["suggest_links", {"task": task, "mails": ["M1"]}]),
+        json!("这封可能相关 [M1]"),
+        json!(["draft_reply", {"mail": "M1", "purpose": "确认参加", "points": ["周三可以"], "task": task}]),
+        json!("拟好了 [M1]"),
+    ];
+    s.app.set_ai_http(Arc::new(Script(std::sync::Mutex::new(answers))));
+    ok(call(&s.app, "setAiSettings", json!({"key": "sk-deepseek-0001"})));
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
+
+    let asked = ok(call(&s.app, "askMailbox", json!({"question": "记住：我负责 BI 报表，周五写周报"})));
+    let card = &asked["plans"][0];
+    assert_eq!(
+        (card["kind"].as_str(), card["remember"]["items"][0]["group"].as_str()),
+        (Some("remember"), Some("我的岗位")),
+        "{asked}"
+    );
+    let bad = call(&s.app, "assistantRememberRun", json!({"plan": card["id"], "picks": [5]}));
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::AiInvalidInput));
+    assert_eq!(ok(call(&s.app, "assistantRememberRun", json!({"plan": card["id"], "picks": [1]})))["kept"], 1);
+    let about = ok(call(&s.app, "aboutMe", json!({})));
+    assert!(about.to_string().contains("周五写周报") && !about.to_string().contains("负责 BI 报表"), "{about}");
+
+    let chat = asked["chat"].clone();
+    let linked = ok(call(
+        &s.app,
+        "askMailbox",
+        json!({"question": "这个任务关联哪封邮件", "chat": chat, "current": "m1", "current_task": id}),
+    ));
+    let card = &linked["plans"][0];
+    assert_eq!(card["link"]["mails"][0]["mid"], "m1", "{linked}");
+    assert_eq!(ok(call(&s.app, "assistantLinkRun", json!({"plan": card["id"], "picks": [0]})))["linked"], 1);
+    assert_eq!(ok(call(&s.app, "tasksMailIndex", json!({})))["m1"], json!([id]));
+
+    let drafted = ok(call(&s.app, "askMailbox", json!({"question": "回复他确认参加", "chat": chat, "current": "m1"})));
+    let card = &drafted["plans"][0];
+    assert_eq!((card["kind"].as_str(), card["draft"]["reply"].clone()), (Some("draft"), json!(true)), "{drafted}");
+    assert_eq!(card["draft"]["mail"]["domain"], "example.invalid", "{drafted}");
+    assert!(!card.to_string().contains("\"email\"") && card["draft"].get("people").is_none(), "{card}");
+    let no = call(&s.app, "assistantNudgeDismiss", json!({"plan": card["id"]}));
+    assert_eq!(no.err().map(|e| e.code), Some(ErrorCode::AiPlanExpired));
+    let group = call(&s.app, "assistantDraftCompose", json!({"plan": card["id"], "target": "G9"}));
+    assert_eq!(group.err().map(|e| e.code), Some(ErrorCode::GroupNotFound));
+}

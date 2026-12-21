@@ -6,6 +6,7 @@ mod about_draft;
 mod actions;
 mod ai;
 mod archive;
+mod ask;
 mod assist;
 pub mod certificates;
 mod compose;
@@ -87,6 +88,8 @@ pub struct App {
     /// 宿主给页面发事件（流式文字、进度）。
     events: Mutex<Option<Events>>,
     usage: usage::UsageTracker,
+    /// 问鸿雁的对话和计划（只在内存里）。
+    ask: ask::AskState,
 }
 
 /// 发给页面的事件：名字和内容。
@@ -193,6 +196,7 @@ impl App {
             notes_lock: Mutex::new(()),
             events: Mutex::new(None),
             usage: usage::UsageTracker::new(data_dir.join("usage.json")),
+            ask: ask::AskState::default(),
         })
     }
 
@@ -287,7 +291,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 17] = [
+        const DOMAINS: [Domain; 18] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -305,6 +309,7 @@ impl App {
             App::task_ai_action,
             App::archive_action,
             App::about_draft_action,
+            App::ask_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

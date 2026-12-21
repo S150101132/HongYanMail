@@ -39,7 +39,7 @@ fn invalid() -> AppError {
 }
 
 /// 页面看到的事实：来源不带 Message-ID。
-fn fact_view(f: &Fact, was: &str) -> Value {
+pub(crate) fn fact_view(f: &Fact, was: &str) -> Value {
     let sources: Vec<Value> = f
         .sources
         .iter()

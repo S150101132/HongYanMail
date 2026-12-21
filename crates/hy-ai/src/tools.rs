@@ -199,6 +199,12 @@ pub trait Backend: Sync {
     fn epoch_ms(&self, at: NaiveDateTime) -> i64;
 }
 
+/// 一段对话里攒下的编号和状态（应用层按对话保存；每个问题用它建一份 [`AssistantTools`]）。
+#[derive(Debug, Default)]
+pub struct Conversation {
+    inner: Mutex<Inner>,
+}
+
 #[derive(Debug, Default)]
 struct Inner {
     mails: BTreeMap<String, Value>,
@@ -239,7 +245,7 @@ fn error(message: impl Into<String>, step: impl Into<String>) -> Outcome {
 pub struct AssistantTools<'a> {
     backend: &'a dyn Backend,
     features: Mutex<Features>,
-    inner: Mutex<Inner>,
+    conversation: &'a Conversation,
 }
 
 impl std::fmt::Debug for AssistantTools<'_> {
@@ -249,12 +255,12 @@ impl std::fmt::Debug for AssistantTools<'_> {
 }
 
 impl<'a> AssistantTools<'a> {
-    pub fn new(backend: &'a dyn Backend, features: Features) -> Self {
-        Self { backend, features: Mutex::new(features), inner: Mutex::new(Inner::default()) }
+    pub fn new(backend: &'a dyn Backend, features: Features, conversation: &'a Conversation) -> Self {
+        Self { backend, features: Mutex::new(features), conversation }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.conversation.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn features(&self) -> Features {

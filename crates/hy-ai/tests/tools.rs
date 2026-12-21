@@ -2,7 +2,7 @@
 
 use chrono::NaiveDateTime;
 use hy_ai::agent::Tools;
-use hy_ai::tools::{AssistantTools, Backend, Features, mcp_specs};
+use hy_ai::tools::{AssistantTools, Backend, Conversation, Features, mcp_specs};
 use hy_core::consent::EncryptionState;
 use hy_core::{AppResult, ErrorCode};
 use hy_mime::MessageDocument;
@@ -133,7 +133,7 @@ fn run(t: &AssistantTools<'_>, name: &str, args: Value) -> (Value, String) {
 fn specs_follow_features_and_mcp_is_read_only() {
     let fake = Fake::default();
     let names = |f: Features| -> Vec<String> {
-        AssistantTools::new(&fake, f)
+        AssistantTools::new(&fake, f, &Conversation::default())
             .specs()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap_or_default().to_owned())
@@ -153,7 +153,8 @@ fn specs_follow_features_and_mcp_is_read_only() {
 #[test]
 fn search_gives_refs_a_search_ref_and_archive_rows() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, all());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, all(), &c);
     t.begin(&[], "周报", all());
     let (r, step) = run(&t, "search_mail", json!({"keywords": "周报", "folder": "inbox", "since": "2026-12-01"}));
     assert_eq!(r["total"], 3, "{r}");
@@ -189,7 +190,8 @@ fn search_gives_refs_a_search_ref_and_archive_rows() {
 #[test]
 fn sender_resolves_names_or_asks_to_choose() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, Features::default());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, Features::default(), &c);
     let (r, _) = run(&t, "search_mail", json!({"sender": "王"}));
     assert_eq!(r["ambiguous"].as_array().map(Vec::len), Some(2), "{r}");
     assert_eq!(r["ambiguous"][1], json!({"ref": "P2", "name": "王二", "domain": "x.com"}));
@@ -205,7 +207,8 @@ fn sender_resolves_names_or_asks_to_choose() {
 #[test]
 fn reads_are_limited_and_encrypted_mail_is_not_read() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, Features::default());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, Features::default(), &c);
     t.begin(&[], "q", Features::default());
     run(&t, "search_mail", json!({"keywords": "x"}));
     let (r, step) = run(&t, "read_mail", json!({"ref": "m1"}));
@@ -232,7 +235,8 @@ fn reads_are_limited_and_encrypted_mail_is_not_read() {
 #[test]
 fn tasks_sort_overdue_first_and_read_task_brings_its_mail() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, all());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, all(), &c);
     let (r, step) = run(&t, "list_tasks", json!({}));
     let order: Vec<&str> = r["rows"].as_array().into_iter().flatten().filter_map(|x| x["ref"].as_str()).collect();
     assert_eq!(order, ["T7", "T5", "T2"]);
@@ -251,7 +255,8 @@ fn tasks_sort_overdue_first_and_read_task_brings_its_mail() {
 #[test]
 fn plans_need_known_refs_user_intent_after_reading_and_stop_at_three() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, all());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, all(), &c);
     t.begin(&[], "把 T5 标为进行中", all());
     let (r, _) =
         run(&t, "plan_tasks", json!({"actions": [{"op": "update", "task": "T5", "fields": {"status": "进行中"}}]}));
@@ -292,7 +297,8 @@ fn plans_need_known_refs_user_intent_after_reading_and_stop_at_three() {
 #[test]
 fn drafts_check_mail_schedule_and_recipients() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, all());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, all(), &c);
     t.begin(&[], "回复他，明早九点发", all());
     run(&t, "search_mail", json!({"keywords": "x"}));
     let (r, _) = run(&t, "draft_reply", json!({"mail": "M2", "purpose": "告知已完成", "send_at": "2026-12-21 10:01"}));
@@ -320,7 +326,8 @@ fn drafts_check_mail_schedule_and_recipients() {
 #[test]
 fn mail_plans_skip_archive_and_done_mail_and_resolve_folders() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, all());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, all(), &c);
     t.begin(&[], "把这些移到项目", all());
     run(&t, "search_mail", json!({"keywords": "周报"}));
     let (r, _) = run(&t, "plan_mail", json!({"action": "move", "folder": "不存在", "search": "S1"}));
@@ -343,7 +350,8 @@ fn mail_plans_skip_archive_and_done_mail_and_resolve_folders() {
 #[test]
 fn save_note_refuses_instructions_and_writes_the_rest() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, all());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, all(), &c);
     t.begin(&[], "把客户负责人记下来", all());
     let (r, _) = run(&t, "save_note", json!({"add": ["a"]}));
     assert_eq!(r["error"], "新建资料要写 title");
@@ -359,7 +367,8 @@ fn save_note_refuses_instructions_and_writes_the_rest() {
 #[test]
 fn bad_arguments_and_unknown_tools() {
     let fake = Fake::default();
-    let t = AssistantTools::new(&fake, Features::default());
+    let c = Conversation::default();
+    let t = AssistantTools::new(&fake, Features::default(), &c);
     assert_eq!(t.run("search_mail", "[1]").0["error"], "参数不是有效的 JSON 对象");
     assert_eq!(t.run("delete_mail", "{}").0["error"], "没有这个工具");
     assert_eq!(t.run("list_tasks", "{}").0["error"], "没有这个工具");

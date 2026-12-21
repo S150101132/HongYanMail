@@ -39,12 +39,12 @@ impl Archive {
         (text("folder"), text("pst"))
     }
 
-    fn on(&self) -> bool {
+    pub(crate) fn on(&self) -> bool {
         let (folder, pst) = self.settings();
         !folder.is_empty() || !pst.is_empty()
     }
 
-    fn catalog(&self) -> AppResult<Arc<Catalog>> {
+    pub(crate) fn catalog(&self) -> AppResult<Arc<Catalog>> {
         let mut slot = guard(&self.catalog);
         if let Some(found) = slot.as_ref() {
             return Ok(found.clone());

@@ -203,7 +203,7 @@ impl App {
     }
 
     /// 要我做（有把握、没处理：按截止日，再按新旧）或知会（最新的在前）。行是缓存的摘要加卡片。
-    fn understand_view(&self, kind: &str) -> AppResult<Value> {
+    pub(crate) fn understand_view(&self, kind: &str) -> AppResult<Value> {
         if !["act", "know"].contains(&kind) {
             return Err(invalid());
         }
