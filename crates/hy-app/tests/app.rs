@@ -1097,3 +1097,56 @@ fn print_html_is_a_standalone_locked_down_page() {
     assert!(ok(mail.print_html("m1", true)).contains("img-src data: https: http:;"));
     assert_eq!(ok(s.app.file_stem("m1")), "subject m1");
 }
+
+/// 本机只读 MCP：开关写 mcp.key；只给只读工具；用一次记一次；试隐藏时等于关着；关掉删文件。
+#[test]
+fn mcp_answers_read_only_tools_while_on() {
+    let s = setup("mcp");
+    let rpc =
+        |id: i64, method: &str, params: Value| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    let off = s.app.mcp_answer(&rpc(1, "tools/call", json!({"name": "search_mail", "arguments": {"query": "x"}})));
+    assert!(
+        off.unwrap_or_default()["result"]["content"][0]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("NOT_AUTHENTICATED"))
+    );
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    let status = ok(call(&s.app, "mcpStatus", json!({})));
+    assert_eq!((status["enabled"].clone(), status["calls"].clone()), (json!(false), json!(0)));
+    let off = s.app.mcp_answer(&rpc(2, "tools/call", json!({"name": "search_mail", "arguments": {"query": "x"}})));
+    assert!(off.unwrap_or_default()["result"]["content"][0]["text"].as_str().is_some_and(|t| t.contains("MCP_OFF")));
+
+    assert_eq!(ok(call(&s.app, "setMcp", json!({"enabled": true})))["enabled"], json!(true));
+    let record = s.app.mcp_record().expect("record");
+    assert_eq!(ok(call(&s.app, "setMcp", json!({"enabled": true}))).get("enabled"), Some(&json!(true)));
+    assert_eq!(s.app.mcp_record(), Some(record), "turning it on again keeps the key");
+    let list = s.app.mcp_answer(&rpc(3, "tools/list", json!({}))).unwrap_or_default();
+    let names: Vec<&str> =
+        list["result"]["tools"].as_array().into_iter().flatten().filter_map(|t| t["name"].as_str()).collect();
+    assert!(
+        names.contains(&"search_mail")
+            && names.contains(&"read_mail")
+            && !names.iter().any(|n| n.contains("draft") || n.contains("plan")),
+        "{names:?}"
+    );
+    let found = s
+        .app
+        .mcp_answer(&rpc(4, "tools/call", json!({"name": "search_mail", "arguments": {"keywords": "subject"}})))
+        .unwrap_or_default();
+    assert_eq!(found["result"]["isError"], json!(false), "{found}");
+    let refused = s
+        .app
+        .mcp_answer(&rpc(5, "tools/call", json!({"name": "propose_mail_actions", "arguments": {}})))
+        .unwrap_or_default();
+    assert_eq!(refused["result"]["isError"], json!(true));
+    let status = ok(call(&s.app, "mcpStatus", json!({})));
+    assert!(status["calls"] == json!(1) && status["last"].as_str().is_some_and(|l| l.len() == 16), "{status}");
+
+    ok(call(&s.app, "setFeatureHidden", json!({"feature_id": "ask.mcp", "hidden": true})));
+    assert!(s.app.mcp_record().is_none());
+    ok(call(&s.app, "setFeatureHidden", json!({"feature_id": "ask.mcp", "hidden": false})));
+    assert_eq!(ok(call(&s.app, "setMcp", json!({"enabled": false})))["enabled"], json!(false));
+    assert!(!s.app.data_dir.join("mcp.key").exists());
+    assert!(call(&s.app, "setMcp", json!({"enabled": "yes"})).is_err());
+}

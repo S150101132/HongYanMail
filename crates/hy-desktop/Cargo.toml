@@ -21,6 +21,7 @@ webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Data_Pdf", "Foundation", "Storage_Streams", "UI", "Win32_System_WinRT"] }
 hy-app = { version = "0.1.0", path = "../hy-app" }
 hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-mcp = { version = "0.1.0", path = "../hy-mcp" }
 hy-mail = { version = "0.1.0", path = "../hy-mail" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
 rfd = "0.18.0"

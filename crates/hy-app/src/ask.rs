@@ -86,7 +86,7 @@ fn picks(value: Option<&Value>, len: usize, code: ErrorCode) -> AppResult<Option
 }
 
 /// 工具读写的东西：这个账号的邮件、存档、通讯录、任务中心和工作记忆。
-struct Source<'a> {
+pub(crate) struct Source<'a> {
     app: &'a App,
     account: Arc<Account>,
 }
@@ -306,7 +306,7 @@ impl Backend for Source<'_> {
 }
 
 impl App {
-    fn ask_source(&self) -> AppResult<Source<'_>> {
+    pub(crate) fn ask_source(&self) -> AppResult<Source<'_>> {
         Ok(Source { app: self, account: self.account()? })
     }
 

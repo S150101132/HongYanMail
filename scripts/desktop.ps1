@@ -3,7 +3,7 @@
 param([string]$DataDir = "", [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $profileDir = if ($Release) { 'release' } else { 'debug' }
-cargo build -p hy-desktop $(if ($Release) { '--release' })
+cargo build -p hy-desktop -p hy-mcp $(if ($Release) { '--release' })  # hongyan-mcp.exe 放在 hongyan.exe 旁边（设置里给出的 MCP 命令指向它）
 if ($LASTEXITCODE) { throw 'build failed' }
 $loader = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src\*\webview2-com-sys-*\x64\WebView2Loader.dll" | Sort-Object FullName -Descending | Select-Object -First 1
 Copy-Item $loader.FullName "target\$profileDir\" -Force

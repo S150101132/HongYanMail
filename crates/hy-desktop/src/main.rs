@@ -190,6 +190,22 @@ fn trace(app: &App, method: &str, started: std::time::Instant, outcome: &str) {
     }
 }
 
+/// 本机只读 MCP 的监听（「允许本机 AI 工具读取邮箱」打开时才有）。
+static MCP: std::sync::LazyLock<hy_mcp::host::Host> = std::sync::LazyLock::new(Default::default);
+static MCP_APP: std::sync::OnceLock<Arc<App>> = std::sync::OnceLock::new();
+
+/// 按 mcp.key 开或关监听：启动时，以及开关、试隐藏之后。
+fn mcp_sync() {
+    let Some(app) = MCP_APP.get() else { return };
+    match app.mcp_record() {
+        Some(record) => {
+            let app = app.clone();
+            MCP.start(&record, Arc::new(move |m: &Value| app.mcp_answer(m)));
+        }
+        None => MCP.stop(),
+    }
+}
+
 /// 一次调用的结果：成功是结果 JSON；失败只给固定码和固定文字（从不回显服务器或异常文字）。
 fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -> (bool, String) {
     let started = std::time::Instant::now();
@@ -199,6 +215,9 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
         Some(p) => app.call(method, &p),
         None => Err(AppError::new(ErrorCode::InvalidRequest)),
     };
+    if result.is_ok() && matches!(method, "setMcp" | "setFeatureHidden") {
+        mcp_sync();
+    }
     match result {
         Ok(value) => {
             // 发送等结果的状态（Accepted、NeedsSigningKey……）是固定词，一起记下。
@@ -271,6 +290,8 @@ fn main() -> wry::Result<()> {
     }));
     let loop_serial = serial.clone();
     let interval = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let _ = MCP_APP.set(app.clone());
+    mcp_sync();
     let shared = Shared { app: app.clone(), proxy: proxy.clone(), serial: serial.clone(), web: web.clone() };
     let webview = page(&shared, 0, APP_URL).build(&window)?;
     let mut readers: Vec<Reader> = Vec::new();

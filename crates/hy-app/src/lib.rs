@@ -13,6 +13,7 @@ mod autosave;
 pub mod certificates;
 mod compose;
 mod facts;
+mod mcp;
 mod memory;
 mod notes;
 pub mod online;
@@ -92,6 +93,8 @@ pub struct App {
     usage: usage::UsageTracker,
     /// 问鸿雁的对话和计划（只在内存里）。
     ask: ask::AskState,
+    /// 本机只读 MCP 的编号和使用次数。
+    mcp: mcp::McpState,
 }
 
 /// 发给页面的事件：名字和内容。
@@ -199,6 +202,7 @@ impl App {
             events: Mutex::new(None),
             usage: usage::UsageTracker::new(data_dir.join("usage.json")),
             ask: ask::AskState::default(),
+            mcp: mcp::McpState::default(),
         })
     }
 
@@ -294,7 +298,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 18] = [
+        const DOMAINS: [Domain; 19] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -313,6 +317,7 @@ impl App {
             App::archive_action,
             App::about_draft_action,
             App::ask_action,
+            App::mcp_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

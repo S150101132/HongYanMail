@@ -2,7 +2,7 @@
 # 行尾写 pending 的还没接（随所在功能一起接）。tests/methods.rs 检查。
 ai.notes
 ai.understand
-ask.mcp pending
+ask.mcp
 mail.shared
 tasks.auto_mail
 tasks.core
