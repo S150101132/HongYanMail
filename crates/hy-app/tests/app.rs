@@ -1080,3 +1080,20 @@ fn an_eml_file_opens_read_only() {
     let gone = call(&s.app, "openMessage", json!({"mid": "eml:000000000000000000000000"}));
     assert_eq!(gone.err().map(|e| e.code), Some(ErrorCode::MessageUnavailable));
 }
+
+/// 打印文档：信头转义、只许内联样式和 data: 图片（允许远程图片时才加 http/https）；不标已读。
+#[test]
+fn print_html_is_a_standalone_locked_down_page() {
+    let s = setup("print");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    let mail = &ok(s.app.account()).mail;
+    let page = ok(mail.print_html("m1", false));
+    assert!(
+        page.contains("img-src data:; font-src data:") && page.contains("<td>发件人</td><td>li@example.invalid</td>"),
+        "{page}"
+    );
+    assert!(page.contains("<div style=\"white-space:pre-wrap\">body"), "{page}");
+    assert!(ok(mail.print_html("m1", true)).contains("img-src data: https: http:;"));
+    assert_eq!(ok(s.app.file_stem("m1")), "subject m1");
+}

@@ -52,6 +52,7 @@ role = "开发工具：架构检查。不被任何 crate 依赖。"
 [unsafe_code]
 allowed = [
     "crates/hy-vault/src/dpapi.rs", # Win32 DPAPI 调用
+    "crates/hy-desktop/src/print.rs", # WebView2 打印对话框和导出 PDF（COM）
 ]
 
 [crates.hy-memory]

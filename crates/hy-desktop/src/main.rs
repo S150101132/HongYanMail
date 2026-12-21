@@ -24,6 +24,8 @@ const APP_URL: &str = "https://hongyan.app/index.html";
 #[cfg(not(windows))]
 const APP_URL: &str = "hongyan://app/index.html";
 mod natives;
+#[cfg(windows)]
+mod print;
 
 const SHIM: &str = include_str!("qwebchannel.js");
 /// 只读、不排队的方法（原系统的 fast / reader 线程池）。
@@ -61,6 +63,10 @@ enum UserEvent {
     /// 发给主窗口的事件。
     Event(String, String),
     Window(u64, natives::Window),
+    /// 打印用的文档载入好了。
+    Printable(u64),
+    /// 导出 PDF 写完了（成功与否）。
+    Printed(u64, bool),
 }
 
 /// 界面文件夹：`HONGYAN_WEB_DIR`，否则程序旁的 `web`，开发时是仓库里的 `web`。
@@ -266,11 +272,41 @@ fn main() -> wry::Result<()> {
     let shared = Shared { app: app.clone(), proxy: proxy.clone(), serial: serial.clone(), web: web.clone() };
     let webview = page(&shared, 0, APP_URL).build(&window)?;
     let mut readers: Vec<Reader> = Vec::new();
+    let mut printing: Vec<Printing> = Vec::new();
     let mut next_reader = 0u64;
 
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::UserEvent(UserEvent::Window(win, natives::Window::Print(html, pdf))) => {
+                next_reader += 1;
+                // 系统打印对话框打开后不知道什么时候打完：上一次的留到下一次打印才关。
+                printing.retain(|p| p.pdf.is_some());
+                if let Some(job) = Printing::start(target, &shared.proxy, next_reader, win, &html, pdf) {
+                    printing.push(job);
+                } else {
+                    printed(&webview, &readers, win, "print", false);
+                }
+            }
+            Event::UserEvent(UserEvent::Printable(key)) => {
+                if let Some(job) = printing.iter().find(|p| p.key == key)
+                    && !job.go(&shared.proxy)
+                {
+                    let (win, kind) = (job.win, job.kind());
+                    printing.retain(|p| p.key != key);
+                    printed(&webview, &readers, win, kind, false);
+                }
+            }
+            Event::UserEvent(UserEvent::Printed(key, ok)) => {
+                if let Some(job) = printing.iter().find(|p| p.key == key) {
+                    if ok && let Some(path) = &job.pdf {
+                        natives::saved(path);
+                    }
+                    let win = job.win;
+                    printing.retain(|p| p.key != key);
+                    printed(&webview, &readers, win, "pdf", ok);
+                }
+            }
             Event::UserEvent(UserEvent::Reply(win, id, ok, payload)) => {
                 let script = format!("window.__hyReply({},{ok},{})", Value::String(id), Value::String(payload));
                 if win == 0 {
@@ -443,4 +479,79 @@ fn encode(text: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// 打印或导出 PDF：不显示的窗口里载入独立文档（页面策略不许脚本），载入后交给 WebView2。
+struct Printing {
+    key: u64,
+    /// 发起的窗口：结果的 printed 事件发给它。
+    win: u64,
+    pdf: Option<PathBuf>,
+    _window: tao::window::Window,
+    webview: wry::WebView,
+}
+
+impl Printing {
+    fn start(
+        target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+        proxy: &EventLoopProxy<UserEvent>,
+        key: u64,
+        win: u64,
+        html: &str,
+        pdf: Option<PathBuf>,
+    ) -> Option<Self> {
+        let window = WindowBuilder::new().with_visible(false).with_title("鸿雁 · 打印").build(target).ok()?;
+        let proxy = proxy.clone();
+        let webview = WebViewBuilder::new()
+            .with_html(html)
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, wry::PageLoadEvent::Finished) {
+                    let _ = proxy.send_event(UserEvent::Printable(key));
+                }
+            })
+            .build(&window)
+            .ok()?;
+        Some(Self { key, win, pdf, _window: window, webview })
+    }
+
+    fn kind(&self) -> &'static str {
+        if self.pdf.is_some() { "pdf" } else { "print" }
+    }
+
+    /// 打印：系统打印对话框；导出：写 PDF，写完发 Printed。交不出去时 false。
+    #[cfg(windows)]
+    fn go(&self, proxy: &EventLoopProxy<UserEvent>) -> bool {
+        use wry::WebViewExtWindows;
+        let core = self.webview.webview();
+        match &self.pdf {
+            None => print::show_print_ui(&core),
+            Some(path) => {
+                let (proxy, key) = (proxy.clone(), self.key);
+                print::print_to_pdf(
+                    &core,
+                    path,
+                    Box::new(move |ok| {
+                        let _ = proxy.send_event(UserEvent::Printed(key, ok));
+                    }),
+                )
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn go(&self, _: &EventLoopProxy<UserEvent>) -> bool {
+        false
+    }
+}
+
+/// 打印结果发给发起的窗口（失败只给固定文字）。
+fn printed(main: &wry::WebView, readers: &[Reader], win: u64, kind: &str, ok: bool) {
+    let message = if ok { "" } else { user_message("PRINT_FAILED") };
+    let payload = json!({"kind": kind, "ok": ok, "message": message}).to_string();
+    let script = format!("window.__hyEvent(\"printed\",{})", Value::String(payload));
+    if win == 0 {
+        let _ = main.evaluate_script(&script);
+    } else if let Some(r) = readers.iter().find(|r| r.key == win) {
+        let _ = r.webview.evaluate_script(&script);
+    }
 }

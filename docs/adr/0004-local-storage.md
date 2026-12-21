@@ -16,7 +16,7 @@
 - 密钥规则统一为最安全的一种：有 `.key` 就解开；没有 `.key` 但库里有数据 → `Locked`，绝不新建覆盖；
   都没有才生成新密钥。`Locked` 由上层换成场景错误码（任务库 `TASK_STORE_LOCKED`、记忆 `MEMORY_KEY_MISSING`）。
 - 落盘强度由使用方选：正式记录（任务）`Full`，可重建的（缓存、记忆、存档目录）`Normal`。
-- DPAPI 是全仓库唯一的 `unsafe`，位置登记在 `architecture.toml [unsafe_code]`，`cargo xtask check` 拒绝其他文件出现 unsafe。
+- DPAPI 是存储层唯一的 `unsafe`。全仓库允许 unsafe 的文件登记在 `architecture.toml [unsafe_code]`（另有宿主的 WebView2 打印调用，2026-12-21），`cargo xtask check` 拒绝其他文件出现 unsafe。
 
 ## 后果
 

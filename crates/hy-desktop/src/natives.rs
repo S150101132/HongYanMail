@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
-pub const NATIVE: [&str; 27] = [
+pub const NATIVE: [&str; 29] = [
+    "printMessage",
+    "exportPdf",
     "openReader",
     "openAttachedMail",
     "closeReaders",
@@ -88,6 +90,8 @@ pub enum Window {
     CloseReaders,
     /// 读信窗口转给主窗口的事件（名字，JSON）。
     Notify(String, String),
+    /// 打印（系统打印对话框）或导出 PDF 到这个路径：要打印的独立文档。
+    Print(String, Option<PathBuf>),
     Sync(u64),
     SyncNow,
 }
@@ -113,7 +117,7 @@ fn save_dir(app: &App) -> PathBuf {
     last.into_iter().chain(downloads).find(|d| writable(d)).unwrap_or_else(|| app.data_dir.join("下载"))
 }
 
-fn saved(target: &Path) {
+pub fn saved(target: &Path) {
     *LAST_SAVE_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = target.parent().map(Path::to_path_buf);
 }
 
@@ -391,6 +395,28 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                 count += 1;
             }
             json!(count)
+        }
+        "printMessage" => {
+            let html = app.account()?.mail.print_html(str_arg(params, "mid"), bool_arg(params, "remote"))?;
+            window(Window::Print(html, None));
+            json!(true)
+        }
+        "exportPdf" => {
+            let mid = str_arg(params, "mid");
+            let html = app.account()?.mail.print_html(mid, bool_arg(params, "remote"))?;
+            let picked = rfd::FileDialog::new()
+                .set_title("导出为 PDF")
+                .set_directory(save_dir(app))
+                .set_file_name(format!("{}.pdf", app.file_stem(mid)?))
+                .add_filter("PDF 文件", &["pdf"])
+                .save_file();
+            match picked {
+                None => json!(false),
+                Some(target) => {
+                    window(Window::Print(html, Some(target)));
+                    json!(true)
+                }
+            }
         }
         "openReader" => {
             let mid = str_arg(params, "mid");

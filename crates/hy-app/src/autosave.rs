@@ -30,6 +30,11 @@ impl App {
 }
 
 impl App {
+    /// 存这封邮件用的文件名（不含扩展名）。
+    pub fn file_stem(&self, mid: &str) -> hy_core::error::AppResult<String> {
+        Ok(stem(&*self.account()?, mid))
+    }
+
     /// （文件名，原文）：服务器上存的原样，加密的仍是加密的。存档、复制邮件用。
     pub fn export_eml(&self, mid: &str) -> hy_core::error::AppResult<(String, Vec<u8>)> {
         let account = self.account()?;

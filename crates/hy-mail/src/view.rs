@@ -285,6 +285,59 @@ impl Mail {
     }
 }
 
+impl Mail {
+    /// 打印或导出 PDF 用的独立文档：信头、附件名和清理过的正文。策略不允许脚本；远程图片只在用户为这封允许时加载。
+    pub fn print_html(&self, mid: &str, remote_images: bool) -> AppResult<String> {
+        use crate::compose::escape;
+        let view = self.message_view(mid)?;
+        let names = |people: &[Person]| {
+            people
+                .iter()
+                .map(|p| if p.name.is_empty() { p.email.clone() } else { format!("{} <{}>", p.name, p.email) })
+                .collect::<Vec<_>>()
+                .join("、")
+        };
+        let mut rows: Vec<(&str, String)> = [
+            ("发件人", names(&view.from)),
+            ("收件人", names(&view.to)),
+            ("抄送", names(&view.cc)),
+            ("时间", view.date.clone()),
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+        if !view.attachments.is_empty() {
+            rows.push(("附件", view.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("、")));
+        }
+        let body = if view.encryption == EncryptionState::Locked {
+            "<p>（加密邮件：解锁个人证书后才能打印正文）</p>".to_owned()
+        } else {
+            view.html
+                .clone()
+                .unwrap_or_else(|| format!("<div style=\"white-space:pre-wrap\">{}</div>", escape(&view.text)))
+        };
+        let csp = format!(
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:{}; font-src data:",
+            if remote_images { " https: http:" } else { "" }
+        );
+        let head: String = rows.iter().map(|(l, v)| format!("<tr><td>{l}</td><td>{}</td></tr>", escape(v))).collect();
+        let title = if view.subject.is_empty() { "（无主题）" } else { view.subject.as_str() };
+        Ok(format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\">\
+<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><title>{}</title>\
+<style>body{{margin:0;color:#101828;font:13.5px/1.6 \"Segoe UI\",\"Microsoft YaHei UI\",\"Microsoft YaHei\",sans-serif}}\
+h1{{font-size:19px;margin:0 0 10px}}table.hy-head{{border-collapse:collapse;margin-bottom:14px;width:100%}}\
+table.hy-head td{{padding:2px 0;vertical-align:top;font-size:12.5px}}\
+table.hy-head td:first-child{{color:#667085;width:4.5em;white-space:nowrap}}\
+hr{{border:0;border-top:1px solid #d0d5dd;margin:0 0 14px}}img{{max-width:100%;height:auto}}\
+.hy-body{{overflow-wrap:anywhere}}blockquote{{margin:0 0 0 4px;padding-left:12px;border-left:3px solid #d0d5dd;color:#475467}}\
+</style></head><body><h1>{}</h1><table class=\"hy-head\">{head}</table><hr><div class=\"hy-body\">{body}</div></body></html>",
+            escape(&view.subject),
+            escape(title),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
