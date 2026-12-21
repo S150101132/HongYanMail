@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
-pub const NATIVE: [&str; 29] = [
+pub const NATIVE: [&str; 31] = [
+    "copyImage",
+    "replaceMisspelled",
     "printMessage",
     "exportPdf",
     "openReader",
@@ -242,6 +244,9 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
     }
     app.track_native(method, params);
     let value = match method {
+        // 原系统自己画右键菜单，宿主发 spelling / imageMenu 事件，页面再回调这两个。WebView2 用自己的右键菜单
+        // （带拼写建议和「复制图片」），不发那两个事件，页面也就不会调到它们。
+        "copyImage" | "replaceMisspelled" => json!(true),
         "setTitleBar" | "allowRemoteImages" => json!(true), // 标题栏着色、远程图片拦截由页面自己的 CSP 管。
         "runtimeStatus" => json!({"sandboxed": true, "dataDir": app.data_dir.display().to_string()}),
         "startSync" => {
