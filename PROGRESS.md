@@ -167,3 +167,4 @@
   - 剩 4 个宿主方法：previewPdfPage、closePreview（PDF 渲染，可用 Windows.Data.Pdf）、copyImage、replaceMisspelled；双击 .eml 从命令行打开。
   - 未验证：打印和导出 PDF 没在真机上点过；不显示的窗口里 PrintToPdf 能否出页面要实测。
 - a1b6f33 双击 .eml：命令行参数是 .eml 时，第一次收信成功后只读导入并弹出读信窗口。还没做：第二次启动时转交给已开着的鸿雁（单实例），以及安装包里的 .eml 文件关联。
+- 9953a05 copyImage / replaceMisspelled：原系统自己画右键菜单再回调；WebView2 用自己的右键菜单（拼写建议、复制图片），这两个方法不会被调到，回 true。未验证：WebView2 菜单在写信窗口里确实出现拼写建议。
