@@ -17,13 +17,14 @@
 | B11 | hy-mail | 写信/发送/发件箱/草稿 | ✓ |
 | B12 | hy-llm + hy-ai + hy-memory | AI 用例（客户端、总结、会话总结、写信辅助、理解卡片与规则、周报、发送前检查、公司识别、AI 表格、问鸿雁循环）与工作记忆（关于我、工作事实、资料库、加密库）✓；归应用层：问鸿雁工具实现（原 tools.py）、会话上下文与纠正记录（原 harness）、关于我起草流程、演示 AI | ✓ |
 | B13 | hy-tasks | 任务中心全部移植：规则、加密任务库、工作簿、文件夹导入导出、关系、演进图、助手操作与邮件操作默认值、center 全部操作与视图、周报材料；AI 部分在 hy-ai（story 标题、planner 任务助手、week_report 周报），请求与原系统逐字相同 | ✓ |
-| B14 | hy-app + hy-desktop | bridge 分派 + 宿主，原 web UI 跑起来（进度：tests/pending_methods.txt，216 个界面方法剩 12：问鸿雁与助理卡片 10 个待移植 ai/tools.py，MCP 2 个；Outlook .pst 已完成） | ✱ |
+| B14 | hy-app + hy-desktop | bridge 分派 + 宿主，原 web UI 跑起来（进度：tests/pending_methods.txt，216 个界面方法只剩 MCP 2 个（B15）；问鸿雁与助理卡片、Outlook .pst、发后跟进已完成；剩宿主方法：打印、PDF 页、读信窗口等） | ✱ |
 | B15 | hy-mcp | 本机只读 MCP | ○ |
 | B16 | 全部 | 中英双语（ADR-0006）：错误码与提示补英文、下层中文字面量改代码、界面字典、语言设置、xtask 检查 | ○ |
 
 ## 已知缺口（迁移到应用层时补上）
 
 - 写信窗口初始内容（回复引用 HTML、签名、作为附件转发）、从服务器草稿/定时邮件生成可编辑草稿、改定时时间。
+- 扫一遍原 backend 里由别的方法顺带触发、不是界面方法的行为（发后跟进就是这样漏掉的，methods.rs 查不到）。
 - 打开附件（写入 opened/ 并调用系统程序）、导入/导出 .eml、打印：涉及文件与系统调用，放 hy-app / hy-desktop（B14）。
 - 本地存档（arc: 邮件）、AI 访问判断、自动保存附件：阅读窗格视图由 hy-app 在 `Mail::message_view` 之上补齐。
 - 打开时“稍后标已读”（UI 先显示、后台再告诉服务器）：hy-app 用 `Mail::mark_read_on_open` 在后台线程实现。
