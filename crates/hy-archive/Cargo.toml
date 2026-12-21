@@ -11,10 +11,12 @@ workspace = true
 
 [dependencies]
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+charset = "0.1.5"
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-crypto = { version = "0.1.0", path = "../hy-crypto" }
 hy-mime = { version = "0.1.0", path = "../hy-mime" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
+outlook-pst = "1.2.0"
 regex = "1.13.2"
 rusqlite = { version = "0.44", features = ["bundled"] }
 ruzstd = "0.9"

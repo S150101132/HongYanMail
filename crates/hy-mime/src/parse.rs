@@ -93,6 +93,26 @@ fn filename(part: &ParsedMail<'_>) -> Option<String> {
     d.params.get("filename").or_else(|| part.ctype.params.get("name")).cloned().filter(|n| !n.is_empty())
 }
 
+/// 目录用的附件名：每个叶子部分里有文件名、标为附件或不是文字的（签名部分除外），按出现顺序；不解码内容。
+pub fn leaf_names(raw: &[u8]) -> Vec<String> {
+    fn walk(part: &ParsedMail<'_>, depth: usize, out: &mut Vec<String>) {
+        let kind = part.ctype.mimetype.to_ascii_lowercase();
+        if kind.starts_with("multipart/") && depth < MAX_DEPTH {
+            part.subparts.iter().for_each(|p| walk(p, depth + 1, out));
+        } else if !["application/pkcs7-signature", "application/x-pkcs7-signature"].contains(&kind.as_str()) {
+            let name = filename(part);
+            if name.is_some() || is_attachment(part) || !kind.starts_with("text/") {
+                out.push(name.unwrap_or_default());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(top) = mailparse::parse_mail(raw) {
+        walk(&top, 0, &mut out);
+    }
+    out
+}
+
 fn is_attachment(part: &ParsedMail<'_>) -> bool {
     part.get_content_disposition().disposition == DispositionType::Attachment
 }

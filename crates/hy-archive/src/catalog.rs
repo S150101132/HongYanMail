@@ -140,11 +140,16 @@ pub fn describe(raw: &[u8], mid: &str) -> ArchiveRow {
         ..ArchiveRow::default()
     };
     let mut doc = doc;
+    let mut content: Option<Vec<u8>> = None;
     if SMIME_TYPES.contains(&content_type(&doc).as_str()) {
         // 不透明签名或加密：签名的拆开读里面；加密的只记信封。
         let address = sender.map(|m| m.address).unwrap_or_default();
         let inner = match hy_crypto::unwrap_signed(raw, &address, chrono::Utc::now()) {
-            Ok(Some((content, _))) if !content.is_empty() => Some(hy_mime::parse_mime(&content, mid, false)),
+            Ok(Some((inner, _))) if !inner.is_empty() => {
+                let parsed = hy_mime::parse_mime(&inner, mid, false);
+                content = Some(inner);
+                Some(parsed)
+            }
             _ => None,
         };
         match inner {
@@ -166,7 +171,8 @@ pub fn describe(raw: &[u8], mid: &str) -> ArchiveRow {
     }
     let text = if doc.html.is_none() && doc.text == NO_BODY { "" } else { doc.text.as_str() };
     (row.text, row.preview) = text_fields(text);
-    row.attachments = doc.attachments.iter().map(|a| a.name.clone()).filter(|n| !n.is_empty()).take(50).collect();
+    row.attachments =
+        hy_mime::leaf_names(content.as_deref().unwrap_or(raw)).into_iter().filter(|n| !n.is_empty()).take(50).collect();
     row
 }
 
@@ -542,22 +548,6 @@ pub trait PstScan {
     fn units(&self, catalog: &Catalog) -> usize;
     fn scan(&self, catalog: &Catalog, result: &mut ScanResult, step: &dyn Fn(usize));
     fn raw(&self, catalog: &Catalog, row: &ArchiveRow) -> AppResult<Vec<u8>>;
-}
-
-/// 还读不了 .pst 时：已有的行留着，这次扫描记一条失败，打开时说格式不支持。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoPst;
-
-impl PstScan for NoPst {
-    fn units(&self, _: &Catalog) -> usize {
-        1
-    }
-    fn scan(&self, _: &Catalog, result: &mut ScanResult, _: &dyn Fn(usize)) {
-        result.failed.push(failure(PST_PACK, "", ErrorCode::ArchiveUnsupported.as_str()));
-    }
-    fn raw(&self, _: &Catalog, _: &ArchiveRow) -> AppResult<Vec<u8>> {
-        Err(AppError::new(ErrorCode::ArchiveUnsupported))
-    }
 }
 
 fn hex(bytes: &[u8]) -> String {

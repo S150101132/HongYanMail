@@ -1,7 +1,7 @@
 //! 本地存档的应用层：设置（官方客户端账号文件夹、Outlook .pst）、扫描、列表、搜索，以及给读信用的原文来源。
 
 use crate::{App, Args, guard};
-use hy_archive::{Catalog, NoPst, Search};
+use hy_archive::{Catalog, PstSource, Search};
 use hy_core::error::{AppError, AppResult, ErrorCode};
 use hy_mail::{MailCache, Row};
 use hy_vault::Protector;
@@ -54,6 +54,11 @@ impl Archive {
         Ok(opened)
     }
 
+    /// 设了 .pst 时它的来源。
+    fn pst(&self) -> Option<PstSource> {
+        Some(self.settings().1).filter(|p| !p.is_empty()).map(|p| PstSource::new(Path::new(&p)))
+    }
+
     fn folder(&self) -> Option<PathBuf> {
         Some(self.settings().0).filter(|f| !f.is_empty()).map(PathBuf::from)
     }
@@ -72,7 +77,8 @@ impl hy_mail::LocalSource for Archive {
         if !self.on() {
             return Err(AppError::new(ErrorCode::ArchiveNotFound));
         }
-        self.catalog()?.raw(self.folder().as_deref(), mid, Some(&NoPst))
+        let pst = self.pst();
+        self.catalog()?.raw(self.folder().as_deref(), mid, pst.as_ref().map(|p| p as &dyn hy_archive::PstScan))
     }
 
     fn summary(&self, mid: &str) -> Option<Row> {
@@ -127,10 +133,10 @@ impl App {
             *guard(&archive.scanning) = Some((done, total));
             self.emit("archiveProgress", json!({"done": done, "total": total}));
         };
-        let pst = !archive.settings().1.is_empty();
-        let result = archive
-            .catalog()
-            .and_then(|c| c.scan(archive.folder().as_deref(), if pst { Some(&NoPst) } else { None }, &step, &|| false));
+        let pst = archive.pst();
+        let result = archive.catalog().and_then(|c| {
+            c.scan(archive.folder().as_deref(), pst.as_ref().map(|p| p as &dyn hy_archive::PstScan), &step, &|| false)
+        });
         *guard(&archive.scanning) = None;
         let result = result?;
         let mut status = archive.status()?;

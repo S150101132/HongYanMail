@@ -4,6 +4,8 @@
 //! 原文从不复制：读一封时回到它的存档包里取，并与目录核对。文件只以只读方式打开。
 
 pub mod catalog;
+pub mod pst;
 pub mod reader;
 
-pub use catalog::{ArchiveRow, Catalog, NoPst, PstScan, ScanResult, Search, archive_dir, describe};
+pub use catalog::{ArchiveRow, Catalog, PstScan, ScanResult, Search, archive_dir, describe};
+pub use pst::PstSource;
