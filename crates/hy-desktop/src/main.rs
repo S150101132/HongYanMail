@@ -427,7 +427,7 @@ fn page<'a>(shared: &Shared, win: u64, url: &str) -> WebViewBuilder<'a> {
             let Some(call) = serde_json::from_str::<Value>(request.body()).ok() else { return };
             let text = |k: &str| call.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
             let (id, method, args) = (text("id"), text("method"), text("args"));
-            if natives::ALL_NATIVE.contains(&method.as_str()) {
+            if natives::NATIVE.contains(&method.as_str()) {
                 let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
                 std::thread::spawn(move || {
                     let params = serde_json::from_str::<Value>(&args)

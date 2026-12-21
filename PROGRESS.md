@@ -168,4 +168,4 @@
   - 未验证：打印和导出 PDF 没在真机上点过；不显示的窗口里 PrintToPdf 能否出页面要实测。
 - a1b6f33 双击 .eml：命令行参数是 .eml 时，第一次收信成功后只读导入并弹出读信窗口。还没做：第二次启动时转交给已开着的鸿雁（单实例），以及安装包里的 .eml 文件关联。
 - 9953a05 copyImage / replaceMisspelled：原系统自己画右键菜单再回调；WebView2 用自己的右键菜单（拼写建议、复制图片），这两个方法不会被调到，回 true。未验证：WebView2 菜单在写信窗口里确实出现拼写建议。
-- PDF 附件逐页预览：Windows.Data.Pdf 渲染成 PNG（不用 PDFium，不加依赖包），只留最近一份；宿主的 unsafe 文件改名 com.rs（WebView2 打印、导出 PDF、线程进 WinRT 套间）。界面要的宿主方法全部实现（NATIVE = ALL_NATIVE，33 个）。测试用现算的一页 PDF 渲染并核对尺寸、PNG 头、坏文件拒绝。
+- PDF 附件逐页预览：Windows.Data.Pdf 渲染成 PNG（不用 PDFium，不加依赖包），只留最近一份；宿主的 unsafe 文件改名 com.rs（WebView2 打印、导出 PDF、线程进 WinRT 套间）。界面要的宿主方法全部实现（33 个，ALL_NATIVE 随之删掉）。测试用现算的一页 PDF 渲染并核对尺寸、PNG 头、坏文件拒绝。

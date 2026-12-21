@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
+/// 宿主方法（与原系统契约快照一一对应），其余名字交给后端。
 pub const NATIVE: [&str; 33] = [
     "previewPdfPage",
     "closePreview",
@@ -42,43 +42,6 @@ pub const NATIVE: [&str; 33] = [
     "quit",
     "noteImport",
     "noteExport",
-    "usageExport",
-];
-
-/// 宿主方法：原系统有的全部名字（含尚未接入的），用来把它们和后端方法分开。
-pub const ALL_NATIVE: [&str; 33] = [
-    "allowRemoteImages",
-    "closePreview",
-    "closeReaders",
-    "closeWindow",
-    "copyImage",
-    "copyMail",
-    "copyText",
-    "exportPdf",
-    "findText",
-    "noteExport",
-    "noteImport",
-    "notifyMain",
-    "openAttachedMail",
-    "openExternal",
-    "openReader",
-    "pickFiles",
-    "pickFolder",
-    "pickPst",
-    "pickReference",
-    "previewPdfPage",
-    "printMessage",
-    "quit",
-    "replaceMisspelled",
-    "revealPath",
-    "runtimeStatus",
-    "saveAllAttachments",
-    "saveAttachment",
-    "setTitleBar",
-    "setUnread",
-    "startSync",
-    "syncNow",
-    "unlockCertificate",
     "usageExport",
 ];
 
@@ -506,16 +469,18 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL_NATIVE, NATIVE};
+    use super::NATIVE;
 
-    /// 宿主方法名与原系统契约快照一致；已接入的是其中一部分，其余（打印、PDF 页、读信窗口、复制邮件等）待接。
+    /// 宿主方法与原系统契约快照一一对应，全部接入。
     #[test]
     fn native_names_follow_the_contract() {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../hy-app/tests/fixtures/native_methods.txt");
         let text = std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{e}"));
         let contract: Vec<&str> =
             text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-        assert_eq!(contract, ALL_NATIVE.to_vec());
-        assert!(NATIVE.iter().all(|n| ALL_NATIVE.contains(n)));
+        let (mut want, mut have) = (contract, NATIVE.to_vec());
+        want.sort_unstable();
+        have.sort_unstable();
+        assert_eq!(want, have);
     }
 }
