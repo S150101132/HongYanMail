@@ -8,6 +8,7 @@ pub mod consent;
 pub mod conversation;
 pub mod diagnostics;
 pub mod error;
+pub mod i18n;
 pub mod id;
 pub mod mail_time;
 pub mod model;
