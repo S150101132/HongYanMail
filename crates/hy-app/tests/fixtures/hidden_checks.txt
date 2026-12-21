@@ -1,0 +1,9 @@
+# 原系统 backend 里 feature_hidden(...) 检查的功能（契约快照）。每个都要在 hy-app 里有 is_hidden("…")；
+# 行尾写 pending 的还没接（随所在功能一起接）。tests/methods.rs 检查。
+ai.notes
+ai.understand
+ask.mcp pending
+mail.shared
+tasks.auto_mail
+tasks.core
+tools.archive

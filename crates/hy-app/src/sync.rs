@@ -28,7 +28,7 @@ impl App {
             .map_or_else(|| "1".to_owned(), |f| f.id.clone());
         let known = account.cache.known_ids(&inbox);
         let first_sync = known.is_empty() && account.cache.get::<bool>("inboxSynced").is_none();
-        let has_shared = !mail.shared_mailboxes(false)?.is_empty();
+        let has_shared = !self.usage.is_hidden("mail.shared") && !mail.shared_mailboxes(false)?.is_empty();
         let (page, folders, shared) = std::thread::scope(|s| {
             let page = s.spawn(|| mail.messages(&inbox, 0, 50, false));
             let folders = s.spawn(|| mail.folders(true));

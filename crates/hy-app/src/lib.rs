@@ -9,6 +9,7 @@ mod ai;
 mod archive;
 mod ask;
 mod assist;
+mod autosave;
 pub mod certificates;
 mod compose;
 mod facts;
@@ -235,6 +236,7 @@ impl App {
             "prefs" => Value::Object(self.prefs()),
             "setPrefs" => Value::Object(self.set_prefs(a.object("values")?)?),
             "folders" => to_value(self.account()?.mail.folders(a.bool_or("refresh", true)?)?)?,
+            "sharedMailboxes" if self.usage.is_hidden("mail.shared") => json!([]), // 试隐藏了：不列也不刷新。
             "sharedMailboxes" => to_value(self.account()?.mail.shared_mailboxes(a.bool_or("refresh", true)?)?)?,
             "cachedView" => {
                 let limit = usize::try_from(a.int_or("limit", 50)?).map_err(|_| invalid())?;
@@ -530,6 +532,11 @@ impl App {
     pub fn open_message(&self, mid: &str, mark_read: Option<bool>) -> AppResult<Value> {
         let account = self.account()?;
         let mut view = to_value(account.mail.message_view(mid)?)?;
+        if view["mailbox"].is_null()
+            && let Some(saved) = self.auto_save(&account, mid, view["fid"].as_str().unwrap_or_default())
+        {
+            view["autoSaved"] = json!(saved);
+        }
         let wanted =
             mark_read.unwrap_or_else(|| self.prefs().get("markReadOnOpen").and_then(Value::as_bool).unwrap_or(true));
         if wanted && account.mail.mark_read_on_open(mid) {

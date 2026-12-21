@@ -72,3 +72,18 @@ fn every_page_method_is_handled_or_listed_as_pending() {
     assert!(missing.is_empty(), "这些后端方法既没接入也不在 pending_methods.txt：{missing:?}");
     assert!(done.is_empty(), "这些方法已接入，请从 pending_methods.txt 删掉：{done:?}");
 }
+
+/// 试隐藏一个功能时，原系统在后端也跳过它（如共享邮箱不再轮询）。这样的检查一个都不能漏：
+/// 漏了的话界面藏起来了，后台却照做。新功能的检查加到 fixtures/hidden_checks.txt。
+#[test]
+fn every_hidden_feature_is_checked_in_the_backend() {
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut code = String::new();
+    for entry in std::fs::read_dir(src).unwrap_or_else(|e| panic!("{e}")).flatten() {
+        code.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+    }
+    let wanted = listed(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hidden_checks.txt"));
+    let missing: Vec<&String> =
+        wanted.iter().filter(|l| !l.ends_with(" pending") && !code.contains(&format!("is_hidden(\"{l}\")"))).collect();
+    assert!(missing.is_empty(), "后端没有检查这些试隐藏的功能，加上 self.usage.is_hidden(\"…\")：{missing:?}");
+}

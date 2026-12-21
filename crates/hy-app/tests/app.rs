@@ -1038,3 +1038,22 @@ fn assistant_cards_remember_link_and_draft() {
     let group = call(&s.app, "assistantDraftCompose", json!({"plan": card["id"], "target": "G9"}));
     assert_eq!(group.err().map(|e| e.code), Some(ErrorCode::GroupNotFound));
 }
+
+/// 打开时自动存档：原文存成 .eml；再打开是 exists；同名不同内容换编号；没设置的文件夹不存。
+#[test]
+fn opening_mail_saves_it_where_the_folder_says() {
+    let s = setup("autosave");
+    let target = s._scratch.0.join("存档");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    ok(call(&s.app, "messages", json!({"folder_id": "1", "offset": 0, "limit": 50})));
+    assert!(ok(call(&s.app, "openMessage", json!({"mid": "m1"}))).get("autoSaved").is_none());
+    ok(call(&s.app, "setPrefs", json!({"values": {"autoSave": {"1": target.to_string_lossy()}}})));
+    assert_eq!(ok(call(&s.app, "openMessage", json!({"mid": "m1"})))["autoSaved"], "saved");
+    assert_eq!(ok(call(&s.app, "openMessage", json!({"mid": "m1"})))["autoSaved"], "exists");
+    let file = target.join("subject m1.eml");
+    let saved = std::fs::read(&file).unwrap_or_default();
+    assert!(saved.starts_with(b"From: li@example.invalid"), "{}", String::from_utf8_lossy(&saved));
+    ok(std::fs::write(&file, b"other").map_err(|_| AppError::new(ErrorCode::Internal)));
+    assert_eq!(ok(call(&s.app, "openMessage", json!({"mid": "m1"})))["autoSaved"], "saved");
+    assert!(target.join("subject m1 (2).eml").is_file());
+}
