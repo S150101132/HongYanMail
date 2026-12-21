@@ -2193,7 +2193,7 @@ async function sendMail() {
   }
   if (!value.subject.trim() && !(await confirmDialog(T('没有主题'), T('这封邮件没有主题，仍要发送吗？'), T('仍然发送')))) return;
   const text = $('#cmp-editor').innerText;
-  if (/附件|attach/i.test(text.split(/原始邮件|Original message/)[0]) && !(value.attachments || []).length &&
+  if (/附件|attach/i.test(text.split(/原始邮件|Original message/i)[0]) && !(value.attachments || []).length &&
       !(await confirmDialog(T('忘记添加附件？'), T('正文提到了“附件”，但还没有添加附件。仍要发送吗？'), T('仍然发送')))) return;
   if (S.prefs.precheck !== false && !(await precheckBeforeSend(value))) return;
   const btn = $('#cmp-send'); btn.disabled = true; btn.innerHTML = value.scheduleAt ? `<i data-icon="clock"></i>${T('提交中…')}` : `<i data-icon="send"></i>${T('发送中…')}`; renderIcons(btn);

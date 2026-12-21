@@ -11,6 +11,7 @@ use hy_core::address::parse_list;
 use hy_core::attachment::{DraftAttachment, validate};
 use hy_core::consent::EncryptionState;
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::i18n::{self, Lang};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -102,13 +103,22 @@ fn body_html(doc: &Document) -> String {
 
 /// 回复、转发时附在下面的原文（图片保留，发送时作为内嵌部分）。
 pub fn quote_html(doc: &Document) -> String {
+    quote_in(doc, i18n::current())
+}
+
+/// 引用抬头按界面语言写（用户 2026-12-21 定）：对方会看到它。
+pub fn quote_in(doc: &Document, lang: Lang) -> String {
+    let (title, colon, labels) = match lang {
+        Lang::Zh => ("原始邮件", "：", ["发件人", "发送时间", "收件人", "抄送", "主题"]),
+        Lang::En => ("Original message", ": ", ["From", "Sent", "To", "Cc", "Subject"]),
+    };
     let joined = |key: &str| doc.doc.headers.get(key).map(|v| v.join(", ")).unwrap_or_default();
-    let rows: String =
-        [("发件人", "from"), ("发送时间", "date"), ("收件人", "to"), ("抄送", "cc"), ("主题", "subject")]
-            .iter()
-            .filter(|(_, k)| !joined(k).is_empty())
-            .map(|(label, k)| format!("<div><b>{label}：</b>{}</div>", escape(&joined(k))))
-            .collect();
+    let rows: String = labels
+        .iter()
+        .zip(["from", "date", "to", "cc", "subject"])
+        .filter(|(_, k)| !joined(k).is_empty())
+        .map(|(label, k)| format!("<div><b>{label}{colon}</b>{}</div>", escape(&joined(k))))
+        .collect();
     let original = doc
         .doc
         .html
@@ -118,7 +128,7 @@ pub fn quote_html(doc: &Document) -> String {
         .unwrap_or_else(|| plain_div(&doc.doc.text));
     format!(
         "<br><div class=\"hy-quote\" style=\"border-top:1px solid #d0d5dd;padding-top:8px;margin-top:12px;color:#475467\">\
-<div style=\"font-size:12px;margin-bottom:8px\">------------------ 原始邮件 ------------------{rows}</div>\
+<div style=\"font-size:12px;margin-bottom:8px\">------------------ {title} ------------------{rows}</div>\
 <blockquote style=\"margin:0 0 0 4px;padding-left:12px;border-left:3px solid #d0d5dd\">{original}</blockquote></div>"
     )
 }
