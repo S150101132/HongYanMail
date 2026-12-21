@@ -183,6 +183,8 @@ pub struct Mail {
     /// 打开与预取可能同时要同一封新邮件：后到的等先到的，不重复下载。
     body_locks: [Mutex<()>; 16],
     local: Mutex<Option<Arc<dyn LocalSource>>>,
+    /// 只读打开的 .eml（`eml:` 编号 → 原文），最近的 16 个，只在内存里。
+    imported: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
 }
 
 impl std::fmt::Debug for Mail {
@@ -204,7 +206,40 @@ impl Mail {
             docs: Mutex::new(Docs::default()),
             body_locks: std::array::from_fn(|_| Mutex::new(())),
             local: Mutex::new(None),
+            imported: Mutex::new(Vec::new()),
         }
+    }
+
+    /// 只读打开一个 .eml 文件（双击打开、邮件里附带的邮件）：放在内存里，给一个读信窗口能用的 `eml:` 编号
+    /// （能回复、转发；不存盘也不上传）。
+    pub fn import_eml(&self, raw: Vec<u8>) -> AppResult<String> {
+        if raw.is_empty() {
+            return Err(ErrorCode::EmlInvalid.into());
+        }
+        if raw.len() > MAX_EML_BYTES {
+            return Err(ErrorCode::EmlTooLarge.into());
+        }
+        if !looks_like_mail(&raw) {
+            return Err(ErrorCode::EmlInvalid.into());
+        }
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(&raw);
+        let hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+        let mid = format!("eml:{hex}");
+        let mut imported = lock(&self.imported);
+        imported.retain(|(k, _)| *k != mid);
+        imported.insert(0, (mid.clone(), Arc::new(raw)));
+        imported.truncate(16);
+        Ok(mid)
+    }
+
+    /// 邮件里附带的邮件（message/rfc822 或 .eml 附件）像本地 .eml 一样只读打开。
+    pub fn open_attached_mail(&self, mid: &str, part: &str) -> AppResult<String> {
+        let found = self.attachment(mid, part)?;
+        if found.media_type.to_lowercase() != "message/rfc822" && !found.name.to_lowercase().ends_with(".eml") {
+            return Err(ErrorCode::PreviewUnavailable.into());
+        }
+        self.import_eml(found.data)
     }
 
     /// 接上本地存档（应用层登录时）。
@@ -328,6 +363,10 @@ impl Mail {
 
     /// 缓存的原始邮件，或下载一次放进缓存。
     pub fn raw(&self, mid: &str) -> AppResult<Vec<u8>> {
+        if mid.starts_with("eml:") {
+            let found = lock(&self.imported).iter().find(|(k, _)| k == mid).map(|(_, raw)| raw.clone());
+            return found.map(|raw| raw.to_vec()).ok_or_else(|| AppError::new(ErrorCode::MessageUnavailable));
+        }
         if Self::local_only(mid) {
             return self.local_source()?.raw(mid);
         }
@@ -556,4 +595,30 @@ fn cid_references(html: &str) -> HashSet<String> {
         offset += end;
     }
     found
+}
+
+/// 能打开的 .eml 最大字节数。
+pub const MAX_EML_BYTES: usize = 40 * 1024 * 1024;
+
+/// 头部有发件人或主题，且 From/To/Subject/Date/Message-ID 至少一个有值（原系统的判断）。
+fn looks_like_mail(raw: &[u8]) -> bool {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").or_else(|| raw.windows(2).position(|w| w == b"\n\n"));
+    let head = String::from_utf8_lossy(&raw[..end.unwrap_or(raw.len())]);
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for line in head.lines() {
+        if line.starts_with([' ', '\t']) {
+            if let Some(last) = fields.last_mut() {
+                last.1.push_str(line.trim());
+            }
+        } else if let Some((name, value)) = line.split_once(':') {
+            if name.is_empty() || name.contains(' ') {
+                break; // 不像头部的一行：头部到此为止（同原系统的解析）。
+            }
+            fields.push((name.trim().to_lowercase(), value.trim().to_owned()));
+        } else {
+            break;
+        }
+    }
+    let has = |k: &str| fields.iter().any(|(n, v)| n == k && !v.is_empty());
+    (has("from") || has("subject")) && ["from", "to", "subject", "date", "message-id"].iter().any(|k| has(k))
 }

@@ -56,9 +56,11 @@ const AI_METHODS: [&str; 20] = [
 
 #[derive(Debug)]
 enum UserEvent {
-    Reply(String, bool, String),
+    /// 回给哪个窗口（0 是主窗口，其余是读信窗口）的哪次调用。
+    Reply(u64, String, bool, String),
+    /// 发给主窗口的事件。
     Event(String, String),
-    Window(natives::Window),
+    Window(u64, natives::Window),
 }
 
 /// 界面文件夹：`HONGYAN_WEB_DIR`，否则程序旁的 `web`，开发时是仓库里的 `web`。
@@ -113,7 +115,7 @@ fn serve(web: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>>
 
 /// 邮件线程上的一件事：界面的调用，或撤销等待结束后的发出。
 enum Job {
-    Page(String, String, String),
+    Page(u64, String, String, String),
     Release(String, i64),
     /// 收信（定时、立即收信、断网后重试）；结果作为 synced / syncError 事件广播。
     Poll,
@@ -236,10 +238,10 @@ fn main() -> wry::Result<()> {
         std::thread::spawn(move || {
             for job in queue {
                 match job {
-                    Job::Page(id, method, args) => {
+                    Job::Page(win, id, method, args) => {
                         let (ok, payload) = run(&app, &method, &args, &proxy);
                         hold_if_held(&method, ok, &payload, &again);
-                        let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
+                        let _ = proxy.send_event(UserEvent::Reply(win, id, ok, payload));
                     }
                     Job::Poll => poll(&app, &proxy, &again),
                     Job::Release(local_id, revision) => {
@@ -259,69 +261,45 @@ fn main() -> wry::Result<()> {
     app.set_events(Box::new(move |name, value| {
         let _ = events.send_event(UserEvent::Event(name.to_owned(), value.to_string()));
     }));
-    let ipc_app = app.clone();
-    let ipc_proxy = proxy.clone();
     let loop_serial = serial.clone();
     let interval = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let webview = WebViewBuilder::new()
-        .with_custom_protocol("hongyan".into(), move |_id, request| serve(&web, &request))
-        .with_https_scheme(true)
-        .with_ipc_handler(move |request: Request<String>| {
-            let Some(call) = serde_json::from_str::<Value>(request.body()).ok() else { return };
-            let text = |k: &str| call.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-            let (id, method, args) = (text("id"), text("method"), text("args"));
-            if natives::ALL_NATIVE.contains(&method.as_str()) {
-                let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
-                std::thread::spawn(move || {
-                    let params = serde_json::from_str::<Value>(&args)
-                        .ok()
-                        .and_then(|v| v.as_object().cloned())
-                        .unwrap_or_default();
-                    let window = |w| {
-                        let _ = proxy.send_event(UserEvent::Window(w));
-                    };
-                    let (ok, payload) = match natives::call(&app, &method, &params, &window) {
-                        Ok(mut value) => {
-                            hy_core::error::with_text(&mut value);
-                            (true, value.to_string())
-                        }
-                        Err(e) => (false, error_payload(&e).to_string()),
-                    };
-                    let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
-                });
-            } else if READERS.contains(&method.as_str()) || AI_METHODS.contains(&method.as_str()) {
-                let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
-                std::thread::spawn(move || {
-                    let (ok, payload) = run(&app, &method, &args, &proxy);
-                    let _ = proxy.send_event(UserEvent::Reply(id, ok, payload));
-                });
-            } else {
-                let _ = serial.send(Job::Page(id, method, args));
-            }
-        })
-        .with_url(APP_URL)
-        .build(&window)?;
+    let shared = Shared { app: app.clone(), proxy: proxy.clone(), serial: serial.clone(), web: web.clone() };
+    let webview = page(&shared, 0, APP_URL).build(&window)?;
+    let mut readers: Vec<Reader> = Vec::new();
+    let mut next_reader = 0u64;
 
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(UserEvent::Reply(id, ok, payload)) => {
+            Event::UserEvent(UserEvent::Reply(win, id, ok, payload)) => {
                 let script = format!("window.__hyReply({},{ok},{})", Value::String(id), Value::String(payload));
-                let _ = webview.evaluate_script(&script);
+                if win == 0 {
+                    let _ = webview.evaluate_script(&script);
+                } else if let Some(r) = readers.iter().find(|r| r.key == win) {
+                    let _ = r.webview.evaluate_script(&script);
+                }
             }
             Event::UserEvent(UserEvent::Event(name, payload)) => {
                 let script = format!("window.__hyEvent({},{})", Value::String(name), Value::String(payload));
                 let _ = webview.evaluate_script(&script);
             }
-            Event::UserEvent(UserEvent::Window(w)) => match w {
+            Event::UserEvent(UserEvent::Window(win, w)) if win != 0 => match w {
+                // 读信窗口：关的是它自己；查找在它自己的页面里。
+                natives::Window::Close => readers.retain(|r| r.key != win),
+                natives::Window::Find(text, backward) => {
+                    if let Some(r) = readers.iter().find(|r| r.key == win) {
+                        let _ = r.webview.evaluate_script(&find_script(&text, backward));
+                    }
+                }
+                other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
+            },
+            Event::UserEvent(UserEvent::Window(_, w)) => match w {
                 natives::Window::Unread(n) => {
                     window.set_title(&if n > 0 { format!("鸿雁 ({n})") } else { "鸿雁".to_owned() })
                 }
                 natives::Window::Close => *control_flow = ControlFlow::Exit,
                 natives::Window::Find(text, backward) => {
-                    // WebView2 没有查找接口：用页面的 window.find（区分大小写关、循环找）。
-                    let script = format!("window.find({},false,{backward},true)", Value::String(text));
-                    let _ = webview.evaluate_script(&script);
+                    let _ = webview.evaluate_script(&find_script(&text, backward));
                 }
                 natives::Window::SyncNow => {
                     let _ = loop_serial.send(Job::Poll);
@@ -342,9 +320,127 @@ fn main() -> wry::Result<()> {
                     }
                     let _ = loop_serial.send(Job::Poll);
                 }
+                other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
+            Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } if window_id != window.id() => {
+                readers.retain(|r| r.window.id() != window_id);
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
             _ => {}
         }
     });
+}
+
+/// 各窗口的页面共用的东西。
+struct Shared {
+    app: Arc<App>,
+    proxy: EventLoopProxy<UserEvent>,
+    serial: mpsc::Sender<Job>,
+    web: PathBuf,
+}
+
+/// 一个读信窗口（双击弹出）：同一个界面的只读信布局，和主窗口共用邮件线程。
+struct Reader {
+    key: u64,
+    mid: String,
+    window: tao::window::Window,
+    webview: wry::WebView,
+}
+
+/// WebView2 没有查找接口：用页面的 window.find（不区分大小写、循环找）。
+fn find_script(text: &str, backward: bool) -> String {
+    format!("window.find({},false,{backward},true)", Value::String(text.to_owned()))
+}
+
+/// 一个窗口的页面：`win` 标出调用从哪个窗口来，回复和窗口操作都回到它。
+fn page<'a>(shared: &Shared, win: u64, url: &str) -> WebViewBuilder<'a> {
+    let web = shared.web.clone();
+    let (ipc_app, ipc_proxy, serial) = (shared.app.clone(), shared.proxy.clone(), shared.serial.clone());
+    WebViewBuilder::new()
+        .with_custom_protocol("hongyan".into(), move |_id, request| serve(&web, &request))
+        .with_https_scheme(true)
+        .with_ipc_handler(move |request: Request<String>| {
+            let Some(call) = serde_json::from_str::<Value>(request.body()).ok() else { return };
+            let text = |k: &str| call.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let (id, method, args) = (text("id"), text("method"), text("args"));
+            if natives::ALL_NATIVE.contains(&method.as_str()) {
+                let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
+                std::thread::spawn(move || {
+                    let params = serde_json::from_str::<Value>(&args)
+                        .ok()
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default();
+                    let window = |w| {
+                        let _ = proxy.send_event(UserEvent::Window(win, w));
+                    };
+                    let (ok, payload) = match natives::call(&app, &method, &params, &window) {
+                        Ok(mut value) => {
+                            hy_core::error::with_text(&mut value);
+                            (true, value.to_string())
+                        }
+                        Err(e) => (false, error_payload(&e).to_string()),
+                    };
+                    let _ = proxy.send_event(UserEvent::Reply(win, id, ok, payload));
+                });
+            } else if READERS.contains(&method.as_str()) || AI_METHODS.contains(&method.as_str()) {
+                let (app, proxy) = (ipc_app.clone(), ipc_proxy.clone());
+                std::thread::spawn(move || {
+                    let (ok, payload) = run(&app, &method, &args, &proxy);
+                    let _ = proxy.send_event(UserEvent::Reply(win, id, ok, payload));
+                });
+            } else {
+                let _ = serial.send(Job::Page(win, id, method, args));
+            }
+        })
+        .with_url(url)
+}
+
+/// 和窗口本身无关、在事件循环线程上做的事：开读信窗口、关掉全部、转给主窗口的事件。
+fn main_window(
+    w: natives::Window,
+    readers: &mut Vec<Reader>,
+    next: &mut u64,
+    shared: &Shared,
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    main: &wry::WebView,
+) {
+    match w {
+        natives::Window::OpenReader(mid) => {
+            if let Some(r) = readers.iter().find(|r| r.mid == mid) {
+                r.window.set_minimized(false);
+                r.window.set_focus();
+                return;
+            }
+            let Ok(window) = WindowBuilder::new()
+                .with_title("鸿雁 · 邮件")
+                .with_inner_size(tao::dpi::LogicalSize::new(980.0, 820.0))
+                .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 420.0))
+                .build(target)
+            else {
+                return;
+            };
+            *next += 1;
+            let url = format!("{APP_URL}#reader={}", encode(&mid));
+            let Ok(webview) = page(shared, *next, &url).build(&window) else { return };
+            readers.push(Reader { key: *next, mid, window, webview });
+        }
+        natives::Window::CloseReaders => readers.clear(),
+        natives::Window::Notify(name, value) => {
+            let script = format!("window.__hyEvent({},{})", Value::String(name), Value::String(value));
+            let _ = main.evaluate_script(&script);
+        }
+        _ => {}
+    }
+}
+
+/// 网址片段里的邮件编号（同 encodeURIComponent）。
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }

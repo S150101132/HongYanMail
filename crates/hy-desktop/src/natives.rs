@@ -9,7 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
-pub const NATIVE: [&str; 23] = [
+pub const NATIVE: [&str; 27] = [
+    "openReader",
+    "openAttachedMail",
+    "closeReaders",
+    "notifyMain",
     "pickPst",
     "copyMail",
     "findText",
@@ -79,9 +83,17 @@ pub enum Window {
     Close,
     /// 在页面里查找文字（向后找时 true）。
     Find(String, bool),
+    /// 在读信窗口里打开一封邮件（已开着就切过去）。
+    OpenReader(String),
+    CloseReaders,
+    /// 读信窗口转给主窗口的事件（名字，JSON）。
+    Notify(String, String),
     Sync(u64),
     SyncNow,
 }
+
+/// 读信窗口可以转给主窗口的事件（afterSend：发后跟进显示在主窗口）。
+const POPOUT_EVENTS: [&str; 3] = ["mailChanged", "authRequired", "afterSend"];
 
 static LAST_SAVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -379,6 +391,32 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                 count += 1;
             }
             json!(count)
+        }
+        "openReader" => {
+            let mid = str_arg(params, "mid");
+            if mid.is_empty() || mid.chars().count() > 300 {
+                return Err(ErrorCode::InvalidMailAction.into());
+            }
+            window(Window::OpenReader(mid.to_owned()));
+            json!(true)
+        }
+        "openAttachedMail" => {
+            let mid = app.account()?.mail.open_attached_mail(str_arg(params, "mid"), str_arg(params, "part"))?;
+            window(Window::OpenReader(mid));
+            json!(true)
+        }
+        "closeReaders" => {
+            window(Window::CloseReaders);
+            json!(true)
+        }
+        "notifyMain" => {
+            let name = str_arg(params, "name");
+            if !POPOUT_EVENTS.contains(&name) {
+                return Err(ErrorCode::OperationNotAllowed.into());
+            }
+            let value = params.get("value").cloned().unwrap_or(Value::Null);
+            window(Window::Notify(name.to_owned(), value.to_string()));
+            json!(true)
         }
         "pickPst" => {
             let picked = rfd::FileDialog::new()

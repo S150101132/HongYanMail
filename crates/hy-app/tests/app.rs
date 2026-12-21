@@ -1057,3 +1057,26 @@ fn opening_mail_saves_it_where_the_folder_says() {
     assert_eq!(ok(call(&s.app, "openMessage", json!({"mid": "m1"})))["autoSaved"], "saved");
     assert!(target.join("subject m1 (2).eml").is_file());
 }
+
+/// 只读打开 .eml：不是邮件的拒绝；打开后像普通邮件一样能读，标为导入的；不进服务器。
+#[test]
+fn an_eml_file_opens_read_only() {
+    let s = setup("eml");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    let mail = &ok(s.app.account()).mail;
+    let bad = mail.import_eml(b"just some text\r\nwithout headers".to_vec());
+    assert_eq!(bad.err().map(|e| e.code), Some(ErrorCode::EmlInvalid));
+    let raw = b"From: zhao@example.invalid\r\nSubject: =?UTF-8?B?5Lya6K6u?=\r\nDate: Wed, 02 Dec 2026 07:00:00 +0000\r\n\r\nhello\r\n";
+    let mid = ok(mail.import_eml(raw.to_vec()));
+    assert!(mid.starts_with("eml:") && mid.len() == 28, "{mid}");
+    assert_eq!(ok(mail.import_eml(raw.to_vec())), mid);
+    let view = ok(call(&s.app, "openMessage", json!({"mid": mid})));
+    assert_eq!(
+        (view["subject"].as_str(), view["imported"].clone(), view.get("archived").is_none()),
+        (Some("会议"), json!(true), true),
+        "{view}"
+    );
+    assert_eq!(ok(s.app.export_eml(&mid)).1, raw.to_vec());
+    let gone = call(&s.app, "openMessage", json!({"mid": "eml:000000000000000000000000"}));
+    assert_eq!(gone.err().map(|e| e.code), Some(ErrorCode::MessageUnavailable));
+}

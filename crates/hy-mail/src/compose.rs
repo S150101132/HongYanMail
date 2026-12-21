@@ -185,7 +185,7 @@ impl Mail {
 
     /// 导入的 .eml 和归档邮件不在服务器上。
     pub fn local_only(mid: &str) -> bool {
-        mid.starts_with("arc:")
+        mid.starts_with("arc:") || mid.starts_with("eml:")
     }
 
     /// 写信窗口的初始内容。`mode`：new / reply / reply_all / forward / forward_attach。
