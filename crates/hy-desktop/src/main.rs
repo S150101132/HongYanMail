@@ -273,6 +273,11 @@ fn main() -> wry::Result<()> {
     let webview = page(&shared, 0, APP_URL).build(&window)?;
     let mut readers: Vec<Reader> = Vec::new();
     let mut printing: Vec<Printing> = Vec::new();
+    // 资源管理器里双击的 .eml（命令行参数）：登录收信后在读信窗口里只读打开。
+    let mut eml: Option<PathBuf> = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("eml")));
     let mut next_reader = 0u64;
 
     event_loop.run(move |event, target, control_flow| {
@@ -316,6 +321,27 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Event(name, payload)) => {
+                if name == "synced"
+                    && let Some(path) = eml.take()
+                {
+                    match open_eml_file(&shared.app, &path) {
+                        Ok(mid) => main_window(
+                            natives::Window::OpenReader(mid),
+                            &mut readers,
+                            &mut next_reader,
+                            &shared,
+                            target,
+                            &webview,
+                        ),
+                        Err(code) => {
+                            let _ = rfd::MessageDialog::new()
+                                .set_level(rfd::MessageLevel::Warning)
+                                .set_title("打开邮件文件")
+                                .set_description(user_message(code.as_str()))
+                                .show();
+                        }
+                    }
+                }
                 let script = format!("window.__hyEvent({},{})", Value::String(name), Value::String(payload));
                 let _ = webview.evaluate_script(&script);
             }
@@ -554,4 +580,14 @@ fn printed(main: &wry::WebView, readers: &[Reader], win: u64, kind: &str, ok: bo
     } else if let Some(r) = readers.iter().find(|r| r.key == win) {
         let _ = r.webview.evaluate_script(&script);
     }
+}
+
+/// 读入双击的 .eml（太大、读不了的给固定错误码），只读导入 → eml: 编号。
+fn open_eml_file(app: &App, path: &Path) -> Result<String, ErrorCode> {
+    let size = std::fs::metadata(path).map_err(|_| ErrorCode::EmlUnreadable)?.len();
+    if size > hy_mail::read::MAX_EML_BYTES as u64 {
+        return Err(ErrorCode::EmlTooLarge);
+    }
+    let raw = std::fs::read(path).map_err(|_| ErrorCode::EmlUnreadable)?;
+    app.account().and_then(|a| a.mail.import_eml(raw)).map_err(|e| e.code)
 }
