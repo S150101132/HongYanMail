@@ -175,3 +175,6 @@
 - 原系统：应用在「允许本机 AI 工具读取邮箱」打开时监听命名管道；mcp.key（DPAPI 保护的 JSON `{pipe, key}`）给转接程序；转接程序（`python -m coremail_desktop.mcp`）把 stdio 上一行一条的 JSON-RPC 转给应用。工具是问邮箱的只读四个（hy_ai::tools::mcp_specs）。错误只给固定码和固定文字。mcpStatus 返回 `{enabled, command, ...本次使用统计}`；setMcp(bool) 建/删 mcp.key。
 - Rust 版：新 crate hy-mcp（L2，依赖 hy-core、hy-vault）：`handle()`（纯 JSON-RPC，和原系统一致）、帧（4 字节长度 + JSON）、HMAC-SHA256 双向挑战认证（任意 Read+Write，可测）、Windows 命名管道服务端（CreateNamedPipeW，unsafe 单独一个文件登记 architecture.toml）；客户端用 std 打开 `\\.\pipe\…`。二进制 `hongyan-mcp`（转接程序）。hy-app 拿 Host 和 answer。
 - mcp.key 格式保持 `{pipe, key}`，原系统写的文件 Rust 版能直接用（换管道协议后旧的 Python 转接程序连不上，需要按设置里的新命令重新添加——设置里会给出 hongyan-mcp.exe 的命令）。
+- b208745 / 5048f82 B15 完成。和原系统的不同：管道上不再用 Python multiprocessing 的 pickle 协议，改成长度帧 + JSON + 双向 HMAC 挑战，所以原来用 `python -m coremail_desktop.mcp` 添加的 Claude Code 条目要按设置里的新命令（hongyan-mcp.exe）重新添加；mcp.key 格式不变。
+  - 测了：协议处理逐项对照原系统；真管道问答、错密钥被拒、关掉后连不上；转接程序 exe 端到端（真 DPAPI）；应用层开关、只读工具、使用次数、试隐藏。
+  - 未验证：没有在真机上用 Claude Code 实际连过（需要用户跑设置里给出的命令）。
