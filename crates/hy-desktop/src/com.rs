@@ -1,4 +1,4 @@
-//! 打印和导出 PDF 的两个 WebView2 调用（COM，必须 unsafe；登记在 architecture.toml [unsafe_code]）。
+//! 宿主里必须 unsafe 的 COM 调用：WebView2 打印、导出 PDF，线程进 WinRT 套间（登记在 architecture.toml [unsafe_code]）。
 #![allow(unsafe_code)]
 
 use std::path::Path;
@@ -27,4 +27,11 @@ pub fn print_to_pdf(core: &ICoreWebView2, path: &Path, done: Box<dyn FnOnce(bool
     core.cast::<ICoreWebView2_7>()
         .and_then(|v| unsafe { v.PrintToPdf(windows::core::PCWSTR(wide.as_ptr()), None, &handler) })
         .is_ok()
+}
+
+/// 这个线程进 COM 多线程套间（WinRT 调用之前；已经进过时什么也不做）。
+pub fn mta() {
+    // SAFETY: 只初始化本线程的套间；失败（已在别的套间）时后面的 WinRT 调用自己报错。
+    let _ =
+        unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
 }

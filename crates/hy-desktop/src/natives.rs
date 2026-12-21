@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
-pub const NATIVE: [&str; 31] = [
+pub const NATIVE: [&str; 33] = [
+    "previewPdfPage",
+    "closePreview",
     "copyImage",
     "replaceMisspelled",
     "printMessage",
@@ -247,6 +249,28 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         // 原系统自己画右键菜单，宿主发 spelling / imageMenu 事件，页面再回调这两个。WebView2 用自己的右键菜单
         // （带拼写建议和「复制图片」），不发那两个事件，页面也就不会调到它们。
         "copyImage" | "replaceMisspelled" => json!(true),
+        #[cfg(windows)]
+        "previewPdfPage" => {
+            let (mid, part) = (str_arg(params, "mid"), str_arg(params, "part"));
+            let number = |key: &str, default: i64| params.get(key).and_then(Value::as_i64).unwrap_or(default);
+            let data = || {
+                let a = app.account()?.mail.attachment(mid, part)?;
+                if hy_mail::attachments::preview_kind(&a.name, &a.data) != Some(hy_mail::attachments::PreviewKind::Pdf)
+                    || a.data.len() > hy_mail::attachments::PREVIEW_PDF_LIMIT
+                {
+                    return Err(AppError::new(ErrorCode::PreviewUnavailable));
+                }
+                Ok(a.data)
+            };
+            let p = crate::pdf::page(mid, part, data, number("page", 0), number("width", 900))?;
+            json!({"page": p.page, "pages": p.pages, "width": p.width, "height": p.height, "ratio": p.ratio,
+                   "data": format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&p.png))})
+        }
+        #[cfg(windows)]
+        "closePreview" => {
+            crate::pdf::close();
+            json!(true)
+        }
         "setTitleBar" | "allowRemoteImages" => json!(true), // 标题栏着色、远程图片拦截由页面自己的 CSP 管。
         "runtimeStatus" => json!({"sandboxed": true, "dataDir": app.data_dir.display().to_string()}),
         "startSync" => {

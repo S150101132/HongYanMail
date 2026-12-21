@@ -23,9 +23,11 @@ use wry::http::{Request, Response, StatusCode, header::CONTENT_TYPE};
 const APP_URL: &str = "https://hongyan.app/index.html";
 #[cfg(not(windows))]
 const APP_URL: &str = "hongyan://app/index.html";
+#[cfg(windows)]
+mod com;
 mod natives;
 #[cfg(windows)]
-mod print;
+mod pdf;
 
 const SHIM: &str = include_str!("qwebchannel.js");
 /// 只读、不排队的方法（原系统的 fast / reader 线程池）。
@@ -550,10 +552,10 @@ impl Printing {
         use wry::WebViewExtWindows;
         let core = self.webview.webview();
         match &self.pdf {
-            None => print::show_print_ui(&core),
+            None => com::show_print_ui(&core),
             Some(path) => {
                 let (proxy, key) = (proxy.clone(), self.key);
-                print::print_to_pdf(
+                com::print_to_pdf(
                     &core,
                     path,
                     Box::new(move |ok| {
