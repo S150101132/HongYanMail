@@ -178,3 +178,8 @@
 - b208745 / 5048f82 B15 完成。和原系统的不同：管道上不再用 Python multiprocessing 的 pickle 协议，改成长度帧 + JSON + 双向 HMAC 挑战，所以原来用 `python -m coremail_desktop.mcp` 添加的 Claude Code 条目要按设置里的新命令（hongyan-mcp.exe）重新添加；mcp.key 格式不变。
   - 测了：协议处理逐项对照原系统；真管道问答、错密钥被拒、关掉后连不上；转接程序 exe 端到端（真 DPAPI）；应用层开关、只读工具、使用次数、试隐藏。
   - 未验证：没有在真机上用 Claude Code 实际连过（需要用户跑设置里给出的命令）。
+
+## B16 中英双语（2026-12-21）
+
+- b5bda39 hy-core i18n（Lang、当前语言、from_locale、pick）；错误码宏每项必须写中英两句，196 条英文逐条对照中文写成；测试核对英文不含中文（两条带中文文件名的除外）。
+- 剩余规模已量过：web 约 2800 处中文、crates 非测试代码约 1100 处中文字面量（hy-ai 工具/提示词约 400、hy-app usage 约 140、hy-tasks 约 130……）。范围问用户（Q5），先不动界面。
