@@ -29,9 +29,17 @@ impl App {
     }
 }
 
-/// 同名文件内容相同时 exists；不同时换成「名字 (2).eml」…
-fn save(account: &Account, mid: &str, folder: &Path) -> Result<&'static str, String> {
-    let data = account.mail.raw(mid).map_err(|e| e.code.as_str().to_owned())?;
+impl App {
+    /// （文件名，原文）：服务器上存的原样，加密的仍是加密的。存档、复制邮件用。
+    pub fn export_eml(&self, mid: &str) -> hy_core::error::AppResult<(String, Vec<u8>)> {
+        let account = self.account()?;
+        let data = account.mail.raw(mid)?;
+        Ok((format!("{}.eml", stem(&account, mid)), data))
+    }
+}
+
+/// 存邮件时的文件名：主题去掉路径字符。
+fn stem(account: &Account, mid: &str) -> String {
     let subject = match account.mail.summary(mid) {
         Some(row) if !row.subject.is_empty() => row.subject,
         _ => account
@@ -41,7 +49,13 @@ fn save(account: &Account, mid: &str, folder: &Path) -> Result<&'static str, Str
             .and_then(|d| d.doc.headers.get("subject").map(|v| v.join(", ")))
             .unwrap_or_default(),
     };
-    let stem = hy_mail::compose::file_stem(&subject);
+    hy_mail::compose::file_stem(&subject)
+}
+
+/// 同名文件内容相同时 exists；不同时换成「名字 (2).eml」…
+fn save(account: &Account, mid: &str, folder: &Path) -> Result<&'static str, String> {
+    let data = account.mail.raw(mid).map_err(|e| e.code.as_str().to_owned())?;
+    let stem = stem(account, mid);
     let (mut target, mut n) = (folder.join(format!("{stem}.eml")), 1);
     while target.exists() {
         let same = std::fs::metadata(&target).is_ok_and(|m| m.len() == data.len() as u64)

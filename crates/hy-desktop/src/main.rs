@@ -318,6 +318,11 @@ fn main() -> wry::Result<()> {
                     window.set_title(&if n > 0 { format!("鸿雁 ({n})") } else { "鸿雁".to_owned() })
                 }
                 natives::Window::Close => *control_flow = ControlFlow::Exit,
+                natives::Window::Find(text, backward) => {
+                    // WebView2 没有查找接口：用页面的 window.find（区分大小写关、循环找）。
+                    let script = format!("window.find({},false,{backward},true)", Value::String(text));
+                    let _ = webview.evaluate_script(&script);
+                }
                 natives::Window::SyncNow => {
                     let _ = loop_serial.send(Job::Poll);
                 }

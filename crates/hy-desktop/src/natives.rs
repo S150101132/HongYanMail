@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// 已接入的宿主方法；其余返回 OPERATION_NOT_ALLOWED（见 TASKS 的宿主待办）。
-pub const NATIVE: [&str; 20] = [
+pub const NATIVE: [&str; 23] = [
+    "pickPst",
+    "copyMail",
+    "findText",
     "setTitleBar",
     "runtimeStatus",
     "startSync",
@@ -74,6 +77,8 @@ pub const ALL_NATIVE: [&str; 33] = [
 pub enum Window {
     Unread(i64),
     Close,
+    /// 在页面里查找文字（向后找时 true）。
+    Find(String, bool),
     Sync(u64),
     SyncNow,
 }
@@ -174,6 +179,43 @@ fn save_text(app: &App, title: &str, name: &str, text: &str, failed: ErrorCode) 
     std::fs::write(&target, text).map_err(|_| AppError::new(failed))?;
     saved(&target);
     Ok(json!(true))
+}
+
+/// 上次复制的邮件放在哪里（剪贴板里只有文件名，粘贴前文件得在）：先清掉上次的；系统临时文件夹写不进时放数据目录。
+fn copy_dir(app: &App) -> PathBuf {
+    let temp = std::env::temp_dir().join("Hongyan-copy");
+    let folder = if writable(&temp) { temp } else { app.data_dir.join("复制的邮件") };
+    let _ = std::fs::remove_dir_all(&folder);
+    folder
+}
+
+/// Ctrl+C 复制邮件：每封存成 .eml 放到剪贴板（文件列表，资源管理器、聊天和邮件程序都能粘贴）。加密邮件复制加密的原文。
+fn copy_mail(app: &App, mids: Option<&Value>) -> AppResult<usize> {
+    let list = mids.and_then(Value::as_array).cloned().unwrap_or_default();
+    let mids: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
+    if mids.is_empty() || mids.len() > 200 || mids.len() != list.len() {
+        return Err(ErrorCode::InvalidMailAction.into());
+    }
+    let folder = copy_dir(app);
+    let failed = || AppError::new(ErrorCode::CopyFailed);
+    std::fs::create_dir_all(&folder).map_err(|_| failed())?;
+    let (mut paths, mut used) = (Vec::new(), Vec::<String>::new());
+    for mid in mids {
+        let (mut name, data) = app.export_eml(mid)?;
+        let stem = name.trim_end_matches(".eml").to_owned();
+        let mut n = 1;
+        while used.contains(&name.to_lowercase()) {
+            n += 1;
+            name = format!("{stem} ({n}).eml");
+        }
+        used.push(name.to_lowercase());
+        let target = folder.join(&name);
+        std::fs::write(&target, data).map_err(|_| failed())?;
+        paths.push(target.display().to_string());
+    }
+    let _open = clipboard_win::Clipboard::new_attempts(10).map_err(|_| failed())?;
+    clipboard_win::raw::set_file_list_with(&paths, clipboard_win::options::DoClear).map_err(|_| failed())?;
+    Ok(paths.len())
 }
 
 /// 一个宿主方法。`window` 把窗口上的事交回事件循环线程。
@@ -337,6 +379,19 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                 count += 1;
             }
             json!(count)
+        }
+        "pickPst" => {
+            let picked = rfd::FileDialog::new()
+                .set_title("选择 Outlook 数据文件")
+                .add_filter("Outlook 数据文件", &["pst"])
+                .pick_file();
+            json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
+        }
+        "copyMail" => json!(copy_mail(app, params.get("mids"))?),
+        "findText" => {
+            let text: String = str_arg(params, "text").chars().take(200).collect();
+            window(Window::Find(text, bool_arg(params, "backward")));
+            json!(true)
         }
         "copyText" => {
             let Some(text) = params.get("text").and_then(Value::as_str) else {

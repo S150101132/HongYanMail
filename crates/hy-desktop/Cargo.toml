@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.23"
 arboard = { version = "3.7.0", default-features = false }
+clipboard-win = "5.5.0"
 hy-app = { version = "0.1.0", path = "../hy-app" }
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-mail = { version = "0.1.0", path = "../hy-mail" }
