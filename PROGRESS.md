@@ -138,3 +138,11 @@
 - ea00c43 本地存档接入应用：hy-mail 加 LocalSource（arc: 原文和列表行由存档给）；设置、扫描与 archiveProgress、列表、搜索、只读打开。.pst 暂用 NoPst（ARCHIVE_UNSUPPORTED），待用户确认是否在用。
 - 9e57c4d 「关于我」初版：hy-ai profile（参考资料 UTF-8/GB18030、材料、截断回答）；aboutPrepare / aboutDraft。
 - 下一步：askMailbox / cancelAsk 与 9 个 assistant* 方法。需要先把 ai/tools.py（约 950 行：search/read/contact、任务、计划卡片、起草、关联、邮件操作、记住、资料）移植成 hy-app 的 Tools 实现，工具说明原样生成到 hy-ai/src/prompts。
+
+## Outlook .pst（2026-12-21）
+
+- a8368e8 hy-archive pst.rs（outlook-pst 1.2）。用户给的真实 backup.pst（4.55 GB，只读）上对照原系统，只比数量和哈希：
+  - 遍历：3171 项、3022 封邮件、697 封加密；身份、核对值、位置三项摘要与原版完全一致（Rust 2 秒，原版 15 秒）。先按内容表里的类别跳过非邮件，113 个约会/联系人不再报错。
+  - 目录行逐字段（3022 封）：附件名改用原版同样的叶子遍历后只剩 3 封不同。剩下的差异大多是原版自己的解码瑕疵：签名邮件的长名字和主题在原版里多出或丢了空格（Python email 折行编码词）；10 封原版（libpff）读不出收件人而 Rust 能读出；正文 19 封、摘要 13 封细小差别（HTML 转文字）。1 封 String8 主题解码不同，未查。
+  - 端到端：目录扫描 3021 行（同 Message-ID 去重，与原版同）、第二次跳过；按位置重新打开 303 封全部成功。整扫 60 秒。
+- 测试 pst_shape / pst_rows / pst_catalog 都是 ignored，HY_PST 环境变量指向 .pst 才跑；对照数据在 target/pst（git 忽略）。
