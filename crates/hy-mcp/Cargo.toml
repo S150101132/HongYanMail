@@ -1,0 +1,22 @@
+[package]
+name = "hy-mcp"
+description = "本机只读 MCP：JSON-RPC 处理、应用与转接程序之间的命名管道（帧、双向密钥认证）、转接程序 hongyan-mcp。不读邮箱，工具由应用层给。"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "0.4"
+hmac = "0.13"
+hy-core = { version = "0.1.0", path = "../hy-core" }
+hy-vault = { version = "0.1.0", path = "../hy-vault" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
+
+[lints]
+workspace = true

@@ -1607,6 +1607,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hy-mcp"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hmac",
+ "hy-core",
+ "hy-vault",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows",
+]
+
+[[package]]
 name = "hy-memory"
 version = "0.1.0"
 dependencies = [
