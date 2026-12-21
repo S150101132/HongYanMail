@@ -155,3 +155,11 @@
 - 7ec910e 发后跟进：服务器收下回复/转发后结果带 after（要我做卡片标已回复、提示可关的任务、助理起草的信提议一条进展）。原系统有，Rust 版之前漏了：它不是界面方法，methods.rs 查不到。已加进任务池：扫一遍这类顺带触发的行为。
 - 未验证：真实 AI 的多轮工具调用（测试用假回答，覆盖计划、邮件操作与撤销、记住、关联、回复卡片）；起草的写信窗口和流式正文（假服务器不支持回复准备）；真实发送后的 after。
 - d284e85 扫原 backend 的 154 个内部方法，找由别的方法顺带触发的行为。补了两处：openMessage 打开时自动存档（文件夹右键设置的 .eml，原文、加密的仍加密）；试隐藏共享邮箱后 sharedMailboxes 返回空、poll 不再刷新。新检查 hidden_checks.txt：原系统后端每个试隐藏检查 hy-app 都要有（ask.mcp 随 B15）。其余内部方法（理解新邮件的资料/关于我提议、发送的离线排队、证书自动解锁、预取）都已对上。
+
+## 宿主方法（2026-12-21）
+
+- e1a45e3 pickPst；copyMail（每封原文存 .eml，文件列表放进剪贴板，clipboard-win）；findText（WebView2 没有查找接口，用 window.find）。hy-app 加 export_eml。
+- 3b99718 读信窗口：openReader / openAttachedMail / closeReaders / notifyMain。每个窗口的调用带窗口号，回复、关闭、查找回到发起的窗口；读信窗口只能把 mailChanged / authRequired / afterSend 转给主窗口。hy-mail 加 import_eml（内存里最近 16 个、eml: 编号）和 open_attached_mail；之前 Rust 版完全没有 .eml 只读打开。
+- 剩 6 个：printMessage、exportPdf、previewPdfPage、closePreview、copyImage、replaceMisspelled；还有双击 .eml 从命令行打开（及第二次启动转交）。
+  打印的做法：hy-app 移植 print_html；宿主建不显示的窗口装打印文档，载入后用 webview2-com 的 ICoreWebView2_7::PrintToPdf（导出 PDF）和 ICoreWebView2_16::ShowPrintUI（系统打印对话框），结果发 printed 事件给发起的窗口。PDF 页预览要渲染 PDF（原系统用 QtPdf/PDFium），可用 Windows.Data.Pdf。
+- 未验证：读信窗口、复制邮件、查找都没在真机界面上点过（只编译和后端测试）。
