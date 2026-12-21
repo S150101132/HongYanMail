@@ -17,7 +17,7 @@
 | B11 | hy-mail | 写信/发送/发件箱/草稿 | ✓ |
 | B12 | hy-llm + hy-ai + hy-memory | AI 用例（客户端、总结、会话总结、写信辅助、理解卡片与规则、周报、发送前检查、公司识别、AI 表格、问鸿雁循环）与工作记忆（关于我、工作事实、资料库、加密库）✓；归应用层：问鸿雁工具实现（原 tools.py）、会话上下文与纠正记录（原 harness）、关于我起草流程、演示 AI | ✓ |
 | B13 | hy-tasks | 任务中心全部移植：规则、加密任务库、工作簿、文件夹导入导出、关系、演进图、助手操作与邮件操作默认值、center 全部操作与视图、周报材料；AI 部分在 hy-ai（story 标题、planner 任务助手、week_report 周报），请求与原系统逐字相同 | ✓ |
-| B14 | hy-app + hy-desktop | bridge 分派 + 宿主，原 web UI 跑起来（进度：tests/pending_methods.txt，216 个界面方法只剩 MCP 2 个（B15）；问鸿雁与助理卡片、Outlook .pst、发后跟进已完成；剩宿主方法 4 个：PDF 页预览、关预览、复制图片、拼写替换；双击 .eml 打开） | ✱ |
+| B14 | hy-app + hy-desktop | bridge 分派 + 宿主，原 web UI 跑起来（进度：tests/pending_methods.txt，216 个界面方法只剩 MCP 2 个（B15）；问鸿雁与助理卡片、Outlook .pst、发后跟进已完成；剩宿主方法 4 个：PDF 页预览、关预览、复制图片、拼写替换；单实例转交 .eml） | ✱ |
 | B15 | hy-mcp | 本机只读 MCP | ○ |
 | B16 | 全部 | 中英双语（ADR-0006）：错误码与提示补英文、下层中文字面量改代码、界面字典、语言设置、xtask 检查 | ○ |
 

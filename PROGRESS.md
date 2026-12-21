@@ -166,3 +166,4 @@
 - c13fd1f 打印和导出 PDF：hy-mail print_html（与原系统同样的独立文档）；宿主用不显示的窗口载入，WebView2 系统打印对话框 / PrintToPdf，printed 事件回发起的窗口。两个 COM 调用在 hy-desktop/src/print.rs，登记进 architecture.toml [unsafe_code]（ADR-0004 那句已改）。有意不同：系统打印对话框打完不回报，成功不再提示「已发送到打印机」。
   - 剩 4 个宿主方法：previewPdfPage、closePreview（PDF 渲染，可用 Windows.Data.Pdf）、copyImage、replaceMisspelled；双击 .eml 从命令行打开。
   - 未验证：打印和导出 PDF 没在真机上点过；不显示的窗口里 PrintToPdf 能否出页面要实测。
+- a1b6f33 双击 .eml：命令行参数是 .eml 时，第一次收信成功后只读导入并弹出读信窗口。还没做：第二次启动时转交给已开着的鸿雁（单实例），以及安装包里的 .eml 文件关联。
