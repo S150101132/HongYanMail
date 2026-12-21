@@ -104,7 +104,7 @@ function tbUndoPaste(id, raw) {
 // Put tables back as they were, if their content is still the same. -> false when not.
 function tbRestore(tables, before) {
   if (tables.length !== before.length || tables.some((t, i) => tbFingerprint(t) !== tbFingerprint(before[i]))) {
-    toast('表格内容已经改动，不能撤销排版：可在右键菜单「清除我的调整」或换样式', { error: true });
+    toast(T('表格内容已经改动，不能撤销排版：可在右键菜单「清除我的调整」或换样式'), { error: true });
     return false;
   }
   tables.forEach((t, i) => (t.parentElement.matches('div[data-hy-scroll]') ? t.parentElement : t).replaceWith(before[i]));
@@ -132,10 +132,10 @@ function tbSet(table, kind, target, value) {
   TB_MANUAL[kind](table, target, value);
   tbFormat(table);
   if (typeof C !== 'undefined') C.dirty = true;
-  if (kind === 'theme' && value) tbLearn(table, 'theme', value, `「${TB_THEMES[value].label}」样式`);
-  if (kind === 'headAlign') tbLearn(table, 'headAlign', value, value === 'center' ? '表头居中' : value === 'left' ? '表头靠左' : '表头随列对齐');
-  if (kind === 'keepColors') tbLearn(table, 'keepColors', value, value ? '保留原表颜色' : '去掉原表颜色');
-  if (kind === 'align' && value && before && ['date', 'datetime'].includes(before.type)) tbLearn(table, 'dateAlign', value, value === 'center' ? '日期居中' : value === 'right' ? '日期靠右' : '日期靠左');
+  if (kind === 'theme' && value) tbLearn(table, 'theme', value, T`「${TB_THEMES[value].label}」样式`);
+  if (kind === 'headAlign') tbLearn(table, 'headAlign', value, value === 'center' ? T('表头居中') : value === 'left' ? T('表头靠左') : T('表头随列对齐'));
+  if (kind === 'keepColors') tbLearn(table, 'keepColors', value, value ? T('保留原表颜色') : T('去掉原表颜色'));
+  if (kind === 'align' && value && before && ['date', 'datetime'].includes(before.type)) tbLearn(table, 'dateAlign', value, value === 'center' ? T('日期居中') : value === 'right' ? T('日期靠右') : T('日期靠左'));
 }
 function tbClearManual(table) {
   table.querySelectorAll('[data-hy-al],[data-hy-w],[data-hy-wpx],[data-hy-fill]').forEach((x) => { delete x.dataset.hyAl; delete x.dataset.hyW; delete x.dataset.hyWpx; delete x.dataset.hyFill; });
@@ -155,10 +155,10 @@ function tbLearn(table, key, value, label) {
   seen.tables.add(table.dataset.hyId);
   if (seen.tables.size < 2 || seen.offered) return;
   seen.offered = true;
-  toast(`以后粘贴的表格都用${label}？`, { ms: 10000, action: { label: '好', run: () => tbSavePrefs({ [key]: value }) } });
+  toast(T`以后粘贴的表格都用${label}？`, { ms: 10000, action: { label: T('好'), run: () => tbSavePrefs({ [key]: value }) } });
 }
 async function tbSavePrefs(values) {
-  try { S.prefs = await api('setPrefs', { values: { tables: { ...tbPrefs(), ...values } } }); toast('已记住，可在「设置 → 写信 → 表格」中修改'); } catch (err) { fail(err); }
+  try { S.prefs = await api('setPrefs', { values: { tables: { ...tbPrefs(), ...values } } }); toast(T('已记住，可在「设置 → 写信 → 表格」中修改')); } catch (err) { fail(err); }
 }
 
 // After editing: a table the caret leaves is laid out again if its text changed (not while typing).

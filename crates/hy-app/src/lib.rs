@@ -13,6 +13,7 @@ mod autosave;
 pub mod certificates;
 mod compose;
 mod facts;
+mod lang;
 mod mcp;
 mod memory;
 mod notes;
@@ -298,7 +299,7 @@ impl App {
     /// 按领域分派其余方法；哪个领域都不认识就拒绝。
     fn domain_call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         type Domain = fn(&App, &str, &Map<String, Value>) -> AppResult<Option<Value>>;
-        const DOMAINS: [Domain; 19] = [
+        const DOMAINS: [Domain; 20] = [
             App::mail_action,
             App::compose_action,
             App::people_action,
@@ -318,6 +319,7 @@ impl App {
             App::about_draft_action,
             App::ask_action,
             App::mcp_action,
+            App::lang_action,
         ];
         for domain in DOMAINS {
             if let Some(value) = domain(self, method, params)? {

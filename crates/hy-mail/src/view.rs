@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hy_core::consent::EncryptionState;
 use hy_core::error::AppResult;
+use hy_core::i18n::pick;
 use hy_core::mail_time;
 use hy_core::model::FolderRole;
 use hy_mime::icalendar::Invitation;
@@ -295,22 +296,29 @@ impl Mail {
                 .iter()
                 .map(|p| if p.name.is_empty() { p.email.clone() } else { format!("{} <{}>", p.name, p.email) })
                 .collect::<Vec<_>>()
-                .join("、")
+                .join(pick("、", ", "))
         };
         let mut rows: Vec<(&str, String)> = [
-            ("发件人", names(&view.from)),
-            ("收件人", names(&view.to)),
-            ("抄送", names(&view.cc)),
-            ("时间", view.date.clone()),
+            (pick("发件人", "From"), names(&view.from)),
+            (pick("收件人", "To"), names(&view.to)),
+            (pick("抄送", "Cc"), names(&view.cc)),
+            (pick("时间", "Date"), view.date.clone()),
         ]
         .into_iter()
         .filter(|(_, v)| !v.is_empty())
         .collect();
         if !view.attachments.is_empty() {
-            rows.push(("附件", view.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join("、")));
+            rows.push((
+                pick("附件", "Attachments"),
+                view.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(pick("、", ", ")),
+            ));
         }
         let body = if view.encryption == EncryptionState::Locked {
-            "<p>（加密邮件：解锁个人证书后才能打印正文）</p>".to_owned()
+            pick(
+                "<p>（加密邮件：解锁个人证书后才能打印正文）</p>",
+                "<p>(Encrypted message: unlock your certificate to print its text)</p>",
+            )
+            .to_owned()
         } else {
             view.html
                 .clone()
@@ -321,7 +329,8 @@ impl Mail {
             if remote_images { " https: http:" } else { "" }
         );
         let head: String = rows.iter().map(|(l, v)| format!("<tr><td>{l}</td><td>{}</td></tr>", escape(v))).collect();
-        let title = if view.subject.is_empty() { "（无主题）" } else { view.subject.as_str() };
+        let title =
+            if view.subject.is_empty() { pick("（无主题）", "(No subject)") } else { view.subject.as_str() };
         Ok(format!(
             "<!doctype html><html><head><meta charset=\"utf-8\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"><title>{}</title>\

@@ -28,9 +28,9 @@ impl Lang {
         Lang::ALL.into_iter().find(|l| l.code() == code)
     }
 
-    /// Windows 界面语言（如 "zh-CN"、"en-US"）→ 首次启动的语言：中文系统用中文，其他用英文。
-    pub fn from_locale(locale: &str) -> Self {
-        if locale.to_ascii_lowercase().starts_with("zh") { Lang::Zh } else { Lang::En }
+    /// Windows 界面语言（LANGID，低 10 位是主语言，4 = 中文）→ 首次启动的语言：中文系统用中文，其他用英文。
+    pub fn from_langid(id: u16) -> Self {
+        if id & 0x3ff == 4 { Lang::Zh } else { Lang::En }
     }
 }
 
@@ -56,13 +56,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codes_and_locales() {
+    fn codes_and_langids() {
         assert_eq!(Lang::parse("en"), Some(Lang::En));
         assert_eq!(Lang::parse("fr"), None);
-        assert_eq!(
-            (Lang::from_locale("zh-CN"), Lang::from_locale("zh-Hant-TW"), Lang::from_locale("ar-SA")),
-            (Lang::Zh, Lang::Zh, Lang::En)
-        );
+        assert_eq!([0x0804, 0x0404, 0x0409, 0x0401].map(Lang::from_langid), [Lang::Zh, Lang::Zh, Lang::En, Lang::En]);
         assert_eq!(serde_json::to_string(&Lang::En).ok().as_deref(), Some("\"en\""));
     }
 }

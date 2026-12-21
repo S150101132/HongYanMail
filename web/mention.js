@@ -100,7 +100,7 @@ function insertMention(p) {
   if (!allRecipients().some((a) => a.toLowerCase() === lower)) {
     const box = $('.chips[data-field="to"]');
     addChip(box, $('input', box), { name: p.name || '', email: p.email });
-    toast(`已把 ${name} 加入主送`);
+    toast(T`已把 ${name} 加入主送`);
   }
   C.dirty = true;
 }
@@ -115,9 +115,9 @@ async function checkRemovedMentions() {
   for (const person of gone) {
     if (!chipsOf(person.email).length) continue;
     const draft = C.draft;
-    toast(`正文中已没有 @${person.name}，要同时移出收件人吗？`, { action: { label: '移出', run: () => {
+    toast(T`正文中已没有 @${person.name}，要同时移出收件人吗？`, { action: { label: T('移出'), run: () => {
       if (C.draft !== draft || $('#composer').classList.contains('hidden') || [...mentionsIn().values()].some((v) => v.email === person.email)) return;
-      chipsOf(person.email).forEach((c) => c.remove()); C.dirty = true; renderEncrypt(); toast(`已从收件人中移除 ${person.name}`);
+      chipsOf(person.email).forEach((c) => c.remove()); C.dirty = true; renderEncrypt(); toast(T`已从收件人中移除 ${person.name}`);
     } } });
   }
 }

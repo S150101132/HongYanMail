@@ -22,16 +22,16 @@ const MG = {
   // ------------------------------------------------------------ folders
   folderDialog(title, value, okText, submit) {
     return promptDialog({ title, okText,
-      body: `<label class="field-label" for="mg-fname">文件夹名称${reqMark()}</label>
-        <input type="text" id="mg-fname" maxlength="40" spellcheck="false" placeholder="文件夹名称（必填）" value="${esc(value || '')}">
-        <p class="muted small mg-hint">最长 12 个汉字或 24 个字母，不能包含 % ' " \\ / : * ? &lt; &gt; | = , ^</p>`,
+      body: `<label class="field-label" for="mg-fname">${T`文件夹名称${reqMark()}`}</label>
+        <input type="text" id="mg-fname" maxlength="40" spellcheck="false" placeholder="${T('文件夹名称（必填）')}" value="${esc(value || '')}">
+        <p class="muted small mg-hint">${T('最长 12 个汉字或 24 个字母，不能包含 % \' " \\ / : * ? &lt; &gt; | = , ^')}</p>`,
       collect: () => $('#mg-fname').value.trim(),
       submit: async (name) => {
-        if (!name) throw { message: '请填写文件夹名称（必填）。', field: '#mg-fname' };
+        if (!name) throw { message: T('请填写文件夹名称（必填）。'), field: '#mg-fname' };
         let width = 0;
         for (const ch of name) width += ch.charCodeAt(0) < 128 ? 1 : 2;
         if (width > 24 || /[%"'\\/:*?<>|=,^]/.test(name)) {
-          throw { message: '文件夹名称最长 12 个汉字或 24 个字母，且不能包含 % \' " \\ / : * ? < > | = , ^ 等字符。', field: '#mg-fname' };
+          throw { message: T('文件夹名称最长 12 个汉字或 24 个字母，且不能包含 % \' " \\ / : * ? < > | = , ^ 等字符。'), field: '#mg-fname' };
         }
         return submit(name);
       } });
@@ -42,42 +42,42 @@ const MG = {
   },
   createFolder(parent) {
     const p = parent ? folderById(parent) : null;
-    return this.nameLoop(p ? `在「${p.name}」下新建文件夹` : '新建文件夹', '', '创建', async (name) => {
-      applyFolders(await api('createFolder', { name, parent: p ? p.id : null })); toast(`已创建文件夹「${name}」`);
+    return this.nameLoop(p ? T`在「${p.name}」下新建文件夹` : T('新建文件夹'), '', T('创建'), async (name) => {
+      applyFolders(await api('createFolder', { name, parent: p ? p.id : null })); toast(T`已创建文件夹「${name}」`);
     });
   },
   renameFolder(f) {
-    return this.nameLoop(`重命名文件夹「${f.name}」`, f.name, '保存', async (name) => {
-      applyFolders(await api('renameFolder', { folder_id: f.id, name })); toast('文件夹已重命名');
+    return this.nameLoop(T`重命名文件夹「${f.name}」`, f.name, T('保存'), async (name) => {
+      applyFolders(await api('renameFolder', { folder_id: f.id, name })); toast(T('文件夹已重命名'));
     });
   },
   // Mail still in the folder is never deleted with it: it goes to 已删除 (recoverable) or
   // 收件箱 first, or the folder is kept.
   async deleteFolder(f) {
-    if (S.folders.some((x) => x.parent === f.id)) { toast(`「${f.name}」下还有子文件夹，请先删除子文件夹。`, { error: true }); return; }
-    const n = f.total || 0, names = { trash: '已删除', inbox: '收件箱' };
+    if (S.folders.some((x) => x.parent === f.id)) { toast(T`「${f.name}」下还有子文件夹，请先删除子文件夹。`, { error: true }); return; }
+    const n = f.total || 0, names = { trash: T('已删除'), inbox: T('收件箱') };
     let mail = 'trash';
     if (n) {
-      mail = await promptDialog({ title: `删除文件夹「${f.name}」`, okText: '删除文件夹',
-        text: `这个文件夹里还有 ${n} 封邮件。删除文件夹时，这些邮件怎么处理？`,
-        body: `<label class="mg-choice"><input type="radio" name="mg-mail" value="trash" checked><span>删除文件夹及其中的 ${n} 封邮件<small class="muted">邮件移到「已删除」，仍可以在那里找回，不会彻底删除</small></span></label>
-          <label class="mg-choice"><input type="radio" name="mg-mail" value="inbox"><span>删除文件夹，把 ${n} 封邮件移到「收件箱」</span></label>
-          <label class="mg-choice"><input type="radio" name="mg-mail" value="keep"><span>保留文件夹和邮件，不删除</span></label>`,
+      mail = await promptDialog({ title: T`删除文件夹「${f.name}」`, okText: T('删除文件夹'),
+        text: T`这个文件夹里还有 ${n} 封邮件。删除文件夹时，这些邮件怎么处理？`,
+        body: `<label class="mg-choice"><input type="radio" name="mg-mail" value="trash" checked><span>${T`删除文件夹及其中的 ${n} 封邮件`}<small class="muted">${T('邮件移到「已删除」，仍可以在那里找回，不会彻底删除')}</small></span></label>
+          <label class="mg-choice"><input type="radio" name="mg-mail" value="inbox"><span>${T`删除文件夹，把 ${n} 封邮件移到「收件箱」`}</span></label>
+          <label class="mg-choice"><input type="radio" name="mg-mail" value="keep"><span>${T('保留文件夹和邮件，不删除')}</span></label>`,
         collect: () => $('input[name="mg-mail"]:checked').value });
       if (!names[mail]) return;
-      toast(`正在把 ${n} 封邮件移到「${names[mail]}」…`);
-    } else if (!(await confirmDialog(`删除文件夹「${f.name}」？`, '这个文件夹是空的，删除不会影响任何邮件。', '删除', true))) return;
+      toast(T`正在把 ${n} 封邮件移到「${names[mail]}」…`);
+    } else if (!(await confirmDialog(T`删除文件夹「${f.name}」？`, T('这个文件夹是空的，删除不会影响任何邮件。'), T('删除'), true))) return;
     try {
       const res = await api('deleteFolder', { folder_id: f.id, mail });
       const here = S.folderId === f.id && !S.local;
       applyFolders(res);
-      toast(res.moved ? `已删除文件夹「${f.name}」，${res.moved} 封邮件已移到「${names[mail]}」` : `已删除文件夹「${f.name}」`);
+      toast(res.moved ? T`已删除文件夹「${f.name}」，${res.moved} 封邮件已移到「${names[mail]}」` : T`已删除文件夹「${f.name}」`);
       if (here) selectFolder((S.folders.find((x) => x.role === 'inbox') || S.folders[0]).id);
     } catch (err) { fail(err); this.refresh(); }
   },
   async markAllRead(fid) {
     const f = folderById(fid); if (!f) return;
-    if (!f.unread) { toast(`「${f.name}」中没有未读邮件`); return; }
+    if (!f.unread) { toast(T`「${f.name}」中没有未读邮件`); return; }
     try {
       const res = await api('markAllRead', { folder_id: f.id });
       applyFolders(res);
@@ -85,12 +85,12 @@ const MG = {
       if (S.message && S.message.fid === f.id) S.message.flags.read = true;
       renderList();
       const ids = res.ids || [];
-      toast(`已将「${f.name}」中的 ${res.done} 封邮件标为已读` + (res.failed ? `，${res.failed} 封未完成，请稍后重试` : ''), { error: !!res.failed,
-        action: ids.length ? { label: '撤销', run: async () => {
+      toast(T`已将「${f.name}」中的 ${res.done} 封邮件标为已读` + (res.failed ? T`，${res.failed} 封未完成，请稍后重试` : ''), { error: !!res.failed,
+        action: ids.length ? { label: T('撤销'), run: async () => {
           try {
             const back = new Set();
             for (let i = 0; i < ids.length; i += 100) { const r = await api('setFlags', { mid: ids.slice(i, i + 100), read: false }); r.done.forEach((x) => back.add(x)); applyFolders(r); }
-            S.rows.forEach((r) => back.has(r.id) && (r.flags.read = false)); if (!S.local || S.local === 'scheduled') renderList(); toast(back.size < ids.length ? `已撤销 ${back.size} 封，其余未完成` : '已撤销');
+            S.rows.forEach((r) => back.has(r.id) && (r.flags.read = false)); if (!S.local || S.local === 'scheduled') renderList(); toast(back.size < ids.length ? T`已撤销 ${back.size} 封，其余未完成` : T('已撤销'));
           } catch (err) { fail(err); }
         } } : null });
     } catch (err) { fail(err); }
@@ -102,41 +102,41 @@ const MG = {
   },
   folderItems(f) {
     const box = f.mailbox ? boxById(f.mailbox) : null, user = !box && !f.system && !f.role, items = [];
-    if (user && (f.depth || 0) + 2 <= 5) items.push({ label: '新建子文件夹', icon: 'folderplus', run: () => this.createFolder(f.id) });
-    if (user) items.push({ label: '重命名', icon: 'pen', run: () => this.renameFolder(f) }, { label: '删除文件夹…', icon: 'trash', run: () => this.deleteFolder(f) });
+    if (user && (f.depth || 0) + 2 <= 5) items.push({ label: T('新建子文件夹'), icon: 'folderplus', run: () => this.createFolder(f.id) });
+    if (user) items.push({ label: T('重命名'), icon: 'pen', run: () => this.renameFolder(f) }, { label: T('删除文件夹…'), icon: 'trash', run: () => this.deleteFolder(f) });
     if (items.length) items.push('-');
-    if ((!box || box.rw) && f.role !== 'sent' && f.role !== 'drafts') items.push({ label: '全部标为已读', icon: 'checkall', run: () => this.markAllRead(f.id) });
-    if (!box && (f.role === 'trash' || f.role === 'spam')) items.push({ label: `清空「${f.name}」…`, icon: 'purge', run: () => this.emptyFolder(f) });
-    items.push({ label: '刷新', icon: 'refresh', run: () => this.refresh(f.id) });
+    if ((!box || box.rw) && f.role !== 'sent' && f.role !== 'drafts') items.push({ label: T('全部标为已读'), icon: 'checkall', run: () => this.markAllRead(f.id) });
+    if (!box && (f.role === 'trash' || f.role === 'spam')) items.push({ label: T`清空「${f.name}」…`, icon: 'purge', run: () => this.emptyFolder(f) });
+    items.push({ label: T('刷新'), icon: 'refresh', run: () => this.refresh(f.id) });
     if (!box) items.push(this.autoSaveItem(f));
-    if (!box) items.push('-', { label: '新建文件夹', icon: 'folderplus', run: () => this.createFolder(null) });
+    if (!box) items.push('-', { label: T('新建文件夹'), icon: 'folderplus', run: () => this.createFolder(null) });
     return items;
   },
   // W10: mail opened in this folder is saved as .eml into a local folder (once; same file is skipped).
   autoSaveItem(f) {
     const map = { ...(S.prefs.autoSave || {}) }, path = map[f.id];
     const save = async () => { try { S.prefs = await api('setPrefs', { values: { autoSave: map } }); } catch (err) { fail(err); return false; } return true; };
-    if (path) return { label: `停止自动存档（${path.split(/[\\/]/).pop()}）`, icon: 'download', run: async () => { delete map[f.id]; if (await save()) toast(`「${f.name}」不再自动存档`); } };
-    return { label: '打开时自动存档到…', icon: 'download', run: async () => {
-      const dir = await api('pickFolder', { title: `「${f.name}」的邮件打开时存到` }).catch(fail); if (!dir) return;
-      map[f.id] = dir; if (await save()) toast(`「${f.name}」的邮件打开时会存为 .eml 到 ${dir}`);
+    if (path) return { label: T`停止自动存档（${path.split(/[\\/]/).pop()}）`, icon: 'download', run: async () => { delete map[f.id]; if (await save()) toast(T`「${f.name}」不再自动存档`); } };
+    return { label: T('打开时自动存档到…'), icon: 'download', run: async () => {
+      const dir = await api('pickFolder', { title: T`「${f.name}」的邮件打开时存到` }).catch(fail); if (!dir) return;
+      map[f.id] = dir; if (await save()) toast(T`「${f.name}」的邮件打开时会存为 .eml 到 ${dir}`);
     } };
   },
 
   // ------------------------------------------------------------ permanent deletion
   // Two dialogs, each naming the count and that it cannot be undone.
   async confirmTwice(title, text, finalText) {
-    if (!(await confirmDialog(title, `${text}此操作无法撤销，删除后无法找回。`, '继续'))) return false;
-    return !!(await confirmDialog('再次确认：永久删除', `${text}确定要永久删除吗？`, finalText, true));
+    if (!(await confirmDialog(title, T`${text}此操作无法撤销，删除后无法找回。`, T('继续')))) return false;
+    return !!(await confirmDialog(T('再次确认：永久删除'), T`${text}确定要永久删除吗？`, finalText, true));
   },
   async purge(ids, after) {
     const n = ids.length;
-    if (!(await this.confirmTwice(`彻底删除 ${n} 封邮件？`, `${n} 封邮件将从服务器上永久删除，不会再出现在「已删除」中。`, `彻底删除 ${n} 封`))) return false;
+    if (!(await this.confirmTwice(T`彻底删除 ${n} 封邮件？`, T`${n} 封邮件将从服务器上永久删除，不会再出现在「已删除」中。`, T`彻底删除 ${n} 封`))) return false;
     try {
       const res = await api('purge', { ids });
       applyFolders(res);
       if (after) after(res); else { removeRows(res.done); S.multi.clear(); renderSelection(); }
-      toast(`已彻底删除 ${res.done.length} 封邮件` + (res.failed.length ? `，${res.failed.length} 封未完成` : ''), { error: !!res.failed.length });
+      toast(T`已彻底删除 ${res.done.length} 封邮件` + (res.failed.length ? T`，${res.failed.length} 封未完成` : ''), { error: !!res.failed.length });
       return true;
     } catch (err) { fail(err); return false; }
   },
@@ -148,23 +148,23 @@ const MG = {
   },
   async emptyFolder(f) {
     const n = f.total || 0;
-    if (!n) { toast(`「${f.name}」已经是空的`); return; }
-    if (!(await this.confirmTwice(`清空「${f.name}」？`, `「${f.name}」中的全部 ${n} 封邮件将从服务器上永久删除。`, `清空 ${n} 封邮件`))) return;
+    if (!n) { toast(T`「${f.name}」已经是空的`); return; }
+    if (!(await this.confirmTwice(T`清空「${f.name}」？`, T`「${f.name}」中的全部 ${n} 封邮件将从服务器上永久删除。`, T`清空 ${n} 封邮件`))) return;
     try {
       const res = await api('emptyFolder', { folder_id: f.id });
       applyFolders(res);
       if (S.folderId === f.id && !S.local && !S.search) { S.rows = []; S.total = 0; S.selected = null; S.message = null; S.multi.clear(); renderList(); renderSelection(); }
-      toast(`已清空「${f.name}」，永久删除了 ${res.removed} 封邮件`);
+      toast(T`已清空「${f.name}」，永久删除了 ${res.removed} 封邮件`);
     } catch (err) { fail(err); }
   },
 
   // ------------------------------------------------------------ spam and sender lists
   async report(ids, spam, after) {
-    const n = ids.length, many = n > 1 ? ` ${n} 封` : '';
-    const value = await promptDialog({ title: spam ? `举报${many}垃圾邮件` : `${many ? many.trim() + '邮件' : '这'}不是垃圾邮件`,
-      text: spam ? '邮件将移到「垃圾邮件」，并报告给服务器以改进过滤。' : '邮件将移回「收件箱」，并告诉服务器这不是垃圾邮件。',
-      okText: spam ? '举报' : '移回收件箱',
-      body: `<label class="check mg-check"><input type="checkbox" id="mg-block"> ${spam ? '同时把发件人加入黑名单（以后拒收其来信）' : '同时把发件人加入白名单（以后不再当作垃圾邮件）'}</label>`,
+    const n = ids.length, many = n > 1 ? T` ${n} 封` : '';
+    const value = await promptDialog({ title: spam ? T`举报${many}垃圾邮件` : T`${many ? many.trim() + T('邮件') : T('这')}不是垃圾邮件`,
+      text: spam ? T('邮件将移到「垃圾邮件」，并报告给服务器以改进过滤。') : T('邮件将移回「收件箱」，并告诉服务器这不是垃圾邮件。'),
+      okText: spam ? T('举报') : T('移回收件箱'),
+      body: `<label class="check mg-check"><input type="checkbox" id="mg-block"> ${spam ? T('同时把发件人加入黑名单（以后拒收其来信）') : T('同时把发件人加入白名单（以后不再当作垃圾邮件）')}</label>`,
       collect: () => ({ block: $('#mg-block').checked }) });
     if (!value) return;
     try {
@@ -173,8 +173,8 @@ const MG = {
       if (after) after(res);
       else if (S.search) { S.rows.forEach((r) => res.done.includes(r.id) && (r.fid = (S.folders.find((f) => f.role === (spam ? 'spam' : 'inbox')) || {}).id || r.fid)); renderList(); }
       else { removeRows(res.done); S.multi.clear(); renderSelection(); }
-      const list = res.lists ? (spam ? '，发件人已加入黑名单' : '，发件人已加入白名单') : res.listError ? '，但发件人未能加入名单' : '';
-      toast((spam ? `已举报 ${res.done.length} 封垃圾邮件` : `已将 ${res.done.length} 封移回收件箱`) + list + (res.failed.length ? `，${res.failed.length} 封未完成` : ''),
+      const list = res.lists ? (spam ? T('，发件人已加入黑名单') : T('，发件人已加入白名单')) : res.listError ? T('，但发件人未能加入名单') : '';
+      toast((spam ? T`已举报 ${res.done.length} 封垃圾邮件` : T`已将 ${res.done.length} 封移回收件箱`) + list + (res.failed.length ? T`，${res.failed.length} 封未完成` : ''),
         { error: !!(res.failed.length || res.listError) });
     } catch (err) { fail(err); }
   },
@@ -186,18 +186,18 @@ const MG = {
     });
   },
   async block(email) {
-    if (!(await confirmDialog('把发件人加入黑名单？', `服务器以后会拒收 ${email} 的来信。可以在 设置 › 黑白名单 中移除。`, '加入黑名单'))) return;
-    try { await api('addSenders', { kind: 'refuselist', values: [email] }); toast('已加入黑名单'); } catch (err) { fail(err); }
+    if (!(await confirmDialog(T('把发件人加入黑名单？'), T`服务器以后会拒收 ${email} 的来信。可以在 设置 › 黑白名单 中移除。`, T('加入黑名单')))) return;
+    try { await api('addSenders', { kind: 'refuselist', values: [email] }); toast(T('已加入黑名单')); } catch (err) { fail(err); }
   },
   // Extra entries for the row, selection and 更多 menus of the user's own mail.
   mailItems(ids, sender) {
     const rows = ids.map((i) => S.rows.find((r) => r.id === i) || (S.message && S.message.id === i ? S.message : null));
     if (!rows.length || rows.some((r) => !r || r.mailbox)) return [];
-    const n = ids.length > 1 ? `（${ids.length} 封）` : '', one = ids.length === 1 ? rows[0] : null, items = [];
-    if (rows.every((r) => this.role(r.fid) === 'spam')) items.push({ label: '这不是垃圾邮件' + n, icon: 'inbox', run: () => (one && S.message === one ? this.reportOne(one, false) : this.report(ids, false)) });
-    else if (!rows.some((r) => ['sent', 'drafts'].includes(this.role(r.fid)))) items.push({ label: '举报垃圾邮件' + n, icon: 'spam', run: () => (one && S.message === one ? this.reportOne(one, true) : this.report(ids, true)) });
-    if (sender && !this.self(sender)) items.push({ label: '把发件人加入黑名单…', icon: 'block', run: () => this.block(sender) });
-    if (rows.every((r) => this.purgeable(r.fid))) items.push({ label: '彻底删除' + n + '…', icon: 'purge', run: () => (one && S.message === one ? this.purgeOne(one) : this.purge(ids)) });
+    const n = ids.length > 1 ? T`（${ids.length} 封）` : '', one = ids.length === 1 ? rows[0] : null, items = [];
+    if (rows.every((r) => this.role(r.fid) === 'spam')) items.push({ label: T('这不是垃圾邮件') + n, icon: 'inbox', run: () => (one && S.message === one ? this.reportOne(one, false) : this.report(ids, false)) });
+    else if (!rows.some((r) => ['sent', 'drafts'].includes(this.role(r.fid)))) items.push({ label: T('举报垃圾邮件') + n, icon: 'spam', run: () => (one && S.message === one ? this.reportOne(one, true) : this.report(ids, true)) });
+    if (sender && !this.self(sender)) items.push({ label: T('把发件人加入黑名单…'), icon: 'block', run: () => this.block(sender) });
+    if (rows.every((r) => this.purgeable(r.fid))) items.push({ label: T('彻底删除') + n + '…', icon: 'purge', run: () => (one && S.message === one ? this.purgeOne(one) : this.purge(ids)) });
     return items;
   },
 
@@ -209,14 +209,14 @@ const MG = {
     });
     const nav = $('#folder-list');
     if (nav && S.folders.length && !$('#mg-add-folder', nav)) {
-      nav.insertAdjacentHTML('beforeend', '<a id="mg-add-folder" class="folder add-folder" title="新建文件夹"><i data-icon="folderplus"></i><span class="fname">新建文件夹</span></a>');
+      nav.insertAdjacentHTML('beforeend', `<a id="mg-add-folder" class="folder add-folder" title="${T('新建文件夹')}"><i data-icon="folderplus"></i><span class="fname">${T('新建文件夹')}</span></a>`);
       renderIcons(nav);
       $('#mg-add-folder').onclick = () => this.createFolder(null);
     }
     const f = this.current(), box = f && f.mailbox ? boxById(f.mailbox) : null;
     $('#btn-allread').classList.toggle('hidden', !f || !f.unread || (box && !box.rw) || f.role === 'sent' || f.role === 'drafts');
     $('#btn-empty').classList.toggle('hidden', !f || !!box || !(f.role === 'trash' || f.role === 'spam') || !f.total);
-    if (f && !$('#btn-empty').classList.contains('hidden')) $('#btn-empty').title = `清空「${f.name}」（永久删除 ${f.total} 封）`;
+    if (f && !$('#btn-empty').classList.contains('hidden')) $('#btn-empty').title = T`清空「${f.name}」（永久删除 ${f.total} 封）`;
   },
   batchButtons() {
     const rows = selectedRows(), own = rows.length > 1 && rows.every((r) => !r.mailbox);
@@ -232,20 +232,20 @@ const SL = {
   lists: { safelist: [], refuselist: [] },
   async load() {
     const pane = $('#st-senders');
-    pane.innerHTML = '<p class="muted">正在读取…</p>';
+    pane.innerHTML = `<p class="muted">${T('正在读取…')}</p>`;
     try { this.lists = await api('senderLists'); this.render(); } catch (err) { pane.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
   },
   render() {
     const pane = $('#st-senders');
     const section = (kind, title, note) => `<section class="sl-sec" data-kind="${kind}">
-      <h3>${title}<span class="muted small">${this.lists[kind].length} 项</span></h3><p class="muted small">${note}</p>
-      <div class="sl-add"><input type="text" placeholder="name@example.com 或 *@example.com（整个域名）" spellcheck="false"><button class="btn primary" data-add>添加</button></div>
+      <h3>${title}<span class="muted small">${T`${this.lists[kind].length} 项`}</span></h3><p class="muted small">${note}</p>
+      <div class="sl-add"><input type="text" placeholder="${T('name@example.com 或 *@example.com（整个域名）')}" spellcheck="false"><button class="btn primary" data-add>${T('添加')}</button></div>
       <p class="form-error" data-sl-err role="alert"></p>
-      <div class="sl-list">${this.lists[kind].map((v) => `<div class="sl-row"><span title="${esc(v)}">${esc(v)}</span><button class="icon-btn" data-remove="${esc(v)}" title="移除"><i data-icon="close"></i></button></div>`).join('')
-        || '<p class="muted small sl-empty">名单是空的</p>'}</div></section>`;
-    pane.innerHTML = section('refuselist', '黑名单', '服务器会拒收来自这些地址或域名的邮件。') +
-      section('safelist', '白名单', '来自这些地址或域名的邮件不会被当作垃圾邮件。') +
-      '<p class="muted small">名单保存在服务器上，与网页版邮箱「设置 › 反垃圾」中的黑名单、白名单相同。同一地址只能在一个名单里。</p>';
+      <div class="sl-list">${this.lists[kind].map((v) => `<div class="sl-row"><span title="${esc(v)}">${esc(v)}</span><button class="icon-btn" data-remove="${esc(v)}" title="${T('移除')}"><i data-icon="close"></i></button></div>`).join('')
+        || `<p class="muted small sl-empty">${T('名单是空的')}</p>`}</div></section>`;
+    pane.innerHTML = section('refuselist', T('黑名单'), T('服务器会拒收来自这些地址或域名的邮件。')) +
+      section('safelist', T('白名单'), T('来自这些地址或域名的邮件不会被当作垃圾邮件。')) +
+      `<p class="muted small">${T('名单保存在服务器上，与网页版邮箱「设置 › 反垃圾」中的黑名单、白名单相同。同一地址只能在一个名单里。')}</p>`;
     renderIcons(pane);
     const SENDER_RE = /^(?:[^\s<>@,;*]+|\*)@[^\s<>@,;*]+\.[^\s<>@,;*]+$/;
     $$('.sl-sec', pane).forEach((sec) => {
@@ -253,9 +253,9 @@ const SL = {
       bindClearInvalid(sec, errEl);
       const add = () => {
         const raw = input.value.trim();
-        if (!raw) { showFormError(sec, errEl, '请填写邮箱地址或 *@域名（必填）。', input); return; }
+        if (!raw) { showFormError(sec, errEl, T('请填写邮箱地址或 *@域名（必填）。'), input); return; }
         const norm = raw.startsWith('@') ? '*' + raw : raw;
-        if (norm.length > 254 || !SENDER_RE.test(norm)) { showFormError(sec, errEl, '请输入有效的邮箱地址，或 *@域名 表示整个域名。', input); return; }
+        if (norm.length > 254 || !SENDER_RE.test(norm)) { showFormError(sec, errEl, T('请输入有效的邮箱地址，或 *@域名 表示整个域名。'), input); return; }
         clearFormError(sec, errEl);
         this.add(kind, raw, sec, errEl, input);
       };
@@ -265,13 +265,13 @@ const SL = {
     });
   },
   async add(kind, value, sec, errEl, input) {
-    try { this.lists = await api('addSenders', { kind, values: [value] }); this.render(); toast(kind === 'refuselist' ? '已加入黑名单' : '已加入白名单'); }
-    catch (err) { if (errEl) showFormError(sec, errEl, (err && err.message) || '操作未完成，请稍后重试。', input); else fail(err); }
+    try { this.lists = await api('addSenders', { kind, values: [value] }); this.render(); toast(kind === 'refuselist' ? T('已加入黑名单') : T('已加入白名单')); }
+    catch (err) { if (errEl) showFormError(sec, errEl, (err && err.message) || T('操作未完成，请稍后重试。'), input); else fail(err); }
   },
   async remove(kind, value) {
     try {
       this.lists = await api('removeSender', { kind, value }); this.render();
-      toast(`已从${kind === 'refuselist' ? '黑' : '白'}名单移除`, { action: { label: '撤销', run: () => this.add(kind, value) } });
+      toast(T`已从${kind === 'refuselist' ? T('黑') : T('白')}名单移除`, { action: { label: T('撤销'), run: () => this.add(kind, value) } });
     } catch (err) { fail(err); }
   },
 };
@@ -293,15 +293,15 @@ const PV = {
   isOpen() { const d = $('#preview'); return !!d && !d.classList.contains('hidden'); },
   build() {
     if ($('#preview')) return;
-    document.body.insertAdjacentHTML('beforeend', `<div id="preview" class="modal preview hidden" role="dialog" aria-label="附件预览"><div class="pv-card">
+    document.body.insertAdjacentHTML('beforeend', `<div id="preview" class="modal preview hidden" role="dialog" aria-label="${T('附件预览')}"><div class="pv-card">
       <div class="pv-head"><span id="pv-ext" class="ext"></span><b id="pv-name"></b><span id="pv-size" class="muted small"></span><span class="spacer"></span>
-        <span id="pv-pager" class="pv-group hidden"><button class="icon-btn" data-pv="prev" title="上一页 (←)"><i data-icon="chevron" class="flip"></i></button><span id="pv-page"></span><button class="icon-btn" data-pv="next" title="下一页 (→)"><i data-icon="chevron"></i></button></span>
-        <button id="pv-remote" class="btn ghost hidden" data-pv="remote" title="这个文件引用了网络上的图片，默认不加载"><i data-icon="image"></i><span>显示网络图片</span></button>
-        <span id="pv-zoom" class="pv-group"><button class="icon-btn" data-pv="out" title="缩小 (-)">−</button><button class="pv-pct" data-pv="fit" id="pv-pct" title="适合窗口 (0)">适合</button><button class="icon-btn" data-pv="in" title="放大 (+)">+</button></span>
-        <button class="btn ghost" data-pv="open" title="用系统中的程序打开"><i data-icon="open"></i><span>打开</span></button>
-        <button class="btn ghost" data-pv="save" title="另存为"><i data-icon="download"></i><span>保存</span></button>
-        <button class="icon-btn" data-pv="close" title="关闭 (Esc)"><i data-icon="close"></i></button></div>
-      <div id="pv-body" class="pv-body" tabindex="-1"></div><div id="pv-tabs" class="pv-tabs hidden" role="tablist" aria-label="工作表"></div></div></div>`);
+        <span id="pv-pager" class="pv-group hidden"><button class="icon-btn" data-pv="prev" title="${T('上一页 (←)')}"><i data-icon="chevron" class="flip"></i></button><span id="pv-page"></span><button class="icon-btn" data-pv="next" title="${T('下一页 (→)')}"><i data-icon="chevron"></i></button></span>
+        <button id="pv-remote" class="btn ghost hidden" data-pv="remote" title="${T('这个文件引用了网络上的图片，默认不加载')}"><i data-icon="image"></i><span>${T('显示网络图片')}</span></button>
+        <span id="pv-zoom" class="pv-group"><button class="icon-btn" data-pv="out" title="${T('缩小 (-)')}">−</button><button class="pv-pct" data-pv="fit" id="pv-pct" title="${T('适合窗口 (0)')}">${T('适合')}</button><button class="icon-btn" data-pv="in" title="${T('放大 (+)')}">+</button></span>
+        <button class="btn ghost" data-pv="open" title="${T('用系统中的程序打开')}"><i data-icon="open"></i><span>${T('打开')}</span></button>
+        <button class="btn ghost" data-pv="save" title="${T('另存为')}"><i data-icon="download"></i><span>${T('保存')}</span></button>
+        <button class="icon-btn" data-pv="close" title="${T('关闭 (Esc)')}"><i data-icon="close"></i></button></div>
+      <div id="pv-body" class="pv-body" tabindex="-1"></div><div id="pv-tabs" class="pv-tabs hidden" role="tablist" aria-label="${T('工作表')}"></div></div></div>`);
     const d = $('#preview');
     renderIcons(d);
     d.addEventListener('click', (e) => {
@@ -321,7 +321,7 @@ const PV = {
       fit: () => { this.fit = true; this.zoom = 1; this.layout(true); },
       open: () => openWithSystem(m, a),
       remote: () => { this.remote = true; $('#pv-remote').classList.add('hidden'); this.frame(this.res.html, this.res.doc); },
-      save: () => api('saveAttachment', { mid: m.id, part: a.part }).then((ok) => ok && toast('附件已保存')).catch(fail),
+      save: () => api('saveAttachment', { mid: m.id, part: a.part }).then((ok) => ok && toast(T('附件已保存'))).catch(fail),
     }[name] || (() => {}))();
   },
   isMail(a) { return (a.type || '').toLowerCase() === 'message/rfc822' || /\.eml$/i.test(a.name || ''); },
@@ -334,7 +334,7 @@ const PV = {
     const [color, ext] = extColor(a.name);
     $('#pv-ext').textContent = ext; $('#pv-ext').style.background = color;
     $('#pv-name').textContent = a.name; $('#pv-name').title = a.name; $('#pv-size').textContent = size(a.size);
-    body.innerHTML = '<div class="pv-msg muted">正在载入…</div>';
+    body.innerHTML = `<div class="pv-msg muted">${T('正在载入…')}</div>`;
     $('#pv-pager').classList.add('hidden'); $('#pv-zoom').classList.add('hidden'); $('#pv-remote').classList.add('hidden'); $('#pv-tabs').classList.add('hidden');
     $('#preview').classList.remove('hidden'); body.focus();
     try {
@@ -353,7 +353,7 @@ const PV = {
         const img = $('img', body); img.onload = () => this.layout(); img.src = res.data;
       } else if (res.kind === 'text') {
         body.innerHTML = '<pre class="pv-text"></pre>';
-        $('pre', body).textContent = res.text + (res.truncated ? '\n\n……（文件较大，只显示前 2 MB）' : '');
+        $('pre', body).textContent = res.text + (res.truncated ? T('\n\n……（文件较大，只显示前 2 MB）') : '');
       } else {
         body.innerHTML = '<img class="pv-pdf" alt="">';
       }
@@ -361,7 +361,7 @@ const PV = {
       await this.layout(true);
     } catch (err) {
       if (token !== this.token) return;
-      body.innerHTML = `<div class="pv-msg"><p>${esc(err.message)}</p><button class="btn primary" data-pv="open">用系统中的程序打开</button></div>`;
+      body.innerHTML = `<div class="pv-msg"><p>${esc(err.message)}</p><button class="btn primary" data-pv="open">${T('用系统中的程序打开')}</button></div>`;
     }
   },
   // HTML in a sandboxed frame (scripts never enabled) whose CSP forbids every fetch except data:
@@ -389,10 +389,10 @@ const PV = {
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    const note = s.note === 'chart' ? '这是图表工作表，鸿雁里不能显示，请用系统中的程序打开。'
-      : s.truncated && !s.rows ? '工作簿较大，前面的工作表已达到预览上限；完整内容请用系统中的程序打开。'
-      : !s.rows ? '这个工作表是空的。'
-      : s.truncated ? '工作表较大，这里只显示前 2000 行、100 列；完整内容请用系统中的程序打开。' : '';
+    const note = s.note === 'chart' ? T('这是图表工作表，鸿雁里不能显示，请用系统中的程序打开。')
+      : s.truncated && !s.rows ? T('工作簿较大，前面的工作表已达到预览上限；完整内容请用系统中的程序打开。')
+      : !s.rows ? T('这个工作表是空的。')
+      : s.truncated ? T('工作表较大，这里只显示前 2000 行、100 列；完整内容请用系统中的程序打开。') : '';
     this.frame(s.html, 'sheet', note);
   },
   close() {
@@ -420,7 +420,7 @@ const PV = {
   },
   async layout(render) {
     const body = $('#pv-body'), room = { w: Math.max(200, body.clientWidth - 48), h: Math.max(200, body.clientHeight - 48) };
-    $('#pv-pct').textContent = this.fit ? '适合' : Math.round(this.zoom * 100) + '%';
+    $('#pv-pct').textContent = this.fit ? T('适合') : Math.round(this.zoom * 100) + '%';
     if (this.kind === 'image') {
       const img = $('.pv-img', body); if (!img || !img.naturalWidth) return;
       if (this.fit) { img.style.width = ''; img.style.maxWidth = room.w + 'px'; img.style.maxHeight = room.h + 'px'; }
@@ -441,7 +441,7 @@ const PV = {
         $('#pv-page').textContent = `${res.page + 1} / ${res.pages}`;
         $('#pv-pager').classList.toggle('hidden', res.pages < 2);
         $('[data-pv="prev"]').disabled = res.page === 0; $('[data-pv="next"]').disabled = res.page >= res.pages - 1;
-      } catch (err) { if (token === this.token) body.innerHTML = `<div class="pv-msg"><p>${esc(err.message)}</p><button class="btn primary" data-pv="open">用系统中的程序打开</button></div>`; }
+      } catch (err) { if (token === this.token) body.innerHTML = `<div class="pv-msg"><p>${esc(err.message)}</p><button class="btn primary" data-pv="open">${T('用系统中的程序打开')}</button></div>`; }
     }
   },
   key(e) {
@@ -478,7 +478,7 @@ const PV_CSS = {
 };
 // 打开 copies the file to the data folder and hands it to the system on a worker thread.
 function openWithSystem(m, a) {
-  return api('openAttachment', { mid: m.id, part: a.part }).then(() => toast(`正在用系统中的程序打开「${a.name}」…`)).catch(fail);
+  return api('openAttachment', { mid: m.id, part: a.part }).then(() => toast(T`正在用系统中的程序打开「${a.name}」…`)).catch(fail);
 }
 
 // While the preview is open its keys go to it, not to the mail list behind it.
@@ -487,15 +487,15 @@ window.addEventListener('keydown', (e) => { if (PV.isOpen()) { PV.key(e); e.stop
 // ---------------------------------------------------------------- hooks into app.js
 (function listHead() {
   $('#btn-threads').insertAdjacentHTML('beforebegin',
-    '<button id="btn-allread" class="icon-btn hidden" title="全部标为已读"><i data-icon="checkall"></i></button>' +
-    '<button id="btn-empty" class="icon-btn danger hidden" title="清空"><i data-icon="purge"></i></button>');
+    `<button id="btn-allread" class="icon-btn hidden" title="${T('全部标为已读')}"><i data-icon="checkall"></i></button>` +
+    `<button id="btn-empty" class="icon-btn danger hidden" title="${T('清空')}"><i data-icon="purge"></i></button>`);
   renderIcons($('.list-title-row'));
   $('#btn-allread').onclick = () => MG.current() && MG.markAllRead(MG.current().id);
   $('#btn-empty').onclick = () => MG.current() && MG.emptyFolder(MG.current());
   $('#reader-multi .reader-toolbar .spacer').insertAdjacentHTML('beforebegin',
-    '<button class="tb hidden" data-mg="spam" title="举报垃圾邮件"><i data-icon="spam"></i><span>举报垃圾</span></button>' +
-    '<button class="tb hidden" data-mg="notspam" title="这不是垃圾邮件"><i data-icon="inbox"></i><span>不是垃圾邮件</span></button>' +
-    '<button class="tb danger hidden" data-mg="purge" title="彻底删除"><i data-icon="purge"></i><span>彻底删除</span></button>');
+    `<button class="tb hidden" data-mg="spam" title="${T('举报垃圾邮件')}"><i data-icon="spam"></i><span>${T('举报垃圾')}</span></button>` +
+    `<button class="tb hidden" data-mg="notspam" title="${T('这不是垃圾邮件')}"><i data-icon="inbox"></i><span>${T('不是垃圾邮件')}</span></button>` +
+    `<button class="tb danger hidden" data-mg="purge" title="${T('彻底删除')}"><i data-icon="purge"></i><span>${T('彻底删除')}</span></button>`);
   renderIcons($('#reader-multi'));
   $('#reader-multi').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mg]'); if (!b || S.multi.size < 2) return;
@@ -513,7 +513,7 @@ const _mgRenderMessage = renderMessage;
 renderMessage = function (m) {
   _mgRenderMessage(m);
   if (!m.mailbox && MG.role(m.fid) === 'spam') {
-    $('#r-banners').insertAdjacentHTML('afterbegin', '<div class="banner"><i data-icon="spam"></i><span>这封邮件在「垃圾邮件」中。请勿轻信其中的链接和附件。</span><span class="spacer"></span><button class="btn ghost" id="b-notspam">这不是垃圾邮件</button></div>');
+    $('#r-banners').insertAdjacentHTML('afterbegin', `<div class="banner"><i data-icon="spam"></i><span>${T('这封邮件在「垃圾邮件」中。请勿轻信其中的链接和附件。')}</span><span class="spacer"></span><button class="btn ghost" id="b-notspam">${T('这不是垃圾邮件')}</button></div>`);
     renderIcons($('#r-banners'));
     $('#b-notspam').onclick = () => MG.reportOne(m, false);
   }
@@ -522,7 +522,7 @@ renderMessage = function (m) {
     const part = ($('[data-open]', row) || {}).dataset?.open;
     const a = m.attachments.find((x) => x.part === part);
     if (!a || !(PV.can(a.name) || PV.isMail(a))) return;
-    $('[data-open]', row).insertAdjacentHTML('beforebegin', `<button class="icon-btn" data-preview title="预览"><i data-icon="eye"></i></button>`);
+    $('[data-open]', row).insertAdjacentHTML('beforebegin', `<button class="icon-btn" data-preview title="${T('预览')}"><i data-icon="eye"></i></button>`);
     renderIcons(row);
     const show = () => PV.open(m, a);
     $('[data-preview]', row).onclick = show;
@@ -538,7 +538,7 @@ $('#side-scroll').addEventListener('contextmenu', (e) => {
   const a = e.target.closest('.folder[data-id]');
   if (!a && !e.target.closest('#folder-list')) return;
   e.preventDefault();
-  if (!a) { showMenu(e.clientX, e.clientY, [{ label: '新建文件夹', icon: 'folderplus', run: () => MG.createFolder(null) }]); return; }
+  if (!a) { showMenu(e.clientX, e.clientY, [{ label: T('新建文件夹'), icon: 'folderplus', run: () => MG.createFolder(null) }]); return; }
   const f = folderById(a.dataset.id); if (f) showMenu(e.clientX, e.clientY, MG.folderItems(f));
 });
 $('#mail-list').addEventListener('contextmenu', (e) => {
@@ -581,7 +581,7 @@ readerAct = async function (act, m) {
 // 设置 › 黑白名单, after the pages rules.js adds.
 (function senderPane() {
   if (typeof addSettingsPage !== 'function') return;
-  addSettingsPage('senders', '黑白名单', 'filter');
+  addSettingsPage('senders', T('黑白名单'), 'filter');
   const show = RL.show;
   RL.show = (name) => { show(name); if (name === 'senders') SL.load(); };
 })();

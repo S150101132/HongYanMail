@@ -6,14 +6,14 @@
 
 // Same limits as the backend (SIGNATURE_* in backend.py); the backend has the last word.
 const SIG_LIMIT = { images: 5, bytes: 1048576 };
-const SIG_TOO_LARGE = '签名最多放 5 张图片，图片合计不超过 1 MB。请换一张小一些的图片。';
+const SIG_TOO_LARGE = T('签名最多放 5 张图片，图片合计不超过 1 MB。请换一张小一些的图片。');
 const dataBytes = (src) => { const b64 = String(src).split(',')[1] || ''; return Math.floor(b64.length * 3 / 4); };
 function sigImages() { return $$('#pref-signature img').filter((i) => i.src.startsWith('data:')); }
 
 function insertSignatureImages(list, range) {
   const editor = $('#pref-signature');
   const images = list.filter(isBodyImage);
-  if (list.length > images.length) toast('签名里只能放 PNG、JPEG、GIF、WebP 或 BMP 图片', { error: true });
+  if (list.length > images.length) toast(T('签名里只能放 PNG、JPEG、GIF、WebP 或 BMP 图片'), { error: true });
   if (!images.length) return;
   const have = sigImages();
   const bytes = have.reduce((n, i) => n + dataBytes(i.src), 0) + images.reduce((n, a) => n + (a.size || 0), 0);
@@ -58,7 +58,7 @@ $('#pref-signature').addEventListener('drop', async (e) => {
 function dropRemoteImages() {
   const remote = $$('#pref-signature img').filter((i) => !i.src.startsWith('data:'));
   remote.forEach((i) => i.remove());
-  if (remote.length) toast('签名中的网络图片已移除：请用「图片」按钮插入本机图片，收件人不必联网就能看到');
+  if (remote.length) toast(T('签名中的网络图片已移除：请用「图片」按钮插入本机图片，收件人不必联网就能看到'));
   return remote.length;
 }
 function signatureHtml() {

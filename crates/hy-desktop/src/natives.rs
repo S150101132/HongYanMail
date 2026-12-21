@@ -3,6 +3,7 @@
 
 use hy_app::App;
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::i18n::pick;
 use hy_mail::attachments::safe_file_name;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -263,24 +264,24 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "revealPath" => json!(reveal(str_arg(params, "path"))),
         "pickFolder" => {
             let title: String = str_arg(params, "title").chars().take(60).collect();
-            let title = if title.is_empty() { "选择文件夹".to_owned() } else { title };
+            let title = if title.is_empty() { pick("选择文件夹", "Choose folder").to_owned() } else { title };
             let picked = rfd::FileDialog::new().set_title(title).pick_folder();
             json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
         }
         "pickReference" => {
             let picked = rfd::FileDialog::new()
-                .set_title("选择参考资料")
-                .add_filter("文本", &["md", "markdown", "txt"])
+                .set_title(pick("选择参考资料", "Choose reference"))
+                .add_filter(pick("文本", "Text"), &["md", "markdown", "txt"])
                 .pick_file();
             json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
         }
         "pickFiles" => {
             let dialog = if bool_arg(params, "images") {
                 rfd::FileDialog::new()
-                    .set_title("插入图片")
-                    .add_filter("图片", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
+                    .set_title(pick("插入图片", "Insert image"))
+                    .add_filter(pick("图片", "Images"), &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
             } else {
-                rfd::FileDialog::new().set_title("添加附件")
+                rfd::FileDialog::new().set_title(pick("添加附件", "Add attachments"))
             };
             let mut out = Vec::new();
             for path in dialog.pick_files().unwrap_or_default() {
@@ -308,7 +309,9 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                     })
                 })
                 .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-            let mut dialog = rfd::FileDialog::new().set_title("选择个人证书").add_filter("证书", &["pfx", "p12"]);
+            let mut dialog = rfd::FileDialog::new()
+                .set_title(pick("选择个人证书", "Choose personal certificate"))
+                .add_filter(pick("证书", "Certificates"), &["pfx", "p12"]);
             if let Some(dir) = start {
                 dialog = dialog.set_directory(dir);
             }
@@ -322,8 +325,10 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             }
         }
         "noteImport" => {
-            let Some(path) =
-                rfd::FileDialog::new().set_title("导入资料").add_filter("文本", &["md", "markdown", "txt"]).pick_file()
+            let Some(path) = rfd::FileDialog::new()
+                .set_title(pick("导入资料", "Import note"))
+                .add_filter(pick("文本", "Text"), &["md", "markdown", "txt"])
+                .pick_file()
             else {
                 return Ok(Value::Null);
             };
@@ -337,17 +342,23 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         }
         "noteExport" => {
             let (name, text) = app.note_export(str_arg(params, "id"))?;
-            save_text(app, "导出资料", &name, &text, ErrorCode::NoteExport)?
+            save_text(app, pick("导出资料", "Export note"), &name, &text, ErrorCode::NoteExport)?
         }
         "usageExport" => {
             let (name, text) = app.usage_export();
-            save_text(app, "导出功能使用周报", &name, &text, ErrorCode::WriteDenied)?
+            save_text(
+                app,
+                pick("导出功能使用周报", "Export feature usage report"),
+                &name,
+                &text,
+                ErrorCode::WriteDenied,
+            )?
         }
         "saveAttachment" => {
             let account = app.account()?;
             let attachment = account.mail.attachment(str_arg(params, "mid"), str_arg(params, "part"))?;
             let picked = rfd::FileDialog::new()
-                .set_title("保存附件")
+                .set_title(pick("保存附件", "Save attachment"))
                 .set_directory(save_dir(app))
                 .set_file_name(safe_file_name(&attachment.name))
                 .save_file();
@@ -363,8 +374,10 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "saveAllAttachments" => {
             let account = app.account()?;
             let doc = account.mail.document(str_arg(params, "mid"))?;
-            let Some(folder) =
-                rfd::FileDialog::new().set_title("保存全部附件到").set_directory(save_dir(app)).pick_folder()
+            let Some(folder) = rfd::FileDialog::new()
+                .set_title(pick("保存全部附件到", "Save all attachments to"))
+                .set_directory(save_dir(app))
+                .pick_folder()
             else {
                 return Ok(json!(0));
             };
@@ -397,10 +410,10 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             let mid = str_arg(params, "mid");
             let html = app.account()?.mail.print_html(mid, bool_arg(params, "remote"))?;
             let picked = rfd::FileDialog::new()
-                .set_title("导出为 PDF")
+                .set_title(pick("导出为 PDF", "Export as PDF"))
                 .set_directory(save_dir(app))
                 .set_file_name(format!("{}.pdf", app.file_stem(mid)?))
-                .add_filter("PDF 文件", &["pdf"])
+                .add_filter(pick("PDF 文件", "PDF files"), &["pdf"])
                 .save_file();
             match picked {
                 None => json!(false),
@@ -438,8 +451,8 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         }
         "pickPst" => {
             let picked = rfd::FileDialog::new()
-                .set_title("选择 Outlook 数据文件")
-                .add_filter("Outlook 数据文件", &["pst"])
+                .set_title(pick("选择 Outlook 数据文件", "Choose Outlook data file"))
+                .add_filter(pick("Outlook 数据文件", "Outlook data files"), &["pst"])
                 .pick_file();
             json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
         }

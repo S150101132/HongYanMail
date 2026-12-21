@@ -10,12 +10,12 @@ function showHold(res, meta = {}) {
   dropHold(res.localId);
   const el = document.createElement('div');
   el.className = 'toast hold';
-  el.innerHTML = `<span class="hold-text"></span><button>撤销</button>`;
+  el.innerHTML = `<span class="hold-text"></span><button>${T('撤销')}</button>`;
   const until = Date.now() + (res.delayMs || 0);
-  const subject = meta.subject || '（无主题）';
+  const subject = meta.subject || T('（无主题）');
   const tick = () => {
     const left = Math.ceil((until - Date.now()) / 1000);
-    $('.hold-text', el).textContent = left > 0 ? `正在发送「${subject}」… ${left} 秒后发出` : `正在发送「${subject}」…`;
+    $('.hold-text', el).textContent = left > 0 ? T`正在发送「${subject}」… ${left} 秒后发出` : T`正在发送「${subject}」…`;
     $('button', el).classList.toggle('hidden', left <= 0);
   };
   tick();
@@ -36,29 +36,29 @@ async function undoSend(localId) {
     dropHold(localId);
     if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
     openComposer(draft);
-    toast('已撤销发送，邮件已回到写信窗口');
+    toast(T('已撤销发送，邮件已回到写信窗口'));
   } catch (err) { fail(err); }
 }
 // The outcome of a send, immediate or after the undo delay.
 function sendOutcome(res, meta = {}) {
   const subject = res.subject || meta.subject || '';
   if (res.state === 'Accepted') {
-    const sentText = meta.encrypt ? (meta.sign ? '已签名并加密发送' : '加密邮件已发送') : meta.sign ? '已签名发送' : '邮件已发送';
-    toast(res.scheduledAt ? `${meta.sign ? '已签名的' : ''}邮件已定时，将于 ${scheduleText(res.scheduledAt)} 发送` : sentText);
+    const sentText = meta.encrypt ? (meta.sign ? T('已签名并加密发送') : T('加密邮件已发送')) : meta.sign ? T('已签名发送') : T('邮件已发送');
+    toast(res.scheduledAt ? T`${meta.sign ? T('已签名的') : ''}邮件已定时，将于 ${scheduleText(res.scheduledAt)} 发送` : sentText);
     if (res.scheduledAt) refreshScheduled();
     refreshDraftCount();
     const f = folderById(S.folderId);
     if (!S.local && !S.search && f && (f.role === 'sent' || ((res.serverDraft || res.scheduledAt) && f.role === 'drafts'))) loadList(true);
   } else if (res.state === 'Queued') {
-    toast('网络不可用：邮件已放入发件箱，恢复连接后自动发送。', { ms: 7000, action: { label: '查看发件箱', run: () => $('#nav-outbox').click() } });
+    toast(T('网络不可用：邮件已放入发件箱，恢复连接后自动发送。'), { ms: 7000, action: { label: T('查看发件箱'), run: () => $('#nav-outbox').click() } });
   } else if (res.state === 'Unknown') {
-    toast('发送结果不确定：请先在“已发送”中核对，本应用不会自动重发。草稿已保留。', { error: true, ms: 9000,
-      action: { label: '查看发件箱', run: () => $('#nav-outbox').click() } });
+    toast(T('发送结果不确定：请先在“已发送”中核对，本应用不会自动重发。草稿已保留。'), { error: true, ms: 9000,
+      action: { label: T('查看发件箱'), run: () => $('#nav-outbox').click() } });
   } else if (res.state === 'Cancelled') {
     return;
   } else {
-    const open = res.localId ? { label: '打开草稿', run: () => openLocalDraft(res.localId) } : null;
-    toast(res.failureMessage || res.message || `「${subject || '（无主题）'}」发送失败，草稿已保存在本机，可修改后重试。`, { error: true, ms: 9000, action: open });
+    const open = res.localId ? { label: T('打开草稿'), run: () => openLocalDraft(res.localId) } : null;
+    toast(res.failureMessage || res.message || T`「${subject || T('（无主题）')}」发送失败，草稿已保存在本机，可修改后重试。`, { error: true, ms: 9000, action: open });
     refreshDraftCount();
   }
   refreshOutbox();
@@ -89,7 +89,7 @@ async function refreshOutbox() {
   $('#outbox-count').textContent = n || '';
   if (S.outbox.abandoned.length) {
     const n2 = S.outbox.abandoned.length;
-    toast(`上次退出时有 ${n2} 封邮件还在撤销等待中，没有发出，已保留在本机草稿。`, { ms: 10000, action: { label: '查看草稿', run: () => $('#nav-drafts').click() } });
+    toast(T`上次退出时有 ${n2} 封邮件还在撤销等待中，没有发出，已保留在本机草稿。`, { ms: 10000, action: { label: T('查看草稿'), run: () => $('#nav-drafts').click() } });
   }
   if (S.local === 'outbox') renderOutbox();
 }
@@ -98,35 +98,35 @@ function renderOutbox() {
   const list = $('#mail-list');
   const rows = o.queued.map((q) => `<div class="row" data-id="q:${esc(q.localId)}">
       <span class="avatar xs" style="background:#2563eb"><i data-icon="clock"></i></span>
-      <div class="main"><div class="line1"><span class="who">${esc(q.subject || '（无主题）')}</span><span class="when">${esc(q.queuedAt)}</span></div>
-      <div class="prev">等待联网后自动发送 · 点击编辑，右键更多</div></div></div>`).concat(o.review.map((r) => `<div class="row" data-id="r:${esc(r.id)}">
+      <div class="main"><div class="line1"><span class="who">${esc(q.subject || T('（无主题）'))}</span><span class="when">${esc(q.queuedAt)}</span></div>
+      <div class="prev">${T('等待联网后自动发送 · 点击编辑，右键更多')}</div></div></div>`).concat(o.review.map((r) => `<div class="row" data-id="r:${esc(r.id)}">
       <span class="avatar xs" style="background:#b54708"><i data-icon="alert"></i></span>
-      <div class="main"><div class="line1"><span class="who">${esc(r.subject || '（无主题）')}</span><span class="when">${esc(r.at)}</span></div>
-      <div class="prev">发送结果待确认：可能已经发出。请先到“已发送”核对，本应用不会自动重发</div></div></div>`));
-  list.innerHTML = rows.length ? rows.join('') + (o.queued.length ? '<div class="list-foot"><button class="btn ghost" id="outbox-retry">立即重试发送</button></div>' : '')
-    : '<div class="list-foot">发件箱是空的</div>';
-  $('#list-sub').textContent = o.queued.length ? `${o.queued.length} 封等待联网发送` : o.review.length ? `${o.review.length} 封待核对` : '离线时发送的邮件会在这里等待';
+      <div class="main"><div class="line1"><span class="who">${esc(r.subject || T('（无主题）'))}</span><span class="when">${esc(r.at)}</span></div>
+      <div class="prev">${T('发送结果待确认：可能已经发出。请先到“已发送”核对，本应用不会自动重发')}</div></div></div>`));
+  list.innerHTML = rows.length ? rows.join('') + (o.queued.length ? `<div class="list-foot"><button class="btn ghost" id="outbox-retry">${T('立即重试发送')}</button></div>` : '')
+    : `<div class="list-foot">${T('发件箱是空的')}</div>`;
+  $('#list-sub').textContent = o.queued.length ? T`${o.queued.length} 封等待联网发送` : o.review.length ? T`${o.review.length} 封待核对` : T('离线时发送的邮件会在这里等待');
   const retry = $('#outbox-retry'); if (retry) retry.onclick = flushOutboxNow;
   renderIcons(list);
 }
 $('#nav-outbox').onclick = async () => {
   S.local = 'outbox'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
   renderFolders();
-  $('#list-title').textContent = '发件箱'; $('#list-sub').textContent = '';
+  $('#list-title').textContent = T('发件箱'); $('#list-sub').textContent = '';
   renderOutbox(); refreshOutbox();
 };
 async function flushOutboxNow() {
   try {
     const res = await api('flushOutbox');
-    if (!res.results.length) toast('发件箱里没有等待发送的邮件');
+    if (!res.results.length) toast(T('发件箱里没有等待发送的邮件'));
     else outboxFlushed(res);
   } catch (err) { fail(err); }
 }
 function outboxFlushed(v) {
   const sent = v.results.filter((r) => r.state === 'Accepted').length;
   const still = v.results.some((r) => r.state === 'Queued');
-  if (sent) toast(`发件箱：${sent} 封邮件已发出`);
-  if (still && !sent) toast('网络仍不可用，发件箱中的邮件稍后自动重试');
+  if (sent) toast(T`发件箱：${sent} 封邮件已发出`);
+  if (still && !sent) toast(T('网络仍不可用，发件箱中的邮件稍后自动重试'));
   v.results.filter((r) => !['Accepted', 'Queued'].includes(r.state)).forEach((r) => sendOutcome(r));
   if (!READER_MID) v.results.forEach((r) => showAfter(r.after));
   refreshOutbox(); refreshDraftCount();
@@ -136,7 +136,7 @@ async function outboxOpen(id) {
   const kind = id.slice(0, 2), key = id.slice(2);
   if (kind === 'q:') {
     await api('outboxRemove', { local_id: key }).catch(() => {});
-    toast('已移出发件箱：修改后重新发送即可'); refreshOutbox();
+    toast(T('已移出发件箱：修改后重新发送即可')); refreshOutbox();
     openLocalDraft(key);
   } else {
     const r = (S.outbox.review || []).find((x) => x.id === key);
@@ -147,13 +147,13 @@ function outboxMenu(e, id) {
   const kind = id.slice(0, 2), key = id.slice(2);
   const sent = () => { const f = S.folders.find((x) => x.role === 'sent'); if (f) selectFolder(f.id); };
   showMenu(e.clientX, e.clientY, kind === 'q:' ? [
-    { label: '立即重试发送', icon: 'send', run: flushOutboxNow },
-    { label: '编辑', icon: 'pen', run: () => outboxOpen(id) },
-    { label: '移出发件箱（保留为本机草稿）', icon: 'draft', run: async () => { S.outbox = await api('outboxRemove', { local_id: key }).catch(fail) || S.outbox; refreshOutbox(); } },
+    { label: T('立即重试发送'), icon: 'send', run: flushOutboxNow },
+    { label: T('编辑'), icon: 'pen', run: () => outboxOpen(id) },
+    { label: T('移出发件箱（保留为本机草稿）'), icon: 'draft', run: async () => { S.outbox = await api('outboxRemove', { local_id: key }).catch(fail) || S.outbox; refreshOutbox(); } },
   ] : [
-    { label: '查看“已发送”', icon: 'sent', run: sent },
-    { label: '打开草稿', icon: 'pen', run: () => outboxOpen(id) },
-    { label: '已核对，从列表移除', icon: 'check', run: async () => { S.outbox = await api('dismissReview', { job_id: key }).catch(fail) || S.outbox; refreshOutbox(); } },
+    { label: T('查看“已发送”'), icon: 'sent', run: sent },
+    { label: T('打开草稿'), icon: 'pen', run: () => outboxOpen(id) },
+    { label: T('已核对，从列表移除'), icon: 'check', run: async () => { S.outbox = await api('dismissReview', { job_id: key }).catch(fail) || S.outbox; refreshOutbox(); } },
   ]);
 }
 
@@ -169,9 +169,9 @@ async function editServerDraft(mid) {
 // After a server save the draft has a new id there: refresh the folder if it is shown.
 function serverDraftSaved() { if (inDraftsFolder()) loadList(true); }
 function composerOpened(draft) {
-  if (draft.fromScheduled) $('#cmp-status').textContent = '已取消原定时 · 修改内容或时间后请重新点击「定时发送」';
-  else if (draft.serverDraftId) $('#cmp-status').textContent = '正在编辑服务器草稿 · Ctrl+S 保存到草稿箱';
-  if (draft.encryptedOriginal) toast('原邮件是加密邮件：附件是加密原件，收件人需要能解密它的证书才能打开。', { ms: 9000 });
+  if (draft.fromScheduled) $('#cmp-status').textContent = T('已取消原定时 · 修改内容或时间后请重新点击「定时发送」');
+  else if (draft.serverDraftId) $('#cmp-status').textContent = T('正在编辑服务器草稿 · Ctrl+S 保存到草稿箱');
+  if (draft.encryptedOriginal) toast(T('原邮件是加密邮件：附件是加密原件，收件人需要能解密它的证书才能打开。'), { ms: 9000 });
 }
 
 // ---------------------------------------------------------------- 写信插入图片
@@ -180,7 +180,7 @@ const BODY_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 
 const isBodyImage = (f) => BODY_IMAGE_TYPES.includes(String(f.type).toLowerCase());
 function insertImageData(list, range) {
   const ok = list.filter((a) => {
-    if (a.size > 10 * 1048576) { toast(`「${a.name}」超过 10 MB，未插入`, { error: true }); return false; }
+    if (a.size > 10 * 1048576) { toast(T`「${a.name}」超过 10 MB，未插入`, { error: true }); return false; }
     return true;
   });
   if (!ok.length) return;
@@ -198,7 +198,7 @@ $('#cmp-image').onclick = async () => {
     const picked = await api('pickFiles', { images: true });
     insertImageData(picked.filter(isBodyImage), range);
     const others = picked.filter((a) => !isBodyImage(a));
-    if (others.length) { addAttachments(others); toast('不是图片的文件已作为附件添加'); }
+    if (others.length) { addAttachments(others); toast(T('不是图片的文件已作为附件添加')); }
   } catch (err) { fail(err); }
 };
 
@@ -238,7 +238,7 @@ const TABLE_OPS = {
     if (!t.rows.length) t.remove();
   },
   merge: (cell) => {
-    const next = cell.nextElementSibling; if (!next) { toast('右侧没有可合并的单元格'); return; }
+    const next = cell.nextElementSibling; if (!next) { toast(T('右侧没有可合并的单元格')); return; }
     if (next.textContent.trim() || next.querySelector('img')) cell.insertAdjacentHTML('beforeend', ' ' + next.innerHTML);
     cell.colSpan = (cell.colSpan || 1) + (next.colSpan || 1); next.remove();
   },
@@ -271,7 +271,7 @@ function selectedCells(cell) {
   const r = s.getRangeAt(0), list = $$('td,th', t).filter((c) => c.closest('table') === t && r.intersectsNode(c));
   return list.length ? list : [cell];
 }
-const CELL_FILLS = [['无', ''], ['浅灰', '#f2f4f7'], ['浅黄', '#fff4d6'], ['浅绿', '#e6f4ea'], ['浅蓝', '#e8f0fe'], ['浅红', '#fde8e8']];
+const CELL_FILLS = [[T('无'), ''], [T('浅灰'), '#f2f4f7'], [T('浅黄'), '#fff4d6'], [T('浅绿'), '#e6f4ea'], [T('浅蓝'), '#e8f0fe'], [T('浅红'), '#fde8e8']];
 // By hand, after the automatic layout or the AI: what is chosen here stays (table/controller.js).
 function tableMenu(x, y, cell, picker) {
   const t = cell.closest('table'), tr = cell.parentElement, r = tr.rowIndex, cells = selectedCells(cell);
@@ -282,21 +282,21 @@ function tableMenu(x, y, cell, picker) {
   const manual = t.querySelector('[data-hy-al],[data-hy-w],[data-hy-fill],tr[data-hy-role]') || t.dataset.hyTheme || t.dataset.hyHeadAl || t.dataset.hyKeep;
   const colours = t.querySelector('[data-hy-src*="bg="],[data-hy-src*="fg="]');
   showMenu(x, y, [
-    ...(picker ? [{ label: '插入新表格…', icon: 'table', run: picker }, '-'] : []),
-    { label: '插入', chips: ops([['上方行', 'rowAbove'], ['下方行', 'rowBelow'], ['左侧列', 'colLeft'], ['右侧列', 'colRight']]) },
-    { label: '删除', chips: ops([['行', 'delRow'], ['列', 'delCol'], ['整张表', 'delTable']]) },
-    { label: '与右侧单元格合并', run: () => tableOp(cell, 'merge') },
+    ...(picker ? [{ label: T('插入新表格…'), icon: 'table', run: picker }, '-'] : []),
+    { label: T('插入'), chips: ops([[T('上方行'), 'rowAbove'], [T('下方行'), 'rowBelow'], [T('左侧列'), 'colLeft'], [T('右侧列'), 'colRight']]) },
+    { label: T('删除'), chips: ops([[T('行'), 'delRow'], [T('列'), 'delCol'], [T('整张表'), 'delTable']]) },
+    { label: T('与右侧单元格合并'), run: () => tableOp(cell, 'merge') },
     '-',
-    { label: '本列对齐', chips: [['左', 'left'], ['中', 'center'], ['右', 'right']].map(([label, a]) => ({ label, on: align === a, run: set('align', cell, a) })) },
-    { label: '本列宽度', chips: [['不折行', 'narrow'], ['自动', ''], ['加宽', 'wide']].map(([label, w]) => ({ label, on: width === w, run: set('width', cell, w) })) },
-    { label: '本行是', chips: [['表头', 'head'], ['分组', 'group'], ['合计', 'total'], ['普通', 'data']].map(([label, k]) => ({ label, on: role === k, run: set('role', cell, k) })) },
-    ...(role === 'head' ? [{ label: '表头对齐', chips: [['随列', 'column'], ['左', 'left'], ['中', 'center']].map(([label, a]) => ({ label, on: an.headAlign === a, run: set('headAlign', cell, a) })) }] : []),
-    { label: cells.length > 1 ? `底色（${cells.length} 格）` : '底色', chips: CELL_FILLS.map(([label, v]) => ({ label, swatch: v || 'none', run: set('fill', cells, v) })) },
-    ...(colours ? [{ label: '原表颜色', chips: [['保留', true], ['去掉', false]].map(([label, v]) => ({ label, on: an.keepColors === v, run: set('keepColors', cell, v) })) }] : []),
-    { label: '表格样式', chips: TB_THEME_NAMES.map((name) => ({ label: TB_THEMES[name].label, on: an.theme === name, run: set('theme', cell, name) })) },
+    { label: T('本列对齐'), chips: [[T('左'), 'left'], [T('中'), 'center'], [T('右'), 'right']].map(([label, a]) => ({ label, on: align === a, run: set('align', cell, a) })) },
+    { label: T('本列宽度'), chips: [[T('不折行'), 'narrow'], [T('自动'), ''], [T('加宽'), 'wide']].map(([label, w]) => ({ label, on: width === w, run: set('width', cell, w) })) },
+    { label: T('本行是'), chips: [[T('表头'), 'head'], [T('分组'), 'group'], [T('合计'), 'total'], [T('普通'), 'data']].map(([label, k]) => ({ label, on: role === k, run: set('role', cell, k) })) },
+    ...(role === 'head' ? [{ label: T('表头对齐'), chips: [[T('随列'), 'column'], [T('左'), 'left'], [T('中'), 'center']].map(([label, a]) => ({ label, on: an.headAlign === a, run: set('headAlign', cell, a) })) }] : []),
+    { label: cells.length > 1 ? T`底色（${cells.length} 格）` : T('底色'), chips: CELL_FILLS.map(([label, v]) => ({ label, swatch: v || 'none', run: set('fill', cells, v) })) },
+    ...(colours ? [{ label: T('原表颜色'), chips: [[T('保留'), true], [T('去掉'), false]].map(([label, v]) => ({ label, on: an.keepColors === v, run: set('keepColors', cell, v) })) }] : []),
+    { label: T('表格样式'), chips: TB_THEME_NAMES.map((name) => ({ label: TB_THEMES[name].label, on: an.theme === name, run: set('theme', cell, name) })) },
     '-',
-    ...(manual ? [{ label: '清除我的调整', run: () => tbClearManual(t) }] : []),
-    { label: tbAiPlan(t) ? '让 AI 重新考虑这张表' : 'AI 优化这张表', icon: 'write-ai', run: () => styleTablesByAi([t], !!tbAiPlan(t)) },
+    ...(manual ? [{ label: T('清除我的调整'), run: () => tbClearManual(t) }] : []),
+    { label: tbAiPlan(t) ? T('让 AI 重新考虑这张表') : T('AI 优化这张表'), icon: 'write-ai', run: () => styleTablesByAi([t], !!tbAiPlan(t)) },
   ]);
 }
 function tablePicker(button) {
@@ -304,14 +304,14 @@ function tablePicker(button) {
   let box = $('#tbl-picker');
   if (!box) { box = document.createElement('div'); box.id = 'tbl-picker'; box.className = 'tbl-picker'; document.body.appendChild(box); }
   box.innerHTML = '<div class="tbl-grid">' + Array.from({ length: 80 }, (_, i) => `<span data-r="${Math.floor(i / 10) + 1}" data-c="${i % 10 + 1}"></span>`).join('') +
-    '</div><div class="tbl-size muted small">选择表格大小</div>';
+    `</div><div class="tbl-size muted small">${T('选择表格大小')}</div>`;
   const r = button.getBoundingClientRect();
   box.style.left = Math.min(r.left, innerWidth - 260) + 'px'; box.style.top = r.bottom + 4 + 'px';
   box.classList.remove('hidden');
   box.onmouseover = (e) => {
     const s = e.target.closest('span'); if (!s) return;
     $$('span', box).forEach((c) => c.classList.toggle('on', +c.dataset.r <= +s.dataset.r && +c.dataset.c <= +s.dataset.c));
-    $('.tbl-size', box).textContent = `${s.dataset.r} 行 × ${s.dataset.c} 列`;
+    $('.tbl-size', box).textContent = T`${s.dataset.r} 行 × ${s.dataset.c} 列`;
   };
   box.onmousedown = (e) => e.preventDefault();
   box.onclick = (e) => {
@@ -344,12 +344,12 @@ function formatMenu(button) {
   const cmd = (label, name, icon) => ({ label, icon, run: keep(() => execIn(editor, name)) });
   const r = button.getBoundingClientRect();
   showMenu(r.left, r.bottom + 4, [
-    ...[['2', '小'], ['3', '正常'], ['4', '大'], ['5', '特大']].map(([v, n]) => ({ label: `字号：${n}`, run: keep(() => execIn(editor, 'fontSize', v)) })),
-    '-', cmd('下划线', 'underline'), cmd('删除线', 'strikeThrough'),
-    { label: '文字颜色…', run: keep(() => $('#fmt-color').click()) }, { label: '高亮…', run: keep(() => $('#fmt-hilite').click()) },
-    '-', cmd('减少缩进', 'outdent', 'outdent'), cmd('增加缩进', 'indent', 'indent'), cmd('分隔线', 'insertHorizontalRule'),
-    { label: '表格…', icon: 'table', run: keep(() => setTimeout(() => $('#cmp-table').onclick({ currentTarget: button }))) },
-    '-', cmd('清除格式', 'removeFormat', 'eraser'),
+    ...[['2', T('小')], ['3', T('正常')], ['4', T('大')], ['5', T('特大')]].map(([v, n]) => ({ label: T`字号：${n}`, run: keep(() => execIn(editor, 'fontSize', v)) })),
+    '-', cmd(T('下划线'), 'underline'), cmd(T('删除线'), 'strikeThrough'),
+    { label: T('文字颜色…'), run: keep(() => $('#fmt-color').click()) }, { label: T('高亮…'), run: keep(() => $('#fmt-hilite').click()) },
+    '-', cmd(T('减少缩进'), 'outdent', 'outdent'), cmd(T('增加缩进'), 'indent', 'indent'), cmd(T('分隔线'), 'insertHorizontalRule'),
+    { label: T('表格…'), icon: 'table', run: keep(() => setTimeout(() => $('#cmp-table').onclick({ currentTarget: button }))) },
+    '-', cmd(T('清除格式'), 'removeFormat', 'eraser'),
   ]);
   $$('#menu button').forEach((b) => (b.onmousedown = (e) => e.preventDefault()));
 }
@@ -358,7 +358,7 @@ $('#cmp-format').onclick = (e) => formatMenu(e.currentTarget);
 $('#cmp-send-more').onclick = (e) => {
   const b = e.currentTarget, r = b.getBoundingClientRect();
   showMenu(r.left, r.top, [
-    { label: C.draft && C.draft.scheduleAt ? '修改定时…' : '定时发送…', icon: 'clock', run: () => $('#cmp-schedule').click() },
+    { label: C.draft && C.draft.scheduleAt ? T('修改定时…') : T('定时发送…'), icon: 'clock', run: () => $('#cmp-schedule').click() },
   ]);
   const m = $('#menu'), h = m.getBoundingClientRect().height;  // Above the button: the foot is at the window's bottom.
   m.style.top = Math.max(8, r.top - h - 4) + 'px';
@@ -380,7 +380,7 @@ on('spelling', ({ word, suggestions }) => {
   if ($('#composer').classList.contains('hidden')) return;
   showMenu(spellAt[0], spellAt[1], suggestions.length
     ? suggestions.map((s) => ({ label: s, run: () => { api('replaceMisspelled', { word: s }).then(() => { C.dirty = true; }).catch(fail); } }))
-    : [{ label: `没有「${word}」的拼写建议`, run: () => {} }]);
+    : [{ label: T`没有「${word}」的拼写建议`, run: () => {} }]);
   $$('#menu button').forEach((b) => (b.onmousedown = (e) => e.preventDefault()));  // Keep the word selected.
 });
 // Tab / Shift+Tab move between cells; Tab in the last cell adds a row.

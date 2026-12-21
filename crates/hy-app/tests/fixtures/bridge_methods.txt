@@ -1,4 +1,4 @@
-# 原 shell.py 的 BACKEND_METHODS（界面可调的后端方法），契约快照。
+# 原 shell.py 的 BACKEND_METHODS（界面可调的后端方法），契约快照；setLanguage 是 Rust 版新增（ADR-0006）。
 aboutAdd
 aboutDraft
 aboutEntry
@@ -131,6 +131,7 @@ setAutoReply
 setContactHidden
 setFeatureHidden
 setFlags
+setLanguage
 setMcp
 setPrefs
 setRuleEnabled

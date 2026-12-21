@@ -5,7 +5,7 @@
 
 S.groups = [];
 async function loadGroups() { try { S.groups = await api('recipientGroups'); } catch (e) { S.groups = []; } return S.groups; }
-const FIELD_LABEL = { to: '主送', cc: '抄送' };
+const FIELD_LABEL = { to: T('主送'), cc: T('抄送') };
 
 // ---------------------------------------------------------------- composer
 async function applyGroup(g) {
@@ -14,27 +14,27 @@ async function applyGroup(g) {
     setChips('to', res.to); setChips('cc', res.cc);
     if (res.cc.length) $('#row-cc').classList.remove('hidden');
     C.dirty = true; renderEncrypt();
-    toast(res.added ? `已从「${g.name}」添加 ${res.added} 位收件人` : `「${g.name}」里的人都已在收件人中`);
+    toast(res.added ? T`已从「${g.name}」添加 ${res.added} 位收件人` : T`「${g.name}」里的人都已在收件人中`);
   } catch (err) { fail(err); }
 }
 async function groupMenu(anchor) {
   await loadGroups();
   const r = anchor.getBoundingClientRect();
-  const used = S.groups.slice(0, 15).map((g) => ({ label: `${g.name}（${g.members.length}）`, icon: 'contacts', run: () => applyGroup(g) }));
-  if (S.groups.length > 15) used.push({ label: `搜索全部 ${S.groups.length} 个组…`, icon: 'search', run: pickGroup });  // V6
+  const used = S.groups.slice(0, 15).map((g) => ({ label: T`${g.name}（${g.members.length}）`, icon: 'contacts', run: () => applyGroup(g) }));
+  if (S.groups.length > 15) used.push({ label: T`搜索全部 ${S.groups.length} 个组…`, icon: 'search', run: pickGroup });  // V6
   const current = [...chipsValue('to').map((a) => [a, 'to']), ...chipsValue('cc').map((a) => [a, 'cc'])];
   showMenu(r.left, r.bottom + 4, [...used, ...(used.length ? ['-'] : []),
-    ...(current.length ? [{ label: '将当前收件人存为组…', icon: 'draft', run: () => editGroup(null, current.map(([a, field]) => ({ ...(parseAddressList(a)[0] || { email: a }), field }))) }] : []),
-    { label: '新建收件人组…', icon: 'contacts', run: () => editGroup(null) }]);  // Edit and delete live in 通讯录 › 收件人组.
+    ...(current.length ? [{ label: T('将当前收件人存为组…'), icon: 'draft', run: () => editGroup(null, current.map(([a, field]) => ({ ...(parseAddressList(a)[0] || { email: a }), field }))) }] : []),
+    { label: T('新建收件人组…'), icon: 'contacts', run: () => editGroup(null) }]);  // Edit and delete live in 通讯录 › 收件人组.
 }
 $('#cmp-groups').onclick = (e) => groupMenu(e.currentTarget);
 // More groups than the menu shows: type part of a name (or a member) and pick one.
 async function pickGroup() {
   const list = (q) => S.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.members.some((m) => `${m.name || ''} ${m.email}`.toLowerCase().includes(q)));
-  const items = (q) => list(q).map((g) => `<button data-gid="${esc(g.id)}"><i data-icon="contacts"></i><span class="tpl-name">${esc(g.name)}</span><span class="muted small tpl-sub">${g.members.length} 人</span></button>`).join('')
-    || '<p class="muted small">没有匹配的组</p>';
-  const g = await promptDialog({ title: '选择收件人组',
-    body: '<input id="grp-q" type="search" spellcheck="false" placeholder="组名或成员"><div class="pick-list tpl-pick" id="grp-list"></div>',
+  const items = (q) => list(q).map((g) => `<button data-gid="${esc(g.id)}"><i data-icon="contacts"></i><span class="tpl-name">${esc(g.name)}</span><span class="muted small tpl-sub">${T`${g.members.length} 人`}</span></button>`).join('')
+    || `<p class="muted small">${T('没有匹配的组')}</p>`;
+  const g = await promptDialog({ title: T('选择收件人组'),
+    body: `<input id="grp-q" type="search" spellcheck="false" placeholder="${T('组名或成员')}"><div class="pick-list tpl-pick" id="grp-list"></div>`,
     onOpen: (d, done) => {
       const draw = () => { $('#grp-list', d).innerHTML = items($('#grp-q', d).value.trim().toLowerCase()); renderIcons($('#grp-list', d));
         $$('[data-gid]', d).forEach((b) => (b.onclick = () => done(S.groups.find((x) => x.id === b.dataset.gid)))); };
@@ -47,7 +47,7 @@ async function pickGroup() {
 async function groupFromMessage(m) {
   try {
     const members = await api('messageRecipients', { mid: m.id });
-    if (!members.length) { toast('这封邮件没有可以保存的收件人', { error: true }); return; }
+    if (!members.length) { toast(T('这封邮件没有可以保存的收件人'), { error: true }); return; }
     editGroup(null, members);
   } catch (err) { fail(err); }
 }
@@ -58,32 +58,32 @@ async function groupFromMessage(m) {
 async function editGroup(group, preset) {
   const state = { name: group ? group.name : '', members: (preset || (group ? group.members : [])).map((m) => ({ ...m })) };
   const saved = await groupDialog(group, state, async (got) => {
-    if (!got.name) throw { message: '请填写组名称（必填）。', field: '#grp-name' };
-    if (!got.members.length) throw { message: '请至少添加一位成员（必填）。', field: '#grp-input' };
+    if (!got.name) throw { message: T('请填写组名称（必填）。'), field: '#grp-name' };
+    if (!got.members.length) throw { message: T('请至少添加一位成员（必填）。'), field: '#grp-input' };
     return api('saveRecipientGroup', { value: { id: group ? group.id : null, name: got.name, members: got.members } });
   });
   if (!saved) return null;
   await loadGroups(); renderGroups();
-  toast(group ? `收件人组「${saved.name}」已保存` : `已新建收件人组「${saved.name}」（${saved.members.length} 人）`);
+  toast(group ? T`收件人组「${saved.name}」已保存` : T`已新建收件人组「${saved.name}」（${saved.members.length} 人）`);
   return saved;
 }
 function groupDialog(group, state, submit) {
-  const body = `<label class="field-label" for="grp-name">组名称${reqMark()}</label>
-    <input type="text" id="grp-name" maxlength="40" placeholder="组名称，例如：项目周会（必填）" value="${esc(state.name)}">
-    <label class="field-label" for="grp-input">成员${reqMark()}</label>
-    <div class="grp-add"><input type="text" id="grp-input" spellcheck="false" placeholder="输入姓名或邮箱，从通讯录和最近联系人中选择；也可直接输入地址后回车">
-      <select id="grp-field" title="新成员默认为"><option value="to">主送</option><option value="cc">抄送</option></select></div>
-    <div class="grp-head muted small"><span id="grp-count"></span><span class="spacer"></span><a data-all="to">全部设为主送</a><a data-all="cc">全部设为抄送</a></div>
+  const body = `<label class="field-label" for="grp-name">${T`组名称${reqMark()}`}</label>
+    <input type="text" id="grp-name" maxlength="40" placeholder="${T('组名称，例如：项目周会（必填）')}" value="${esc(state.name)}">
+    <label class="field-label" for="grp-input">${T`成员${reqMark()}`}</label>
+    <div class="grp-add"><input type="text" id="grp-input" spellcheck="false" placeholder="${T('输入姓名或邮箱，从通讯录和最近联系人中选择；也可直接输入地址后回车')}">
+      <select id="grp-field" title="${T('新成员默认为')}"><option value="to">${T('主送')}</option><option value="cc">${T('抄送')}</option></select></div>
+    <div class="grp-head muted small"><span id="grp-count"></span><span class="spacer"></span><a data-all="to">${T('全部设为主送')}</a><a data-all="cc">${T('全部设为抄送')}</a></div>
     <div id="grp-members" class="grp-members"></div>`;
-  return promptDialog({ title: group ? '编辑收件人组' : '新建收件人组', okText: '保存', body, submit,
+  return promptDialog({ title: group ? T('编辑收件人组') : T('新建收件人组'), okText: T('保存'), body, submit,
     onOpen: (d) => {
       const input = $('#grp-input', d);
       const draw = () => drawGroupMembers(state);
       $('#grp-name', d).oninput = (e) => { state.name = e.target.value; };
       const add = (p) => {
-        if (!p || !EMAIL_RE.test(p.email)) { toast(`邮箱地址无效：${(p && p.email) || ''}`, { error: true }); return; }
+        if (!p || !EMAIL_RE.test(p.email)) { toast(T`邮箱地址无效：${(p && p.email) || ''}`, { error: true }); return; }
         const same = state.members.find((m) => m.email.toLowerCase() === p.email.toLowerCase());
-        if (same) toast(`${same.name || same.email} 已在组里`);
+        if (same) toast(T`${same.name || same.email} 已在组里`);
         else state.members.push({ name: p.name || '', email: p.email, field: $('#grp-field', d).value });
         input.value = ''; draw(); input.focus();
         const list = $('#grp-members', d); list.scrollTop = list.scrollHeight;
@@ -130,17 +130,17 @@ function groupDialog(group, state, submit) {
 function drawGroupMembers(state) {
   const box = $('#grp-members'); if (!box) return;
   const to = state.members.filter((m) => m.field === 'to').length;
-  $('#grp-count').textContent = state.members.length ? `${state.members.length} 人 · 主送 ${to} · 抄送 ${state.members.length - to}` : '';
+  $('#grp-count').textContent = state.members.length ? T`${state.members.length} 人 · 主送 ${to} · 抄送 ${state.members.length - to}` : '';
   box.innerHTML = state.members.length ? state.members.map((m, i) => `<div class="grp-row" data-i="${i}">${avatarHtml(m.name, m.email, 'sm')}
       <div class="t"><div>${esc(m.name || m.email)}</div><div class="muted small">${esc(m.email)}</div></div>
       <span class="seg sm">${['to', 'cc'].map((f) => `<button data-field="${f}" class="${m.field === f ? 'on' : ''}">${FIELD_LABEL[f]}</button>`).join('')}</span>
-      <button class="icon-btn grp-del" title="移出这个组">×</button></div>`).join('')
-    : '<p class="muted small grp-empty">还没有成员。在上面输入姓名或邮箱添加。</p>';
+      <button class="icon-btn grp-del" title="${T('移出这个组')}">×</button></div>`).join('')
+    : `<p class="muted small grp-empty">${T('还没有成员。在上面输入姓名或邮箱添加。')}</p>`;
 }
 
 // ---------------------------------------------------------------- 通讯录 › 收件人组
 // Listed under 个人通讯录 in the contacts tree (contacts.js); the card shows the members.
-function groupCounts(g) { const to = g.members.filter((m) => m.field === 'to').length; return `${g.members.length} 人（主送 ${to}，抄送 ${g.members.length - to}）`; }
+function groupCounts(g) { const to = g.members.filter((m) => m.field === 'to').length; return T`${g.members.length} 人（主送 ${to}，抄送 ${g.members.length - to}）`; }
 function renderGroups() {
   if (S.local !== 'contacts') return;
   renderTree();
@@ -148,20 +148,20 @@ function renderGroups() {
 }
 function showGroups() {
   CT.token++; CT.mode = 'groups'; CT.dn = null; CT.person = null; CT.group = null;
-  renderTree(); $('#ct-title').textContent = '收件人组'; drawGroups(); renderCard(null);
+  renderTree(); $('#ct-title').textContent = T('收件人组'); drawGroups(); renderCard(null);
 }
 function drawGroups() {
   const q = $('#ct-search').value.trim().toLowerCase();
   const rows = S.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.members.some((m) => `${m.name || ''} ${m.email}`.toLowerCase().includes(q)));
-  $('#ct-sub').textContent = q ? `${rows.length} / ${S.groups.length} 个组` : `${S.groups.length} 个组 · 只保存在这台电脑，已加密`;
+  $('#ct-sub').textContent = q ? T`${rows.length} / ${S.groups.length} 个组` : T`${S.groups.length} 个组 · 只保存在这台电脑，已加密`;
   const list = $('#ct-list');
   list.innerHTML = rows.map((g) => {
-    const names = g.members.slice(0, 4).map((m) => m.name || m.email).join('、') + (g.members.length > 4 ? ' 等' : '');
-    return `<div class="row ct-grp${CT.group === g.id ? ' sel' : ''}" data-gid="${esc(g.id)}" role="option" title="双击给这组写邮件">
+    const names = g.members.slice(0, 4).map((m) => m.name || m.email).join(T('、')) + (g.members.length > 4 ? T(' 等') : '');
+    return `<div class="row ct-grp${CT.group === g.id ? ' sel' : ''}" data-gid="${esc(g.id)}" role="option" title="${T('双击给这组写邮件')}">
       <span class="avatar grp-icon"><i data-icon="contacts"></i></span>
       <div class="main"><div class="line1"><span class="who">${esc(g.name)}</span></div><div class="prev">${groupCounts(g)} · ${esc(names)}</div></div></div>`;
-  }).join('') + (rows.length ? '' : `<div class="list-foot">${q ? '没有匹配的组' : '把常一起写信的人存为一个组，每人可设为主送或抄送；写信时点收件人旁的「收件人组」一键添加。'}</div>`)
-    + '<div class="list-foot"><button class="btn ghost sm" id="ct-grp-new">新建收件人组…</button></div>';
+  }).join('') + (rows.length ? '' : `<div class="list-foot">${q ? T('没有匹配的组') : T('把常一起写信的人存为一个组，每人可设为主送或抄送；写信时点收件人旁的「收件人组」一键添加。')}</div>`)
+    + `<div class="list-foot"><button class="btn ghost sm" id="ct-grp-new">${T('新建收件人组…')}</button></div>`;
   renderIcons(list);
 }
 function showGroup(id) {
@@ -174,16 +174,16 @@ function showGroup(id) {
     <span class="avatar xl grp-icon"><i data-icon="contacts"></i></span>
     <h1>${esc(g.name)}</h1><p class="muted">${groupCounts(g)}</p>
     <div class="grp-members grp-card-members">${g.members.map((m) => `<div class="grp-row">${avatarHtml(m.name, m.email, 'sm')}
-      <div class="t"><div>${esc(m.name || m.email)}</div><div class="muted small">${esc(m.email)}</div></div><span class="tag">${FIELD_LABEL[m.field] || '主送'}</span></div>`).join('')}</div>
+      <div class="t"><div>${esc(m.name || m.email)}</div><div class="muted small">${esc(m.email)}</div></div><span class="tag">${FIELD_LABEL[m.field] || T('主送')}</span></div>`).join('')}</div>
     <div class="ct-actions">
-      <button class="btn primary" id="grp-write"><i data-icon="pen"></i>写邮件</button>
-      <button class="btn ghost" id="grp-edit">编辑</button><button class="btn ghost danger" id="grp-delete">删除</button>
+      <button class="btn primary" id="grp-write"><i data-icon="pen"></i>${T('写邮件')}</button>
+      <button class="btn ghost" id="grp-edit">${T('编辑')}</button><button class="btn ghost danger" id="grp-delete">${T('删除')}</button>
     </div></div>`;
   renderIcons(card);
   $('#grp-write').onclick = () => writeToGroup(g);
   $('#grp-edit').onclick = () => editGroup(g);
   $('#grp-delete').onclick = async () => {
-    if (!(await confirmDialog('删除收件人组', `确定删除收件人组「${g.name}」吗？已写好的邮件不受影响。`, '删除', true))) return;
+    if (!(await confirmDialog(T('删除收件人组'), T`确定删除收件人组「${g.name}」吗？已写好的邮件不受影响。`, T('删除'), true))) return;
     try { S.groups = await api('deleteRecipientGroup', { group_id: g.id }); CT.group = null; renderGroups(); renderCard(null); } catch (err) { fail(err); }
   };
 }

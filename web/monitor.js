@@ -5,28 +5,28 @@
    所以样式都写在标签上，颜色深浅主题都看得清。No app.js globals. */
 
 const MON_LEVELS = {  // rank: higher = worse.
-  OK: { rank: 0, text: '正常', color: '#16a34a' },
-  UNKNOWN: { rank: 1, text: '未知', color: '#d97706' },
-  WARNING: { rank: 2, text: '警告', color: '#d97706' },
-  CRITICAL: { rank: 3, text: '严重', color: '#dc2626' },
+  OK: { rank: 0, text: T('正常'), color: '#16a34a' },
+  UNKNOWN: { rank: 1, text: T('未知'), color: '#d97706' },
+  WARNING: { rank: 2, text: T('警告'), color: '#d97706' },
+  CRITICAL: { rank: 3, text: T('严重'), color: '#dc2626' },
 };
 const MON_ALIAS = { WARN: 'WARNING', CRIT: 'CRITICAL', ERROR: 'CRITICAL', FAIL: 'CRITICAL', FAILED: 'CRITICAL', DOWN: 'CRITICAL' };
 // Check name (part before ':') → [group, Chinese name]. Unknown names fall into 其他 under their own name.
 const MON_CHECKS = {
-  gr_members: ['数据库集群', '集群成员'], gr_queue: ['数据库集群', '复制队列'], read_only: ['数据库集群', '只读设置'], binlog: ['数据库集群', 'binlog 占用'],
-  backup: ['备份', '数据库备份'],
-  proxysql_writer: ['数据库代理', '写节点'], proxysql_ports: ['数据库代理', '端口'],
-  bi_site: ['站点与服务', 'BI 站点'], crm_site: ['站点与服务', 'CRM 站点'], ipam_scan: ['站点与服务', 'IPAM 扫描'],
-  local_disk: ['磁盘', '本机磁盘'], remote_disk: ['磁盘', '远程磁盘'],
-  job_logs: ['定时任务', '任务日志'],
-  monitor_self: ['巡检程序', '自检'],
+  gr_members: [T('数据库集群'), T('集群成员')], gr_queue: [T('数据库集群'), T('复制队列')], read_only: [T('数据库集群'), T('只读设置')], binlog: [T('数据库集群'), T('binlog 占用')],
+  backup: [T('备份'), T('数据库备份')],
+  proxysql_writer: [T('数据库代理'), T('写节点')], proxysql_ports: [T('数据库代理'), T('端口')],
+  bi_site: [T('站点与服务'), T('BI 站点')], crm_site: [T('站点与服务'), T('CRM 站点')], ipam_scan: [T('站点与服务'), T('IPAM 扫描')],
+  local_disk: [T('磁盘'), T('本机磁盘')], remote_disk: [T('磁盘'), T('远程磁盘')],
+  job_logs: [T('定时任务'), T('任务日志')],
+  monitor_self: [T('巡检程序'), T('自检')],
 };
-const MON_JOBS = { meb: 'MEB 数据库备份', bi_main: 'BI 主站同步', bi_dr: 'BI 灾备', config: '配置检查', minio_main: 'MinIO 主站同步', minio_dr: 'MinIO 灾备同步' };
-const MON_GROUPS = ['数据库集群', '备份', '数据库代理', '站点与服务', '磁盘', '定时任务', '巡检程序', '其他'];
+const MON_JOBS = { meb: T('MEB 数据库备份'), bi_main: T('BI 主站同步'), bi_dr: T('BI 灾备'), config: T('配置检查'), minio_main: T('MinIO 主站同步'), minio_dr: T('MinIO 灾备同步') };
+const MON_GROUPS = [T('数据库集群'), T('备份'), T('数据库代理'), T('站点与服务'), T('磁盘'), T('定时任务'), T('巡检程序'), T('其他')];
 const MON_HINTS = [  // Plain-language hint for messages that are not self-explanatory.
-  [/no matching result line/i, '日志里没找到这次任务的结果，可能任务没有运行、还没跑完，或日志格式变了'],
-  [/connection failed/i, '连不上'],
-  [/not listening/i, '端口没有在监听'],
+  [/no matching result line/i, T('日志里没找到这次任务的结果，可能任务没有运行、还没跑完，或日志格式变了')],
+  [/connection failed/i, T('连不上')],
+  [/not listening/i, T('端口没有在监听')],
 ];
 const monEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -64,7 +64,7 @@ function monParse(subject, text) {
 // "job_logs:minio_dr" → {group, name, target}; "remote_disk:root@10.0.0.1" → target 10.0.0.1.
 function monName(check) {
   const [base, ...rest] = check.split(':'), target = rest.join(':').replace(/^[^@]*@/, '');
-  const [group, name] = MON_CHECKS[base] || ['其他', base];
+  const [group, name] = MON_CHECKS[base] || [T('其他'), base];
   if (base === 'job_logs' && target) return { group, name: MON_JOBS[target] || target, target: '' };
   return { group, name, target };
 }
@@ -99,25 +99,25 @@ function monitorReport(subject, text) {
   const bad = rep.rows.filter((r) => r.level !== 'OK').sort((a, b) => MON_LEVELS[b.level].rank - MON_LEVELS[a.level].rank);
   const L = MON_LEVELS[rep.level], ok = rep.rows.length - bad.length;
   const counts = Object.keys(MON_LEVELS).filter((k) => k !== 'OK').map((k) => [k, bad.filter((r) => r.level === k).length]).filter(([, n]) => n);
-  const title = bad.length ? `${bad.length} 项需要看` : '全部正常';
-  const sub = [`共 ${rep.rows.length} 项`, `正常 ${ok}`, ...counts.map(([k, n]) => `${MON_LEVELS[k].text} ${n}`)].join(' · ');
+  const title = bad.length ? T`${bad.length} 项需要看` : T('全部正常');
+  const sub = [T`共 ${rep.rows.length} 项`, T`正常 ${ok}`, ...counts.map(([k, n]) => `${MON_LEVELS[k].text} ${n}`)].join(' · ');
   let html = `<div style="border-radius:10px;padding:14px 16px;margin-bottom:14px;border:1px solid ${L.color};background:${L.color}1a">` +
     `<div style="font-size:20px;font-weight:700;color:${L.color}">${bad.length ? '⚠' : '✓'} ${title}</div><div style="opacity:.75;font-size:13px">${sub}</div></div>`;
   if (rep.changes.length) {
-    html += `<div style="font-weight:600;margin:4px 0">和上一封相比有变化</div><table style="${MON_TABLE};margin-bottom:12px">${rep.changes.map((r) => monLine(r, false)).join('')}</table>`;
+    html += `<div style="font-weight:600;margin:4px 0">${T('和上一封相比有变化')}</div><table style="${MON_TABLE};margin-bottom:12px">${rep.changes.map((r) => monLine(r, false)).join('')}</table>`;
   }
-  if (bad.length) html += `<div style="font-weight:600;margin:4px 0">需要看</div><table style="${MON_TABLE};margin-bottom:12px">${bad.map((r) => monLine(r, true)).join('')}</table>`;
+  if (bad.length) html += `<div style="font-weight:600;margin:4px 0">${T('需要看')}</div><table style="${MON_TABLE};margin-bottom:12px">${bad.map((r) => monLine(r, true)).join('')}</table>`;
   const groups = MON_GROUPS.map((g) => [g, rep.rows.filter((r) => monName(r.check).group === g)]).filter(([, rs]) => rs.length);
-  html += `<div style="font-weight:600;margin:4px 0">全部检查项</div>` + groups.map(([g, rs]) => {
+  html += `<div style="font-weight:600;margin:4px 0">${T('全部检查项')}</div>` + groups.map(([g, rs]) => {
     const worst = rs.reduce((a, r) => (MON_LEVELS[r.level].rank > MON_LEVELS[a].rank ? r.level : a), 'OK');
     const nOk = rs.filter((r) => r.level === 'OK').length;
     return `<details${worst === 'OK' ? '' : ' open'} style="border-top:1px solid rgba(127,127,127,.25);padding:6px 0">` +
       `<summary style="cursor:pointer;list-style-position:inside"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${MON_LEVELS[worst].color};margin:0 6px 1px 2px"></span>` +
-      `<b>${g}</b> <span style="opacity:.6;font-size:13px">${nOk}/${rs.length} 正常</span></summary>` +
+      `<b>${g}</b> <span style="opacity:.6;font-size:13px">${T`${nOk}/${rs.length} 正常`}</span></summary>` +
       `<table style="${MON_TABLE};margin:4px 0 2px 16px">${rs.map((r) => monLine(r, false)).join('')}</table></details>`;
   }).join('');
   const raw = text.replace(/\r\n?/g, '\n').split(/\n\s*Disclaimer:/i)[0].trim();
-  html += `<details style="border-top:1px solid rgba(127,127,127,.25);padding:6px 0;margin-top:6px"><summary style="cursor:pointer;opacity:.7">看原文</summary>` +
+  html += `<details style="border-top:1px solid rgba(127,127,127,.25);padding:6px 0;margin-top:6px"><summary style="cursor:pointer;opacity:.7">${T('看原文')}</summary>` +
     `<pre style="font-family:Consolas,Menlo,monospace;font-size:12px;line-height:1.5;white-space:pre-wrap;margin:6px 0 0">${monEsc(raw)}</pre></details>`;
   return html;
 }

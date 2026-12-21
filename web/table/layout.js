@@ -7,11 +7,11 @@
    Pure functions; text is measured by the caller's measure(text, bold) -> px. */
 
 const TB_THEMES = {
-  business: { label: '简洁商务', padY: 7, padX: 12, top: '1px solid #c4cad4', head: { bg: '#f2f4f7', fg: '#1d2939', line: '1px solid #c4cad4' },
+  business: { label: T('简洁商务'), padY: 7, padX: 12, top: '1px solid #c4cad4', head: { bg: '#f2f4f7', fg: '#1d2939', line: '1px solid #c4cad4' },
     rule: '1px solid #eaecf0', bottom: '1px solid #c4cad4', zebra: '', total: { bg: '#f9fafb', line: '1px solid #98a2b3' }, group: { bg: '#f9fafb', fg: '#344054' }, note: '#667085' },
-  compact: { label: '紧凑数据', padY: 4, padX: 8, top: '1px solid #c4cad4', head: { bg: '#f2f4f7', fg: '#1d2939', line: '1px solid #c4cad4' },
+  compact: { label: T('紧凑数据'), padY: 4, padX: 8, top: '1px solid #c4cad4', head: { bg: '#f2f4f7', fg: '#1d2939', line: '1px solid #c4cad4' },
     rule: '', bottom: '1px solid #c4cad4', zebra: '#f9fafb', total: { bg: '#f2f4f7', line: '1px solid #98a2b3' }, group: { bg: '#eef1f5', fg: '#344054' }, note: '#667085' },
-  report: { label: '正式报告', padY: 6, padX: 12, top: '2px solid #344054', head: { bg: '', fg: '', line: '1px solid #344054' },
+  report: { label: T('正式报告'), padY: 6, padX: 12, top: '2px solid #344054', head: { bg: '', fg: '', line: '1px solid #344054' },
     rule: '', bottom: '2px solid #344054', zebra: '', total: { bg: '', line: '1px solid #344054' }, group: { bg: '', fg: '#1d2939' }, note: '#667085' },
 };
 const TB_THEME_NAMES = Object.keys(TB_THEMES);

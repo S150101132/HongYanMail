@@ -7,6 +7,7 @@ use crate::records::Records;
 use chrono::{DateTime, Local};
 use hy_core::address::normalize_recipients;
 use hy_core::attachment::{DraftAttachment, validate};
+use hy_core::i18n::pick;
 use hy_core::{AppResult, ErrorCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -186,7 +187,7 @@ impl DraftStore {
             .map(|(id, modified)| {
                 let subject = match self.records.read::<Draft>(&id) {
                     Ok(Some(d)) => d.subject,
-                    _ => "（无法读取，原草稿已保留）".to_owned(),
+                    _ => pick("（无法读取，原草稿已保留）", "(Can't be read; the original draft was kept)").to_owned(),
                 };
                 let modified = DateTime::<Local>::from(modified).format("%Y-%m-%d %H:%M").to_string();
                 DraftSummary { local_id: id, subject, modified }

@@ -9,6 +9,8 @@ pub mod parse;
 pub mod sanitize;
 pub mod text;
 
-pub use parse::{AttachmentInfo, IMAGE_TYPES, MessageDocument, clean_name, decode_unlabeled, leaf_names, parse_mime};
+pub use parse::{
+    AttachmentInfo, IMAGE_TYPES, MessageDocument, clean_name, decode_unlabeled, leaf_names, no_body, parse_mime,
+};
 pub use sanitize::{CidResources, normalize_cid, sanitize_html, sanitize_rich_html};
 pub use text::html_to_text;

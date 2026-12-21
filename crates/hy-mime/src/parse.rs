@@ -3,6 +3,7 @@
 use crate::sanitize::{CidResources, normalize_cid, sanitize_html, sanitize_rich_html};
 use crate::text::html_to_text;
 use hy_core::consent::EncryptionState;
+use hy_core::i18n::pick;
 use mailparse::{DispositionType, ParsedMail};
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -17,7 +18,14 @@ pub const MAX_DEPTH: usize = 30;
 pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// 有些发件人引用时丢了文件名（reply_..._att4.blob）：这类名字换成内容本身显示的扩展名，图标、预览和打开才都正常。
 const GENERIC_EXTENSIONS: [&str; 6] = ["", ".blob", ".bin", ".dat", ".tmp", ".octet-stream"];
-const UNNAMED: &str = "未命名附件";
+/// 没有正文时显示的那句（存档扫描据此当作空正文）。
+pub fn no_body() -> &'static str {
+    pick("此邮件没有可显示的正文。", "This message has no text to show.")
+}
+
+fn unnamed() -> &'static str {
+    pick("未命名附件", "Unnamed attachment")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct AttachmentInfo {
@@ -78,10 +86,10 @@ fn true_name(name: &str, media_type: &str, payload: Option<&[u8]>) -> (String, S
 
 /// 附件名去掉路径和控制字符，最长 255 字；空的叫“未命名附件”。
 pub fn clean_name(filename: Option<&str>) -> String {
-    let base = filename.unwrap_or(UNNAMED).replace('\\', "/");
+    let base = filename.unwrap_or(unnamed()).replace('\\', "/");
     let base = base.rsplit('/').next().unwrap_or("");
     let name: String = base.chars().filter(|c| !c.is_control()).take(255).collect();
-    if name.is_empty() { UNNAMED.to_owned() } else { name }
+    if name.is_empty() { unnamed().to_owned() } else { name }
 }
 
 fn header<'a>(part: &'a ParsedMail<'a>, name: &str) -> Option<String> {
@@ -266,11 +274,23 @@ pub fn parse_mime(raw: &[u8], remote_id: &str, rich: bool) -> MessageDocument {
     };
     let note = |doc: &mut MessageDocument, text: &str| doc.text = text.to_owned();
     if raw.len() > MAX_RAW_BYTES {
-        note(&mut doc, "邮件原始内容超出大小限制，未加载正文。");
+        note(
+            &mut doc,
+            pick(
+                "邮件原始内容超出大小限制，未加载正文。",
+                "The message is over the size limit, so its text was not loaded.",
+            ),
+        );
         return doc;
     }
     let Ok(message) = mailparse::parse_mail(raw) else {
-        note(&mut doc, "邮件格式损坏或层级超出限制，未加载正文。");
+        note(
+            &mut doc,
+            pick(
+                "邮件格式损坏或层级超出限制，未加载正文。",
+                "The message is damaged or nested too deeply, so its text was not loaded.",
+            ),
+        );
         return doc;
     };
     for h in &message.headers {
@@ -281,10 +301,22 @@ pub fn parse_mime(raw: &[u8], remote_id: &str, rich: bool) -> MessageDocument {
         let enveloped = mimetype != "multipart/encrypted"
             && message.ctype.params.get("smime-type").is_some_and(|t| t.eq_ignore_ascii_case("enveloped-data"));
         if enveloped {
-            note(&mut doc, "加密邮件已锁定，请解锁证书后解密。");
+            note(
+                &mut doc,
+                pick(
+                    "加密邮件已锁定，请解锁证书后解密。",
+                    "This encrypted message is locked. Unlock your certificate to decrypt it.",
+                ),
+            );
             doc.encryption_state = EncryptionState::Locked;
         } else {
-            note(&mut doc, "加密或签名封装格式尚不支持，未加载正文。");
+            note(
+                &mut doc,
+                pick(
+                    "加密或签名封装格式尚不支持，未加载正文。",
+                    "This encryption or signature format isn't supported, so the text was not loaded.",
+                ),
+            );
             doc.encryption_state = EncryptionState::Unsupported;
         }
         return doc;
@@ -299,11 +331,23 @@ pub fn parse_mime(raw: &[u8], remote_id: &str, rich: bool) -> MessageDocument {
     };
     match walk.visit(&message, "1", 0, false) {
         Err(Stop::TooDeep) => {
-            note(&mut doc, "邮件 MIME 层级超出限制，未加载正文。");
+            note(
+                &mut doc,
+                pick(
+                    "邮件 MIME 层级超出限制，未加载正文。",
+                    "The message is nested too deeply, so its text was not loaded.",
+                ),
+            );
             return doc;
         }
         Err(Stop::TooLarge) => {
-            note(&mut doc, "邮件解码内容超出大小限制，未加载正文。");
+            note(
+                &mut doc,
+                pick(
+                    "邮件解码内容超出大小限制，未加载正文。",
+                    "The decoded message is over the size limit, so its text was not loaded.",
+                ),
+            );
             return doc;
         }
         Ok(()) => {}
@@ -326,7 +370,7 @@ pub fn parse_mime(raw: &[u8], remote_id: &str, rich: bool) -> MessageDocument {
     } else if let Some(h) = &html {
         html_to_text(h)
     } else {
-        "此邮件没有可显示的正文。".to_owned()
+        no_body().to_owned()
     };
     doc.html = html;
     doc.attachments = attachments;

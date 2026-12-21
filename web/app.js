@@ -21,12 +21,16 @@ function api(method, params = {}) {
 function on(name, fn) { handlers[name] = fn; }
 
 // ---------------------------------------------------------------- state
+const localNames = (list) => list.map((f) => (f.role ? { ...f, name: T(f.name) } : f));
 const S = {
-  profile: null, prefs: {}, folders: [], folderId: null, local: null,
+  profile: null, prefs: {},  folderId: null, local: null,
   rows: [], total: null, more: false, loading: false, listToken: 0,
   selected: null, message: null, filter: 'all', search: null,
   allowRemote: new Set(), drafts: [], items: [], multi: new Set(), anchor: null,
-  shared: [], openBoxes: new Set(), open: new Set(), thread: new Map(), threadLoading: new Set(), counts: new Map(), sentSync: 0,
+   openBoxes: new Set(), open: new Set(), thread: new Map(), threadLoading: new Set(), counts: new Map(), sentSync: 0,
+  // 系统文件夹的名字服务器只给中文：收进来时换成界面语言。
+  get folders() { return this.folderList; }, set folders(list) { this.folderList = localNames(list); }, folderList: [],
+  get shared() { return this.sharedList; }, set shared(list) { this.sharedList = list.map((b) => (b.folders ? { ...b, folders: localNames(b.folders) } : b)); }, sharedList: [],
 };
 // A pop-out reader window loads this page as index.html#reader=<mid>.
 const READER_MID = (/^#reader=(.+)$/.exec(location.hash) || [])[1] ? decodeURIComponent(location.hash.slice(8)) : null;
@@ -57,27 +61,27 @@ function shortDate(d) {
   const hm = d.toTimeString().slice(0, 5);
   if (sameDay(d, now)) return hm;
   const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (sameDay(d, y)) return '昨天';
+  if (sameDay(d, y)) return T('昨天');
   const diff = (now - d) / 86400000;
-  if (diff < 6) return '周' + '日一二三四五六'[d.getDay()];
-  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (diff < 6) return weekday(d);
+  if (d.getFullYear() === now.getFullYear()) return T`${d.getMonth() + 1}月${d.getDate()}日`;
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 function longDate(d) {
   if (isNaN(d)) return '';
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]} ${d.toTimeString().slice(0, 5)}`;
+  return T`${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${weekday(d)} ${d.toTimeString().slice(0, 5)}`;
 }
 function groupOf(d) {
   const now = new Date();
-  if (sameDay(d, now)) return '今天';
+  if (sameDay(d, now)) return T('今天');
   const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (sameDay(d, y)) return '昨天';
+  if (sameDay(d, y)) return T('昨天');
   const startWeek = new Date(now); startWeek.setHours(0, 0, 0, 0); startWeek.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-  if (d >= startWeek) return '本周';
+  if (d >= startWeek) return T('本周');
   const lastWeek = new Date(startWeek); lastWeek.setDate(startWeek.getDate() - 7);
-  if (d >= lastWeek) return '上周';
-  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return '本月';
-  return `${d.getFullYear()}年${d.getMonth() + 1}月`;
+  if (d >= lastWeek) return T('上周');
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return T('本月');
+  return T`${d.getFullYear()}年${d.getMonth() + 1}月`;
 }
 function size(n) {
   if (n == null) return '';
@@ -129,11 +133,11 @@ function toast(text, opts = {}) {
   el.onmouseleave = () => { clearTimeout(timer); timer = setTimeout(gone, 2000); };
   return el;
 }
-function fail(err) { toast((err && err.message) || '操作未完成，请稍后重试。', { error: true }); }
+function fail(err) { toast((err && err.message) || T('操作未完成，请稍后重试。'), { error: true }); }
 // Something that cannot be taken back once done (a local draft deleted) is done only after its
 // 撤销 toast has gone; 撤销 puts it back. Closing the app meanwhile keeps it (the safe side).
 function afterUndo(text, commit, restore) {
-  toast(text, { action: { label: '撤销', run: () => restore && restore() }, expire: commit });
+  toast(text, { action: { label: T('撤销'), run: () => restore && restore() }, expire: commit });
 }
 
 // Any path shown with class path-link (its data-path) opens in Explorer on click.
@@ -143,7 +147,7 @@ document.addEventListener('click', (e) => {
   const path = el && (el.dataset.path || '').trim();
   if (!path) return;
   e.preventDefault();
-  api('revealPath', { path }).then((ok) => ok || toast('找不到这个位置，可能已移动或删除', { error: true })).catch(fail);
+  api('revealPath', { path }).then((ok) => ok || toast(T('找不到这个位置，可能已移动或删除'), { error: true })).catch(fail);
 });
 
 function showMenu(x, y, items, anchor) {
@@ -193,7 +197,7 @@ function hideMenu() {
 }
 
 // Required-field markers and in-page validation helpers (used by promptDialog and inline forms).
-const reqMark = (on = true, key = '') => `<span class="req-mark${on ? '' : ' hidden'}"${key ? ` data-req-for="${esc(key)}"` : ''} title="必填" aria-label="必填">*</span>`;
+const reqMark = (on = true, key = '') => `<span class="req-mark${on ? '' : ' hidden'}"${key ? ` data-req-for="${esc(key)}"` : ''} title="${T('必填')}" aria-label="${T('必填')}">*</span>`;
 function clearFieldInvalid(root) {
   if (!root) return;
   $$('.is-invalid', root).forEach((el) => { el.classList.remove('is-invalid'); el.removeAttribute('aria-invalid'); });
@@ -237,7 +241,7 @@ function bindClearInvalid(root, errorEl) {
 }
 
 let promptSeq = 0;
-function promptDialog({ title, text = '', body = '', okText = '确定', onOpen, collect, submit, danger }) {
+function promptDialog({ title, text = '', body = '', okText = T('确定'), onOpen, collect, submit, danger }) {
   return new Promise((resolve) => {
     const d = $('#prompt'), seq = ++promptSeq;
     let busy = false;
@@ -264,7 +268,7 @@ function promptDialog({ title, text = '', body = '', okText = '确定', onOpen, 
       try { const r = await submit(value); if (seq === promptSeq) done(r === undefined ? value : r); }
       catch (err) {
         if (seq !== promptSeq) return;
-        showFormError(host, error, (err && err.message) || '操作未完成，请稍后重试。', err && err.field);
+        showFormError(host, error, (err && err.message) || T('操作未完成，请稍后重试。'), err && err.field);
         ok.disabled = false;
       } finally { busy = false; }
     };
@@ -275,7 +279,7 @@ function promptDialog({ title, text = '', body = '', okText = '确定', onOpen, 
   });
 }
 // danger: the confirm button is red — for anything that deletes, discards or cannot be undone.
-const confirmDialog = (title, text, okText = '确定', danger = false) => promptDialog({ title, text, okText, danger, collect: () => true });
+const confirmDialog = (title, text, okText = T('确定'), danger = false) => promptDialog({ title, text, okText, danger, collect: () => true });
 
 // ---------------------------------------------------------------- theme
 function applyTheme(theme, density, surface) {
@@ -351,10 +355,10 @@ $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = $('#login-form'), errEl = $('#login-error');
   const user = $('#login-user').value.trim(), pass = $('#login-pass').value;
-  if (!user) { showFormError(form, errEl, '请填写邮箱账号（必填）。', '#login-user'); return; }
-  if (!pass) { showFormError(form, errEl, '请填写密码（必填）。', '#login-pass'); return; }
+  if (!user) { showFormError(form, errEl, T('请填写邮箱账号（必填）。'), '#login-user'); return; }
+  if (!pass) { showFormError(form, errEl, T('请填写密码（必填）。'), '#login-pass'); return; }
   const btn = $('#login-submit');
-  btn.disabled = true; btn.textContent = '正在登录…'; clearFormError(form, errEl);
+  btn.disabled = true; btn.textContent = T('正在登录…'); clearFormError(form, errEl);
   try {
     const profile = await api('login', { server: $('#login-server').value, username: user,
       password: pass, remember: $('#login-remember').checked });
@@ -362,7 +366,7 @@ $('#login-form').addEventListener('submit', async (e) => {
     await enterApp(profile);
   } catch (err) {
     errEl.textContent = err.message;
-  } finally { btn.disabled = false; btn.textContent = '登录'; }
+  } finally { btn.disabled = false; btn.textContent = T('登录'); }
 });
 
 // ---------------------------------------------------------------- app
@@ -374,7 +378,7 @@ async function enterApp(profile) {
   $('#login').classList.add('hidden'); $('#boot').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#me-name').textContent = profile.name || profile.account;
   $('#me-mail').textContent = profile.account.split('@')[0];
-  $('#btn-account').title = `${profile.name || profile.account}
+  $('#btn-account').title = T`${profile.name || profile.account}
 ${profile.account}
 点击打开设置`;
   avatar($('#me-avatar'), profile.name, profile.account);
@@ -407,7 +411,7 @@ function popOut(id) { if (id && S.local !== 'drafts' && S.local !== 'outbox') ap
 // Changes made in a pop-out reach the main window's list (read state, star, deletion).
 function notifyMain(value) { if (READER_MID) api('notifyMain', { name: 'mailChanged', value }).catch(() => {}); }
 async function readerAct(act, m) {
-  if (m.imported && ['flag', 'unread', 'delete', 'move'].includes(act)) { toast(m.archived ? '这是本地存档中的邮件，只能阅读、回复和转发' : '这是从本机文件打开的邮件，只能阅读、回复和转发'); return true; }
+  if (m.imported && ['flag', 'unread', 'delete', 'move'].includes(act)) { toast(m.archived ? T('这是本地存档中的邮件，只能阅读、回复和转发') : T('这是从本机文件打开的邮件，只能阅读、回复和转发')); return true; }
   if (act === 'flag' || act === 'unread') {
     const flags = act === 'flag' ? { flagged: !m.flags.flagged } : { read: false };
     const before = { ...m.flags };
@@ -415,7 +419,7 @@ async function readerAct(act, m) {
     try {
       await api('setFlags', { mid: m.id, read: flags.read ?? null, flagged: flags.flagged ?? null });
       notifyMain({ kind: 'flags', id: m.id, flags });
-      if (flags.read === false) toast('已标为未读');
+      if (flags.read === false) toast(T('已标为未读'));
     } catch (err) { m.flags = before; renderFlagButton(); fail(err); }
     return true;
   }
@@ -424,12 +428,12 @@ async function readerAct(act, m) {
   };
   if (act === 'delete') {
     const trash = foldersFor(m.fid).find((f) => f.role === 'trash');
-    if (trash && m.fid === trash.id) { toast('邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。'); return true; }
+    if (trash && m.fid === trash.id) { toast(T('邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。')); return true; }
     leave(api('delete', { mid: m.id }), { kind: 'removed', id: m.id, from: m.fid, deleted: true });
     return true;
   }
   if (act === 'move') {
-    await promptDialog({ title: '移动到文件夹',
+    await promptDialog({ title: T('移动到文件夹'),
       body: '<div class="pick-list">' + foldersFor(m.fid).filter((f) => f.id !== m.fid && f.role !== 'virus').map((f) =>
         `<button data-fid="${esc(f.id)}"><i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i>${esc(f.name)}</button>`).join('') + '</div>',
       onOpen: (d, done) => $$('[data-fid]', d).forEach((b) => (b.onclick = () => {
@@ -451,8 +455,8 @@ on('mailChanged', (v) => {
     if (S.message && S.message.id === v.id) { Object.assign(S.message.flags, v.flags); renderFlagButton(); }
   } else if (v.kind === 'removed') {
     if (r) removeRow(v.id);
-    const name = v.deleted ? '已删除' : (folderById(v.to) || {}).name || '文件夹';
-    toast(`已移到「${name}」`, { ms: 8000, action: v.from ? { label: '撤销', run: () => moveMessage(v.id, v.from, true) } : null });
+    const name = v.deleted ? T('已删除') : (folderById(v.to) || {}).name || T('文件夹');
+    toast(T`已移到「${name}」`, { ms: 8000, action: v.from ? { label: T('撤销'), run: () => moveMessage(v.id, v.from, true) } : null });
     api('folders', { refresh: false }).then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
   } else if (v.kind === 'scheduled') {
     refreshScheduled();
@@ -508,9 +512,9 @@ for (const [key, sp] of Object.entries(SPLITS)) {
 
 const ROLE_ICON = { inbox: 'inbox', drafts: 'drafts', sent: 'sent', trash: 'trash', spam: 'spam', virus: 'virus' };
 // 设置 › 左侧栏显示: hidden folders (and their subfolders) stay out of the sidebar unless open.
-const LOCAL_NAV = [['scheduled', '定时发送', '#nav-scheduled'], ['outbox', '发件箱', '#nav-outbox'], ['drafts', '本机草稿', '#nav-drafts'],
-  ['archive', '本地存档', '#nav-archive'], ['tasks', '任务', '#nav-tasks'],
-  ['contacts', '通讯录', '#nav-contacts']];
+const LOCAL_NAV = [['scheduled', T('定时发送'), '#nav-scheduled'], ['outbox', T('发件箱'), '#nav-outbox'], ['drafts', T('本机草稿'), '#nav-drafts'],
+  ['archive', T('本地存档'), '#nav-archive'], ['tasks', T('任务'), '#nav-tasks'],
+  ['contacts', T('通讯录'), '#nav-contacts']];
 function folderShown(f) {
   const hidden = S.prefs.hiddenFolders || [];
   if (f.role === 'inbox' || f.id === S.folderId && !S.local) return true;
@@ -568,7 +572,7 @@ function renderShared() {
   const here = !S.local && !S.search;
   nav.innerHTML = S.shared.map((b) => {
     const open = S.openBoxes.has(b.id);
-    const rights = (b.rw ? '' : ' · 只读') + (b.send ? '' : ' · 不能以此身份发信');
+    const rights = (b.rw ? '' : T(' · 只读')) + (b.send ? '' : T(' · 不能以此身份发信'));
     return `<a class="folder box${open ? ' open' : ''}" data-box="${esc(b.id)}" title="${esc(b.email + rights)}">
       <i data-icon="chevron" class="chev"></i><i data-icon="shared"></i><span class="fname">${esc(b.name || b.email)}</span>
       <span class="count">${!open && b.unread ? b.unread : ''}</span></a>` + (open ? b.folders.filter((f) => f.role !== 'virus').map((f) =>
@@ -591,7 +595,7 @@ function selectFolder(id) {
   const box = boxOf(id); if (box) S.openBoxes.add(box.id);
   renderFolders();
   const f = folderById(id);
-  $('#list-title').textContent = f ? folderTitle(f) : '邮件';
+  $('#list-title').textContent = f ? folderTitle(f) : T('邮件');
   loadList(true);
 }
 
@@ -605,7 +609,7 @@ async function loadList(reset) {
     else { $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(6); }
   }
   S.loading = true; S.moreFailed = false;
-  if (!reset && $('#load-more')) $('#load-more').textContent = '正在加载更多…';
+  if (!reset && $('#load-more')) $('#load-more').textContent = T('正在加载更多…');
   try {
     const offset = reset ? 0 : S.rows.length;
     const page = await api('messages', { folder_id: fid, offset, limit: 50 });
@@ -622,29 +626,29 @@ async function loadList(reset) {
     if (!reset) { S.loading = false; S.moreFailed = true; renderList(); return; }
     // Only a network/TLS failure is an outage worth diagnosing; any other code is the server's answer.
     const offline = err && (err.code === 'NETWORK_ERROR' || err.code === 'TLS_ERROR');
-    if (S.rows.length && offline) showOffline('无法连接服务器，正在显示本机缓存。');
-    else if (S.rows.length) showListError(`${err.message || '收信失败'} 正在显示本机缓存。`);
-    else $('#mail-list').innerHTML = `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" onclick="loadList(true)">重试</button></div>`;
+    if (S.rows.length && offline) showOffline(T('无法连接服务器，正在显示本机缓存。'));
+    else if (S.rows.length) showListError(T`${err.message || T('收信失败')} 正在显示本机缓存。`);
+    else $('#mail-list').innerHTML = `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" onclick="loadList(true)">${T('重试')}</button></div>`;
   } finally { if (token === S.listToken) S.loading = false; }
   // Still at the bottom (a short page, or the scroll ended while this page loaded): keep going.
   if (token === S.listToken) requestAnimationFrame(loadMoreIfNear);
 }
 // 网络检测: when the offline bar appears, find which link is broken and say so in the bar.
 // Runs once each time the bar appears (not on every failed retry); 「重新检测」 runs it again.
-const NET_STEP = { local: '本机网络', proxy: '代理', dns: '域名解析', tcp: '连接服务器', tls: '安全连接', http: '服务器响应' };
+const NET_STEP = { local: T('本机网络'), proxy: T('代理'), dns: T('域名解析'), tcp: T('连接服务器'), tls: T('安全连接'), http: T('服务器响应') };
 function netVerdict(r) {
-  const s = r.steps[r.steps.length - 1] || {}, web = r.internet ? '外网正常，' : r.internet === false ? '外网也不通，' : '';
-  if (!r.failed) return '网络检测正常，服务器可以访问：可能只是短暂中断。';
-  if (r.failed === 'local') return '本机没有联网：请检查网线或 Wi-Fi。';
-  if (r.failed === 'proxy') return '系统设置的代理服务器连不上：请检查代理设置或 VPN。';
-  if (r.failed === 'dns') return r.internet === false ? '解析不了邮件服务器地址，外网也不通：本机网络或 DNS 有问题。'
-    : web + '但解析不了邮件服务器地址：可能是 DNS 或 VPN 的问题。';
-  if (r.failed === 'tcp') return r.internet === false ? '连不上邮件服务器，外网也不通：本机网络有问题。'
-    : web + `但连不上邮件服务器（${s.code === 'TIMEOUT' ? '超时' : '被拒绝'}）：可能是防火墙、VPN 或服务器故障。`;
-  if (r.failed === 'tls') return s.code === 'CERT_INVALID' ? '服务器证书校验失败：可能有网络设备拦截了安全连接，或本机时间不对。'
-    : '安全连接（TLS）建立失败：可能被防火墙或代理拦截。';
-  return s.code === 'SERVER_ERROR' ? '连上了服务器，但服务器出错：服务器端故障，请稍后再试或联系 IT。'
-    : '连上了服务器，但没有响应：服务器繁忙，或被代理拦截。';
+  const s = r.steps[r.steps.length - 1] || {}, web = r.internet ? T('外网正常，') : r.internet === false ? T('外网也不通，') : '';
+  if (!r.failed) return T('网络检测正常，服务器可以访问：可能只是短暂中断。');
+  if (r.failed === 'local') return T('本机没有联网：请检查网线或 Wi-Fi。');
+  if (r.failed === 'proxy') return T('系统设置的代理服务器连不上：请检查代理设置或 VPN。');
+  if (r.failed === 'dns') return r.internet === false ? T('解析不了邮件服务器地址，外网也不通：本机网络或 DNS 有问题。')
+    : web + T('但解析不了邮件服务器地址：可能是 DNS 或 VPN 的问题。');
+  if (r.failed === 'tcp') return r.internet === false ? T('连不上邮件服务器，外网也不通：本机网络有问题。')
+    : web + T`但连不上邮件服务器（${s.code === 'TIMEOUT' ? T('超时') : T('被拒绝')}）：可能是防火墙、VPN 或服务器故障。`;
+  if (r.failed === 'tls') return s.code === 'CERT_INVALID' ? T('服务器证书校验失败：可能有网络设备拦截了安全连接，或本机时间不对。')
+    : T('安全连接（TLS）建立失败：可能被防火墙或代理拦截。');
+  return s.code === 'SERVER_ERROR' ? T('连上了服务器，但服务器出错：服务器端故障，请稍后再试或联系 IT。')
+    : T('连上了服务器，但没有响应：服务器繁忙，或被代理拦截。');
 }
 function showOffline(text) {
   const bar = $('#sync-bar'), shown = !bar.classList.contains('hidden') && bar.dataset.net;
@@ -655,18 +659,18 @@ function showOffline(text) {
 function checkNetwork(text) {
   const bar = $('#sync-bar');
   bar.dataset.net = '1';
-  bar.innerHTML = `${esc(text)} <span class="muted">正在检测网络…</span>`;
+  bar.innerHTML = `${esc(text)} <span class="muted">${T('正在检测网络…')}</span>`;
   api('networkCheck').then((r) => {
     if (bar.classList.contains('hidden')) return;  // Back online meanwhile.
     bar.title = r.steps.map((s) => `${NET_STEP[s.step]} ${s.ok ? '✓' : '✗'} ${s.ms}ms`).join('  ·  ');
-    bar.innerHTML = `${esc(text)}<br><b>${esc(netVerdict(r))}</b> <a href="#" class="net-again">${r.failed ? '重新检测' : '重新收信'}</a>`;
+    bar.innerHTML = `${esc(text)}<br><b>${esc(netVerdict(r))}</b> <a href="#" class="net-again">${r.failed ? T('重新检测') : T('重新收信')}</a>`;
     bar.querySelector('.net-again').onclick = (e) => { e.preventDefault(); r.failed ? checkNetwork(text) : $('#btn-refresh').click(); };
   }).catch(() => { if (!bar.classList.contains('hidden')) bar.textContent = text; });
 }
 function showListError(text) {
   const bar = $('#sync-bar');
   bar.classList.remove('hidden'); delete bar.dataset.net; bar.title = '';
-  bar.innerHTML = `${esc(text)} <a href="#" class="net-again">重新收信</a>`;
+  bar.innerHTML = `${esc(text)} <a href="#" class="net-again">${T('重新收信')}</a>`;
   bar.querySelector('.net-again').onclick = (e) => { e.preventDefault(); $('#btn-refresh').click(); };
 }
 function hideOffline() { const bar = $('#sync-bar'); bar.classList.add('hidden'); delete bar.dataset.net; bar.title = ''; }
@@ -757,7 +761,7 @@ async function loadThreadCounts() {
 function itemOf(id) { return S.items.find((it) => it.ids.includes(id)) || { id, ids: [id], rows: S.rows.filter((r) => r.id === id) }; }
 function participants(item) {
   const names = [...new Map(threadRows(item).map((r) => [r.fromEmail || r.fromName, r.fromName || r.fromEmail])).values()].filter(Boolean);
-  return names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 人` : '');
+  return names.slice(0, 3).join(T('、')) + (names.length > 3 ? T` 等 ${names.length} 人` : '');
 }
 
 function iconHtml(name, cls = '') {
@@ -767,25 +771,25 @@ function rowHtml(r, item = { ids: [r.id], rows: [r] }) {
   const d = parseTs(r);
   const size = threadSize(item), thread = size > 1, open = thread && S.open.has(item.key);
   const sentLike = ['sent', 'drafts'].includes((folderById(r.fid) || {}).role);
-  const who = thread ? participants(item) : sentLike ? '致 ' + (parseAddressList(r.to).map((p) => p.name || p.email).join('、') || '（无收件人）') : (r.fromName || r.fromEmail || '（未知发件人）');
-  const folderTag = r.archived && S.local !== 'archive' ? '<span class="tag">本地存档</span>'
+  const who = thread ? participants(item) : sentLike ? T('致 ') + (parseAddressList(r.to).map((p) => p.name || p.email).join(T('、')) || T('（无收件人）')) : (r.fromName || r.fromEmail || T('（未知发件人）'));
+  const folderTag = r.archived && S.local !== 'archive' ? `<span class="tag">${T('本地存档')}</span>`
     : S.search && folderById(r.fid) && r.fid !== S.folderId ? `<span class="tag">${esc(folderById(r.fid).name)}</span>` : '';
   const any = (flag) => item.rows.some((x) => x.flags[flag]);
   const marks = (any('attached') ? iconHtml('clip') : '') + (any('flagged') ? iconHtml('star', 'star') : '') +
     (r.flags.encrypted ? iconHtml('lock') : '') + (r.flags.replied ? iconHtml('reply') : '');
   const role = (folderById(r.fid) || {}).role;
-  const badge = schedPending(r) ? `<span class="row-badge" title="定时发送">${r.scheduleAt ? '定时 ' + esc(scheduleText(r.scheduleAt)) : '定时'}</span>`
-    : role === 'sent' && r.flags.rcptRead ? '<span class="row-badge" title="收件人已阅读（服务器投递记录）">已读</span>' : '';
+  const badge = schedPending(r) ? `<span class="row-badge" title="${T('定时发送')}">${r.scheduleAt ? T('定时 ') + esc(scheduleText(r.scheduleAt)) : T('定时')}</span>`
+    : role === 'sent' && r.flags.rcptRead ? `<span class="row-badge" title="${T('收件人已阅读（服务器投递记录）')}">${T('已读')}</span>` : '';
   const unread = item.rows.some((x) => !x.flags.read);
   const uc = (window.UC && UC.row(r)) || {};  // 理解层 (understand.js): the 要点, a mark, a due date.
   const msel = S.multi.size && item.ids.every((id) => S.multi.has(id));
   const twisty = item.key ? `<button class="twisty${open ? ' open' : ''}${thread ? '' : ' none'}" data-twisty="${esc(item.id)}" tabindex="-1"
-    title="${open ? '收起会话 (←)' : '展开会话：收到和发出的往来邮件 (→)'}">${iconHtml('chevron')}</button>` : '';
+    title="${open ? T('收起会话 (←)') : T('展开会话：收到和发出的往来邮件 (→)')}">${iconHtml('chevron')}</button>` : '';
   return `<div class="row${item.key ? ' conv' : ''}${open ? ' open' : ''}${unread ? ' unread' : ''}${!open && item.ids.includes(S.selected) ? ' sel' : ''}${msel ? ' msel' : ''}${uc.cls || ''}" data-id="${esc(r.id)}" draggable="true" role="option">
     ${twisty}${avatarHtml(r.fromName, sentLike ? r.to : r.fromEmail)}
     <div class="main">
-      <div class="line1"><span class="who">${esc(who)}</span>${thread ? `<span class="tcount" title="${size} 封邮件">${size}</span>` : ''}${folderTag}<span class="marks">${marks}</span><span class="when">${esc(shortDate(d))}</span></div>
-      <div class="subj">${uc.lead || ''}${badge}${esc(r.subject || '（无主题）')}</div>
+      <div class="line1"><span class="who">${esc(who)}</span>${thread ? `<span class="tcount" title="${T`${size} 封邮件`}">${size}</span>` : ''}${folderTag}<span class="marks">${marks}</span><span class="when">${esc(shortDate(d))}</span></div>
+      <div class="subj">${uc.lead || ''}${badge}${esc(r.subject || T('（无主题）'))}</div>
       ${uc.prev || (r.preview ? `<div class="prev">${esc(r.preview)}</div>` : '')}
     </div></div>`;
 }
@@ -793,7 +797,7 @@ function rowHtml(r, item = { ids: [r.id], rows: [r] }) {
 // One message of an expanded conversation; mail from another folder (已发送…) says where it is.
 function childHtml(r) {
   const role = (folderById(r.fid) || {}).role;
-  const who = role === 'sent' ? '我 → ' + (parseAddressList(r.to).map((p) => p.name || p.email).join('、') || '（无收件人）') : (r.fromName || r.fromEmail || '（未知发件人）');
+  const who = role === 'sent' ? T('我 → ') + (parseAddressList(r.to).map((p) => p.name || p.email).join(T('、')) || T('（无收件人）')) : (r.fromName || r.fromEmail || T('（未知发件人）'));
   const where = r.fid !== S.folderId && folderById(r.fid) ? `<span class="tag">${esc(folderById(r.fid).name)}</span>` : '';
   const marks = (r.flags.attached ? iconHtml('clip') : '') + (r.flags.flagged ? iconHtml('star', 'star') : '') +
     (r.flags.encrypted ? iconHtml('lock') : '');
@@ -815,17 +819,17 @@ function renderList() {
     html += rowHtml(r, it);
     if (it.key && S.open.has(it.key) && threadSize(it) > 1) {
       html += `<div class="thread-kids" role="group" data-flip="k:${esc(it.key)}">` + threadRows(it).map(childHtml).join('') +
-        (S.threadLoading.has(it.key) ? '<div class="kids-note">正在查找往来邮件…</div>' : '') + '</div>';
+        (S.threadLoading.has(it.key) ? `<div class="kids-note">${T('正在查找往来邮件…')}</div>` : '') + '</div>';
     }
   }
   if (!rows.length) {
-    html = `<div class="list-foot">${S.local === 'scheduled' ? '没有等待发出的定时邮件' : window.UC && UC.empty() ? UC.empty() : S.search ? '没有找到匹配的邮件' : S.filter === 'unread' ? '没有未读邮件 🎉' : S.filter === 'flagged' ? '没有星标邮件' : '这个文件夹是空的'}</div>`;
+    html = `<div class="list-foot">${S.local === 'scheduled' ? T('没有等待发出的定时邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`;
   } else if (S.more && !S.search) {
     // A button, not just a note: a page that failed or was skipped can always be asked for again.
-    const shown = `已显示 ${S.rows.length} 封` + (S.total != null ? ` / 共 ${S.total} 封` : '');
-    html += `<div class="list-foot" id="load-more">${S.loading ? '正在加载更多…' : `${shown} · <button class="btn ghost sm" id="list-more">${S.moreFailed ? '加载失败，重试' : '加载更多'}</button>`}</div>`;
+    const shown = T`已显示 ${S.rows.length} 封` + (S.total != null ? T` / 共 ${S.total} 封` : '');
+    html += `<div class="list-foot" id="load-more">${S.loading ? T('正在加载更多…') : `${shown} · <button class="btn ghost sm" id="list-more">${S.moreFailed ? T('加载失败，重试') : T('加载更多')}</button>`}</div>`;
   } else {
-    html += `<div class="list-foot">${S.search && S.searchMore ? `已显示 ${rows.length} 封 · <button class="btn ghost sm" id="search-more">加载更多结果</button>` : S.search ? `共 ${rows.length} 封` : '已全部加载'}</div>`;
+    html += `<div class="list-foot">${S.search && S.searchMore ? `${T`已显示 ${rows.length} 封 ·`} <button class="btn ghost sm" id="search-more">${T('加载更多结果')}</button>` : S.search ? T`共 ${rows.length} 封` : T('已全部加载')}</div>`;
   }
   const top = list.scrollTop, snap = MOTION.snapshot(list);
   list.innerHTML = html;
@@ -833,7 +837,7 @@ function renderList() {
   renderIcons(list);
   MOTION.flip(snap);
   const unread = S.rows.filter((r) => !r.flags.read).length;
-  $('#list-sub').textContent = S.search ? '' : (S.total != null ? `${S.total} 封` : '') ;
+  $('#list-sub').textContent = S.search ? '' : (S.total != null ? T`${S.total} 封` : '') ;
   if (S.filter !== 'all' && S.more && rows.length < 15 && !S.loading && !S.search) loadList(false);
   loadThreadCounts();
   void unread;
@@ -880,46 +884,46 @@ $('#mail-list').addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (S.local === 'outbox') { outboxMenu(e, row.dataset.id); return; }
   if (S.local === 'drafts') {
-    showMenu(e.clientX, e.clientY, [{ label: '打开草稿', icon: 'pen', run: () => openLocalDraft(row.dataset.id) },
-      { label: '删除草稿', icon: 'trash', run: () => deleteLocalDraft(row.dataset.id) }]);
+    showMenu(e.clientX, e.clientY, [{ label: T('打开草稿'), icon: 'pen', run: () => openLocalDraft(row.dataset.id) },
+      { label: T('删除草稿'), icon: 'trash', run: () => deleteLocalDraft(row.dataset.id) }]);
     return;
   }
   const r = rowOf(row.dataset.id); if (!r) return;
   if (S.multi.size > 1 && (row.dataset.child ? [r.id] : itemOf(r.id).ids).every((id) => S.multi.has(id))) {
     const items = writable([
-      { label: `标为已读（${S.multi.size} 封）`, icon: 'check', run: () => batchFlags({ read: true }), write: true },
-      { label: '标为未读', icon: 'mail', run: () => batchFlags({ read: false }), write: true },
-      { label: '添加星标', icon: 'star', run: () => batchFlags({ flagged: true }), write: true },
-      { label: '取消星标', icon: 'star', run: () => batchFlags({ flagged: false }), write: true },
-      { label: '移动到…', icon: 'folder', run: () => pickBatchFolder(), write: true },
-      { label: `作为附件转发（${S.multi.size} 封）`, icon: 'clip', run: () => startCompose('forward_attach', null, {}, [...S.multi]) },
+      { label: T`标为已读（${S.multi.size} 封）`, icon: 'check', run: () => batchFlags({ read: true }), write: true },
+      { label: T('标为未读'), icon: 'mail', run: () => batchFlags({ read: false }), write: true },
+      { label: T('添加星标'), icon: 'star', run: () => batchFlags({ flagged: true }), write: true },
+      { label: T('取消星标'), icon: 'star', run: () => batchFlags({ flagged: false }), write: true },
+      { label: T('移动到…'), icon: 'folder', run: () => pickBatchFolder(), write: true },
+      { label: T`作为附件转发（${S.multi.size} 封）`, icon: 'clip', run: () => startCompose('forward_attach', null, {}, [...S.multi]) },
       ...(typeof mailTaskItems === 'function' ? mailTaskItems([...S.multi]) : []),
       '-',
-      { label: '删除', icon: 'trash', run: () => batchMove(null, { delete: true }), write: true },
+      { label: T('删除'), icon: 'trash', run: () => batchMove(null, { delete: true }), write: true },
     ]);
     if (items.length) showMenu(e.clientX, e.clientY, items);
     return;
   }
   showMenu(e.clientX, e.clientY, writable([
-    { label: '回复', icon: 'reply', run: () => startCompose('reply', r.id) },
-    { label: '全部回复', icon: 'replyall', run: () => startCompose('reply_all', r.id) },
-    { label: '转发', icon: 'forward', run: () => startCompose('forward', r.id) },
-    { label: '作为附件转发', icon: 'clip', run: () => startCompose('forward_attach', r.id) },
-    ...(inDraftsFolder() && !r.flags.scheduleDelivery ? [{ label: '继续编辑草稿', icon: 'pen', run: () => editServerDraft(r.id) }] : []),
+    { label: T('回复'), icon: 'reply', run: () => startCompose('reply', r.id) },
+    { label: T('全部回复'), icon: 'replyall', run: () => startCompose('reply_all', r.id) },
+    { label: T('转发'), icon: 'forward', run: () => startCompose('forward', r.id) },
+    { label: T('作为附件转发'), icon: 'clip', run: () => startCompose('forward_attach', r.id) },
+    ...(inDraftsFolder() && !r.flags.scheduleDelivery ? [{ label: T('继续编辑草稿'), icon: 'pen', run: () => editServerDraft(r.id) }] : []),
     ...(schedPending(r) ? [
-      { label: '重新编辑定时邮件…', icon: 'pen', run: () => editScheduled(r.id) },
-      { label: '修改发送时间…', icon: 'clock', run: () => rescheduleMessage(r) },
-      { label: '取消定时发送', icon: 'clock', run: () => unscheduleMessage(r) },
+      { label: T('重新编辑定时邮件…'), icon: 'pen', run: () => editScheduled(r.id) },
+      { label: T('修改发送时间…'), icon: 'clock', run: () => rescheduleMessage(r) },
+      { label: T('取消定时发送'), icon: 'clock', run: () => unscheduleMessage(r) },
     ] : []),
     '-',
-    { label: r.flags.read ? '标为未读' : '标为已读', icon: 'mail', run: () => setFlags(r.id, { read: !r.flags.read }), write: true },
-    { label: r.flags.flagged ? '取消星标' : '添加星标', icon: 'star', run: () => setFlags(r.id, { flagged: !r.flags.flagged }), write: true },
-    { label: '移动到…', icon: 'folder', run: () => pickFolder(r.id), write: true },
+    { label: r.flags.read ? T('标为未读') : T('标为已读'), icon: 'mail', run: () => setFlags(r.id, { read: !r.flags.read }), write: true },
+    { label: r.flags.flagged ? T('取消星标') : T('添加星标'), icon: 'star', run: () => setFlags(r.id, { flagged: !r.flags.flagged }), write: true },
+    { label: T('移动到…'), icon: 'folder', run: () => pickFolder(r.id), write: true },
     ...(typeof mailTaskItems === 'function' ? mailTaskItems([r.id], r) : []),
-    ...(typeof ruleFromMail === 'function' && !boxOf(r.fid) ? [{ label: '用这封邮件创建规则…', icon: 'rule', run: () => ruleFromMail(r) }] : []),
+    ...(typeof ruleFromMail === 'function' && !boxOf(r.fid) ? [{ label: T('用这封邮件创建规则…'), icon: 'rule', run: () => ruleFromMail(r) }] : []),
     ...(window.UC ? UC.menu(r) : []),
     '-',
-    { label: '删除', icon: 'trash', run: () => deleteMessage(r.id), write: true },
+    { label: T('删除'), icon: 'trash', run: () => deleteMessage(r.id), write: true },
   ]));
 });
 
@@ -950,13 +954,13 @@ async function runSearch(q) {
   const token = ++searchToken;
   S.search = q || ' '; S.local = null; S.filter = 'all'; S.multi.clear(); S.searchMore = null; S.open.clear(); renderSelection(); renderFolders();
   $$('#filter-seg button[data-filter]').forEach((x) => x.classList.toggle('on', x.dataset.filter === 'all'));
-  $('#list-title').textContent = '搜索结果';
+  $('#list-title').textContent = T('搜索结果');
   SF.renderChips();
   const local = await api('searchLocal', { query: q, filters }).catch(() => []);
   if (token !== searchToken || !S.search) return;
   S.rows = local;
   renderList();
-  $('#list-sub').textContent = '本机结果 · 正在搜索服务器…';
+  $('#list-sub').textContent = T('本机结果 · 正在搜索服务器…');
   try {
     const [remote, archived] = await Promise.all([api('searchServer', { query: q, filters }),
       api('searchArchive', { query: q, filters }).catch(() => ({ rows: [], total: 0 }))]);
@@ -964,10 +968,10 @@ async function runSearch(q) {
     S.rows = dedupe(S.rows.concat(remote.rows, archived.rows)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     S.searchMore = remote.more ? { query: q, filters, offset: 50, token } : null;
     renderList();
-    $('#list-sub').textContent = `服务器 ${remote.total} 封匹配` + (archived.total ? ` · 本地存档 ${archived.total} 封` : '') + (remote.local.length ? ' · 部分条件仅筛选已取回的邮件' : '');
+    $('#list-sub').textContent = T`服务器 ${remote.total} 封匹配` + (archived.total ? T` · 本地存档 ${archived.total} 封` : '') + (remote.local.length ? T(' · 部分条件仅筛选已取回的邮件') : '');
     SF.renderChips(remote.local);
   } catch (err) {
-    if (token === searchToken) $('#list-sub').textContent = '服务器搜索不可用，显示本机结果';
+    if (token === searchToken) $('#list-sub').textContent = T('服务器搜索不可用，显示本机结果');
   }
 }
 async function moreSearch() {
@@ -999,7 +1003,7 @@ $('#search').addEventListener('input', (e) => {
     // A search leaves 今天 and the other local views (V1), as Enter does: the list is the results.
     if (S.local) { S.local = null; S.multi.clear(); S.open.clear(); renderSelection(); renderFolders(); }
     S.search = q; S.searchMore = null; S.rows = rows;
-    $('#list-title').textContent = '搜索结果'; renderList(); $('#list-sub').textContent = '本机结果 · 稍候搜索服务器';
+    $('#list-title').textContent = T('搜索结果'); renderList(); $('#list-sub').textContent = T('本机结果 · 稍候搜索服务器');
     searchTimer = setTimeout(() => { if ($('#search').value.trim() === q && token === searchToken && !S.local) runSearch(q); }, 700);
   }, 220);
 });
@@ -1026,14 +1030,14 @@ async function selectMessage(id, opts = {}) {
   const summary = rowOf(id);
   $('#reader-empty').classList.add('hidden'); $('#reader-body').classList.remove('hidden');
   if (summary) {
-    $('#r-subject').textContent = summary.subject || '（无主题）';
+    $('#r-subject').textContent = summary.subject || T('（无主题）');
     $('#r-from-name').textContent = summary.fromName; $('#r-from-mail').textContent = summary.fromEmail ? `<${summary.fromEmail}>` : '';
     avatar($('#r-avatar'), summary.fromName, summary.fromEmail);
     $('#r-date').textContent = longDate(parseTs(summary)); $('#r-to').textContent = '';
     $('#r-attachments').classList.add('hidden'); $('#r-banners').innerHTML = ''; $('#r-sec').innerHTML = '';
     if (!S.message || S.message.id !== id) MOTION.swap($('#reader-body .reader-scroll'), { lift: 3 });
     writeFrame('');  // Blank first: a body from the cache arrives before the eye notices; a slow one says so.
-    openLoadTimer = setTimeout(() => { if (token === openToken && (!S.message || S.message.id !== id)) writeFrame('<div style="color:#98a2b3">正在加载…</div>'); }, 300);
+    openLoadTimer = setTimeout(() => { if (token === openToken && (!S.message || S.message.id !== id)) writeFrame(`<div style="color:#98a2b3">${T('正在加载…')}</div>`); }, 300);
   }
   api('allowRemoteImages', { allow: S.allowRemote.has(id) });
   const showRead = (read) => {
@@ -1052,10 +1056,10 @@ async function selectMessage(id, opts = {}) {
     if (token !== openToken) return;
     S.message = m;
     renderMessage(m);
-    if (m.autoSaved === 'saved') toast('已自动存档到本地文件夹');  // W10: 文件夹右键「打开时自动存档」.
-    else if (m.autoSaved === 'failed') toast('自动存档失败：无法写入选定的文件夹', { error: true });
+    if (m.autoSaved === 'saved') toast(T('已自动存档到本地文件夹'));  // W10: 文件夹右键「打开时自动存档」.
+    else if (m.autoSaved === 'failed') toast(T('自动存档失败：无法写入选定的文件夹'), { error: true });
     if (typeof chatMailChanged === 'function') chatMailChanged();
-    if (READER_MID) { document.title = (m.subject || '（无主题）') + ' · 鸿雁'; if (m.markedRead) notifyMain({ kind: 'flags', id, flags: { read: true } }); }
+    if (READER_MID) { document.title = (m.subject || T('（无主题）')) + T(' · 鸿雁'); if (m.markedRead) notifyMain({ kind: 'flags', id, flags: { read: true } }); }
     if (m.markedRead && summary && !early) showRead(true);
     // A sync while the body loaded (slow for large mail) brought the row back unread from the server.
     else if (m.markedRead) { const now = rowOf(id); if (now && !now.flags.read) { now.flags.read = true; renderList(); } }
@@ -1066,8 +1070,8 @@ async function selectMessage(id, opts = {}) {
     clearReaderExtras();
     S.message = null;
     writeFrame('');
-    const addCert = err && err.code === 'DECRYPT_FAILED' ? '<button class="btn primary" id="r-add-cert">添加证书…</button>' : '';
-    $('#r-banners').innerHTML = `<div class="banner bad"><span>${esc(err.message)}</span><span class="spacer"></span>${addCert}<button class="btn" id="r-retry">重试</button></div>`;
+    const addCert = err && err.code === 'DECRYPT_FAILED' ? `<button class="btn primary" id="r-add-cert">${T('添加证书…')}</button>` : '';
+    $('#r-banners').innerHTML = `<div class="banner bad"><span>${esc(err.message)}</span><span class="spacer"></span>${addCert}<button class="btn" id="r-retry">${T('重试')}</button></div>`;
     if (addCert) $('#r-add-cert').onclick = () => unlockCertificate(id);
     $('#r-retry').onclick = () => selectMessage(id, { noScroll: true });
   } finally {
@@ -1079,23 +1083,23 @@ function renderRecipients(m) {
   const box = $('#r-to');
   const total = m.to.length + m.cc.length;
   const parts = [];
-  if (m.to.length) parts.push('收件人：' + people(m.to));
-  if (m.cc.length) parts.push('抄送：' + people(m.cc));
+  if (m.to.length) parts.push(T('收件人：') + people(m.to));
+  if (m.cc.length) parts.push(T('抄送：') + people(m.cc));
   box.innerHTML = `<span class="r-list">${parts.join('<span class="r-sep">·</span>')}</span>` +
-    `<a class="r-more hidden" title="显示全部收件人和抄送">展开（共 ${total} 人）</a>`;
+    `<a class="r-more hidden" title="${T('显示全部收件人和抄送')}">${T`展开（共 ${total} 人）`}</a>`;
   box.classList.add('clamped');
   $$('.r-list a', box).forEach((a) => (a.onclick = () => personPopover(a, { name: a.dataset.name || '', email: a.dataset.mailto })));
   const more = $('.r-more', box);
   more.onclick = () => {
     const open = box.classList.toggle('clamped');
-    more.textContent = open ? `展开（共 ${total} 人）` : '收起';
+    more.textContent = open ? T`展开（共 ${total} 人）` : T('收起');
   };
   // Only offer the toggle when the single line actually overflows.
   requestAnimationFrame(() => { const list = $('.r-list', box); more.classList.toggle('hidden', !list || list.scrollWidth <= list.clientWidth + 1); });
 }
-function people(list) { return list.map((p) => `<a title="${esc(p.email)}" data-mailto="${esc(p.email)}" data-name="${esc(p.name || '')}">${esc(p.name || p.email)}</a>`).join('、'); }
+function people(list) { return list.map((p) => `<a title="${esc(p.email)}" data-mailto="${esc(p.email)}" data-name="${esc(p.name || '')}">${esc(p.name || p.email)}</a>`).join(T('、')); }
 function renderMessage(m) {
-  $('#r-subject').textContent = m.subject || '（无主题）';
+  $('#r-subject').textContent = m.subject || T('（无主题）');
   const from = m.from[0] || { name: '', email: '' };
   $('#r-from-name').textContent = from.name || from.email; $('#r-from-mail').textContent = from.email ? `<${from.email}>` : '';
   avatar($('#r-avatar'), from.name, from.email);
@@ -1104,11 +1108,11 @@ function renderMessage(m) {
   // Held on the way (the backend only sends sentDate for a gap of 30 minutes or more): show when it left.
   const s = m.sentDate ? mailTime(m.sentDate) : null;
   if (s && !isNaN(s) && d && !isNaN(d)) {
-    const mins = Math.round(Math.abs(d - s) / 60000), gap = mins >= 60 ? `${Math.floor(mins / 60)} 小时${mins % 60 ? ` ${mins % 60} 分` : ''}` : `${mins} 分钟`;
+    const mins = Math.round(Math.abs(d - s) / 60000), gap = mins >= 60 ? T`${Math.floor(mins / 60)} 小时${mins % 60 ? T` ${mins % 60} 分` : ''}` : T`${mins} 分钟`;
     const sameDay = s.toDateString() === d.toDateString();
     $('#r-date').append(Object.assign(document.createElement('div'), {
-      className: 'r-sent', title: '对方邮件里写的发出时间；上面是服务器收到的时间',
-      textContent: `对方 ${sameDay ? s.toTimeString().slice(0, 5) : longDate(s)} 发出 · ${s < d ? '晚到' : '时间相差'} ${gap}` }));
+      className: 'r-sent', title: T('对方邮件里写的发出时间；上面是服务器收到的时间'),
+      textContent: T`对方 ${sameDay ? s.toTimeString().slice(0, 5) : longDate(s)} 发出 · ${s < d ? T('晚到') : T('时间相差')} ${gap}` }));
   }
   renderRecipients(m);
   renderFlagButton();
@@ -1117,25 +1121,25 @@ function renderMessage(m) {
   $$('#reader-body .sent-only').forEach((b) => b.classList.toggle('hidden', role !== 'sent'));
   const box = m.mailbox;
   $$('#reader-body .rw-only').forEach((b) => b.classList.toggle('hidden', (!!box && !box.rw) || !!m.imported));
-  setRecallAllowed(!box, '共享邮箱的邮件请在网页版中撤回');
+  setRecallAllowed(!box, T('共享邮箱的邮件请在网页版中撤回'));
   $$('#reader-body .sched-only').forEach((b) => b.classList.toggle('hidden', !m.scheduled));
   // Banners
   const banners = [];
-  if (box) banners.push(`<div class="banner info"><i data-icon="shared"></i><span>共享邮箱「${esc(box.name || box.email)}」${box.rw ? '' : ' · 只读'} · 回复${box.send ? '将以该邮箱身份发出' : '将以你自己的地址发出'}。</span></div>`);
-  if (m.scheduled) banners.push(`<div class="banner info"><i data-icon="clock"></i><span>这是一封定时邮件${m.scheduleAt ? `，将于 <b>${esc(scheduleText(m.scheduleAt))}</b> 由服务器发出` : '，到时间由服务器发出'}。</span><span class="spacer"></span><button class="btn primary" data-act="edit_scheduled">重新编辑</button><button class="btn ghost" data-act="reschedule">修改时间</button><button class="btn ghost" data-act="unschedule">取消定时</button></div>`);
-  if (m.imported) banners.push(m.archived ? '<div class="banner info"><i data-icon="archive"></i><span>这是官方客户端「本地存档」中的邮件（只读，只在这台电脑上，不在服务器上）。可以回复或转发。</span></div>'
-    : '<div class="banner info"><i data-icon="open"></i><span>这是从本机 .eml 文件打开的邮件（只读，不在服务器上）。可以回复或转发。</span></div>');
-  if (m.serverDraft) banners.push('<div class="banner info"><i data-icon="draft"></i><span>这是服务器草稿箱中的草稿（网页版、手机或其他客户端保存）。</span><span class="spacer"></span><button class="btn primary" id="b-edit-draft">继续编辑</button></div>');
-  if (m.encryption === 'locked') banners.push(`<div class="banner"><i data-icon="lock"></i><span>这是一封证书加密邮件，解锁个人证书后即可阅读。</span><span class="spacer"></span><button class="btn primary" id="b-unlock">解锁证书</button></div>`);
+  if (box) banners.push(`<div class="banner info"><i data-icon="shared"></i><span>${T`共享邮箱「${esc(box.name || box.email)}」${box.rw ? '' : T(' · 只读')} · 回复${box.send ? T('将以该邮箱身份发出') : T('将以你自己的地址发出')}。`}</span></div>`);
+  if (m.scheduled) banners.push(`<div class="banner info"><i data-icon="clock"></i><span>${T`这是一封定时邮件${m.scheduleAt ? `${T('，将于')} <b>${esc(scheduleText(m.scheduleAt))}</b> ${T('由服务器发出')}` : T('，到时间由服务器发出')}。`}</span><span class="spacer"></span><button class="btn primary" data-act="edit_scheduled">${T('重新编辑')}</button><button class="btn ghost" data-act="reschedule">${T('修改时间')}</button><button class="btn ghost" data-act="unschedule">${T('取消定时')}</button></div>`);
+  if (m.imported) banners.push(m.archived ? `<div class="banner info"><i data-icon="archive"></i><span>${T('这是官方客户端「本地存档」中的邮件（只读，只在这台电脑上，不在服务器上）。可以回复或转发。')}</span></div>`
+    : `<div class="banner info"><i data-icon="open"></i><span>${T('这是从本机 .eml 文件打开的邮件（只读，不在服务器上）。可以回复或转发。')}</span></div>`);
+  if (m.serverDraft) banners.push(`<div class="banner info"><i data-icon="draft"></i><span>${T('这是服务器草稿箱中的草稿（网页版、手机或其他客户端保存）。')}</span><span class="spacer"></span><button class="btn primary" id="b-edit-draft">${T('继续编辑')}</button></div>`);
+  if (m.encryption === 'locked') banners.push(`<div class="banner"><i data-icon="lock"></i><span>${T('这是一封证书加密邮件，解锁个人证书后即可阅读。')}</span><span class="spacer"></span><button class="btn primary" id="b-unlock">${T('解锁证书')}</button></div>`);
   // Decrypted / valid signature: a quiet icon beside the date (hover for detail); problems stay as banners.
   const sec = [];
-  if (m.encryption === 'decrypted') sec.push('<span class="r-sec-ic" title="此邮件已使用你的证书在本机解密"><i data-icon="lock"></i></span>');
+  if (m.encryption === 'decrypted') sec.push(`<span class="r-sec-ic" title="${T('此邮件已使用你的证书在本机解密')}"><i data-icon="lock"></i></span>`);
   const sig = signatureBanner(m.signature);
   if (sig && sig.startsWith('<div class="banner ok"')) sec.push(sig.replace(/^<div class="banner ok" title="([^"]*)"><i data-icon="seal"><\/i><span>([^<]*)<\/span><\/div>$/,
     (_, t, x) => `<span class="r-sec-ic ok" title="${x}${t ? '&#10;' + t : ''}"><i data-icon="seal"></i></span>`));
   else if (sig) banners.push(sig);
   $('#r-sec').innerHTML = sec.join(''); renderIcons($('#r-sec'));
-  if (m.hasRemoteImages && !S.allowRemote.has(m.id)) banners.push(`<div class="banner"><i data-icon="image"></i><span>为保护隐私，已阻止远程图片。</span><span class="spacer"></span><button class="btn ghost" id="b-images">显示图片</button></div>`);
+  if (m.hasRemoteImages && !S.allowRemote.has(m.id)) banners.push(`<div class="banner"><i data-icon="image"></i><span>${T('为保护隐私，已阻止远程图片。')}</span><span class="spacer"></span><button class="btn ghost" id="b-images">${T('显示图片')}</button></div>`);
   $('#r-banners').innerHTML = banners.join('');
   renderIcons($('#r-banners'));
   const unlock = $('#b-unlock'); if (unlock) unlock.onclick = () => unlockCertificate();
@@ -1145,24 +1149,24 @@ function renderMessage(m) {
   const atts = $('#r-attachments');
   if (m.attachments.length) {
     const n = m.attachments.length, fold = n > 4, total = m.attachments.reduce((s, a) => s + (a.size || 0), 0);
-    atts.innerHTML = `<div class="att-head"><i data-icon="clip"></i><span>${n} 个附件 · 共 ${size(total)}</span>` +
-      (n > 1 ? '<a id="save-all">全部保存</a>' : '') + '</div><div class="att-list">' +
+    atts.innerHTML = `<div class="att-head"><i data-icon="clip"></i><span>${T`${n} 个附件 · 共 ${size(total)}`}</span>` +
+      (n > 1 ? `<a id="save-all">${T('全部保存')}</a>` : '') + '</div><div class="att-list">' +
       m.attachments.map((a, i) => { const [c, e] = extColor(a.name); return `<div class="att${fold && i >= 3 ? ' extra hidden' : ''}" title="${esc(a.name)}">
       <span class="ext" style="background:${c}">${esc(e)}</span><span class="name">${esc(a.name)}</span><span class="size">${size(a.size)}</span>
-      <button class="icon-btn" data-open="${esc(a.part)}" title="打开"><i data-icon="open"></i></button>
-      <button class="icon-btn" data-save="${esc(a.part)}" title="另存为"><i data-icon="download"></i></button></div>`; }).join('') +
-      (fold ? `<button class="att-more" id="att-more">+${n - 3} 个</button>` : '') + '</div>';
+      <button class="icon-btn" data-open="${esc(a.part)}" title="${T('打开')}"><i data-icon="open"></i></button>
+      <button class="icon-btn" data-save="${esc(a.part)}" title="${T('另存为')}"><i data-icon="download"></i></button></div>`; }).join('') +
+      (fold ? `<button class="att-more" id="att-more">${T`+${n - 3} 个`}</button>` : '') + '</div>';
     renderIcons(atts);
     atts.classList.remove('hidden');
     $$('[data-open]', atts).forEach((b) => (b.onclick = () => api('openAttachment', { mid: m.id, part: b.dataset.open })
-      .then(() => toast('正在用系统中的程序打开…')).catch(fail)));
-    $$('[data-save]', atts).forEach((b) => (b.onclick = () => api('saveAttachment', { mid: m.id, part: b.dataset.save }).then((ok) => ok && toast('附件已保存')).catch(fail)));
-    const all = $('#save-all'); if (all) all.onclick = () => api('saveAllAttachments', { mid: m.id }).then((n) => n && toast(`已保存 ${n} 个附件`)).catch(fail);
+      .then(() => toast(T('正在用系统中的程序打开…'))).catch(fail)));
+    $$('[data-save]', atts).forEach((b) => (b.onclick = () => api('saveAttachment', { mid: m.id, part: b.dataset.save }).then((ok) => ok && toast(T('附件已保存'))).catch(fail)));
+    const all = $('#save-all'); if (all) all.onclick = () => api('saveAllAttachments', { mid: m.id }).then((n) => n && toast(T`已保存 ${n} 个附件`)).catch(fail);
     const moreAtts = $('#att-more', atts);
     if (moreAtts) moreAtts.onclick = () => {
       const hidden = $$('.att.extra', atts).some((el) => el.classList.contains('hidden'));
       $$('.att.extra', atts).forEach((el) => el.classList.toggle('hidden', !hidden));
-      moreAtts.textContent = hidden ? '收起' : `+${$$('.att.extra', atts).length} 个`;
+      moreAtts.textContent = hidden ? T('收起') : T`+${$$('.att.extra', atts).length} 个`;
     };
   } else { atts.classList.add('hidden'); atts.innerHTML = ''; }
   renderBody(m);
@@ -1176,12 +1180,12 @@ async function loadDeliveryStatus(m, open) {
   box.className = 'ds-panel'; box.id = 'ds-panel';
   const old = $('#ds-panel'); if (old) old.remove();
   $('#r-banners').after(box);
-  box.innerHTML = '<div class="ds-head"><i data-icon="route"></i><span class="muted">正在查询投递状态…</span></div>';
+  box.innerHTML = `<div class="ds-head"><i data-icon="route"></i><span class="muted">${T('正在查询投递状态…')}</span></div>`;
   renderIcons(box);
   let st;
   try { st = await api('deliveryStatus', { mid: m.id }); } catch (err) {
     if (S.message !== m) return;
-    box.innerHTML = `<div class="ds-head"><i data-icon="route"></i><span class="muted">投递状态暂不可用：${esc(err.message)}</span><span class="spacer"></span><button class="btn ghost" data-ds="retry">重试</button></div>`;
+    box.innerHTML = `<div class="ds-head"><i data-icon="route"></i><span class="muted">${T`投递状态暂不可用：${esc(err.message)}`}</span><span class="spacer"></span><button class="btn ghost" data-ds="retry">${T('重试')}</button></div>`;
     renderIcons(box); $('[data-ds="retry"]', box).onclick = () => loadDeliveryStatus(m, true); return;
   }
   if (S.message !== m) return;
@@ -1190,49 +1194,49 @@ async function loadDeliveryStatus(m, open) {
   const blocked = st.rows.length > 0 && !st.recallable;
   const reason = st.read === st.rows.length ? RECALL_READ_TEXT : RECALL_BLOCKED_TEXT;
   setRecallAllowed(!blocked, reason);
-  const summary = st.rows.length ? `共 ${st.rows.length} 位收件人：` + Object.entries(st.counts).map(([t, n]) => `${n} 位${t}`).join('，') : '暂无投递记录（邮件可能仍在处理中，或记录已过期）';
+  const summary = st.rows.length ? T`共 ${st.rows.length} 位收件人：` + Object.entries(st.counts).map(([t, n]) => T`${n} 位${t}`).join(T('，')) : T('暂无投递记录（邮件可能仍在处理中，或记录已过期）');
   box.innerHTML = `<div class="ds-head"><i data-icon="route"></i><span>${esc(summary)}</span><span class="spacer"></span>
-    ${st.rows.length ? `<button class="btn ghost" data-ds="toggle">${open ? '收起' : '详情'}</button>` : ''}<button class="btn ghost" data-ds="retry" title="刷新">刷新</button></div>
-    ${blocked ? `<div class="ds-note muted small"><i data-icon="undo"></i>${reason}。</div>` : ''}
+    ${st.rows.length ? `<button class="btn ghost" data-ds="toggle">${open ? T('收起') : T('详情')}</button>` : ''}<button class="btn ghost" data-ds="retry" title="${T('刷新')}">${T('刷新')}</button></div>
+    ${blocked ? `<div class="ds-note muted small"><i data-icon="undo"></i>${reason}${T('。')}</div>` : ''}
     <table class="ds-table${open ? '' : ' hidden'}">${st.rows.map((r) => `<tr><td class="who"><b>${esc(r.name || r.email)}</b>${r.name ? ` <span class="muted small">${esc(r.email)}</span>` : ''}</td>
       <td><span class="ds-state ${esc(r.kind)}">${esc(r.text)}</span></td><td class="when">${esc(r.time)}</td></tr>`).join('')}</table>`;
   renderIcons(box);
   const t = $('[data-ds="toggle"]', box);
-  if (t) t.onclick = () => { const tbl = $('.ds-table', box); tbl.classList.toggle('hidden'); t.textContent = tbl.classList.contains('hidden') ? '详情' : '收起'; };
+  if (t) t.onclick = () => { const tbl = $('.ds-table', box); tbl.classList.toggle('hidden'); t.textContent = tbl.classList.contains('hidden') ? T('详情') : T('收起'); };
   $('[data-ds="retry"]', box).onclick = () => loadDeliveryStatus(m, !$('.ds-table', box) || !$('.ds-table', box).classList.contains('hidden'));
 }
 
-const RECALL_BLOCKED_TEXT = '服务器标记这封邮件不可撤回：本邮箱未开放撤回功能（服务器策略）';
-const RECALL_READ_TEXT = '收件人均已阅读，服务器不再允许撤回这封邮件';
+const RECALL_BLOCKED_TEXT = T('服务器标记这封邮件不可撤回：本邮箱未开放撤回功能（服务器策略）');
+const RECALL_READ_TEXT = T('收件人均已阅读，服务器不再允许撤回这封邮件');
 function setRecallAllowed(allowed, reason = RECALL_BLOCKED_TEXT) {
   $$('#reader-body [data-act="recall"]').forEach((b) => {
     b.disabled = !allowed;
-    b.title = allowed ? '撤回这封已发送邮件' : reason;
+    b.title = allowed ? T('撤回这封已发送邮件') : reason;
   });
 }
 
 async function recallMessage(m) {
   const button = $('#reader-body [data-act="recall"]');
   if (button && button.disabled) { toast(button.title, { error: true }); return; }
-  if (!(await confirmDialog('撤回邮件', '确定撤回这封邮件吗？只能撤回发给本公司邮箱、且对方尚未阅读的邮件。撤回结果以服务器返回为准。', '撤回'))) return;
+  if (!(await confirmDialog(T('撤回邮件'), T('确定撤回这封邮件吗？只能撤回发给本公司邮箱、且对方尚未阅读的邮件。撤回结果以服务器返回为准。'), T('撤回')))) return;
   let res;
   try { res = await api('recall', { mid: m.id }); } catch (err) {
     if (err && err.code === 'RECALL_UNSUPPORTED' && S.message === m) setRecallAllowed(false);
     fail(err); return;
   }
   const rows = res.rows.map((r) => `<tr><td class="who"><b>${esc(r.email)}</b></td><td><span class="ds-state ${esc(r.kind)}">${esc(r.text)}</span></td></tr>`).join('');
-  const title = res.recalled === res.rows.length && res.rows.length ? '已撤回' : res.recalled ? `部分撤回（${res.recalled}/${res.rows.length}）` : '未能撤回';
-  await promptDialog({ title, text: res.recalled ? '以下是服务器返回的每位收件人的撤回结果：' : '服务器返回的结果如下，邮件没有被撤回：',
-    body: `<table class="ds-table">${rows || '<tr><td class="muted">服务器没有返回收件人结果</td></tr>'}</table>` });
+  const title = res.recalled === res.rows.length && res.rows.length ? T('已撤回') : res.recalled ? T`部分撤回（${res.recalled}/${res.rows.length}）` : T('未能撤回');
+  await promptDialog({ title, text: res.recalled ? T('以下是服务器返回的每位收件人的撤回结果：') : T('服务器返回的结果如下，邮件没有被撤回：'),
+    body: `<table class="ds-table">${rows || `<tr><td class="muted">${T('服务器没有返回收件人结果')}</td></tr>`}</table>` });
   if (S.message === m) loadDeliveryStatus(m, true);
 }
 
 async function unscheduleMessage(target) {
-  if (!(await confirmDialog('取消定时发送', '取消后这封邮件不会发出，会作为普通草稿保留在服务器草稿箱中。', '取消定时'))) return;
+  if (!(await confirmDialog(T('取消定时发送'), T('取消后这封邮件不会发出，会作为普通草稿保留在服务器草稿箱中。'), T('取消定时')))) return;
   try {
     const res = await api('unschedule', { mid: target.id });
     const draftId = (res && res.draftId) || target.id;
-    toast('已取消定时发送，邮件保留在草稿箱');
+    toast(T('已取消定时发送，邮件保留在草稿箱'));
     if (S.message && S.message.id === target.id) {
       S.message.id = draftId; S.selected = draftId;
       S.message.scheduled = false; S.message.scheduleAt = null; S.message.serverDraft = true;
@@ -1245,7 +1249,7 @@ async function unscheduleMessage(target) {
 }
 
 async function editScheduled(mid) {
-  if (!(await confirmDialog('重新编辑定时邮件', '开始编辑会先取消当前的定时发送，转为草稿在写信窗口打开；修改内容或时间后，请重新点击「定时发送」。', '重新编辑'))) return;
+  if (!(await confirmDialog(T('重新编辑定时邮件'), T('开始编辑会先取消当前的定时发送，转为草稿在写信窗口打开；修改内容或时间后，请重新点击「定时发送」。'), T('重新编辑')))) return;
   try {
     const draft = await api('editScheduled', { mid });
     if (S.message && S.message.id === mid) {
@@ -1258,20 +1262,20 @@ async function editScheduled(mid) {
     notifyMain({ kind: 'scheduled' });
     if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
     openComposer(draft);
-    toast('已取消原定时，请在修改后重新点击「定时发送」');
+    toast(T('已取消原定时，请在修改后重新点击「定时发送」'));
   } catch (err) { fail(err); }
 }
 
 async function rescheduleMessage(target) {
   const value = await pickScheduleTime(target.scheduleAt, {
-    title: '修改定时发送时间', okText: '确定修改',
-    text: '选择新的发送时间。确认后会取消原定时并按新时间重新排程，邮件内容和收件人保持不变。',
+    title: T('修改定时发送时间'), okText: T('确定修改'),
+    text: T('选择新的发送时间。确认后会取消原定时并按新时间重新排程，邮件内容和收件人保持不变。'),
   });
   if (value === null) return;
   try {
     const res = await api('reschedule', { mid: target.id, schedule_at: value });
     if (res.state === 'Accepted') {
-      toast(`定时发送时间已修改为 ${scheduleText(res.scheduledAt)}`);
+      toast(T`定时发送时间已修改为 ${scheduleText(res.scheduledAt)}`);
       if (S.message && S.message.id === target.id) {
         S.message.scheduleAt = res.scheduledAt;
         if (res.newMid) { S.message.id = res.newMid; S.selected = res.newMid; }
@@ -1405,13 +1409,13 @@ $('#reader-body').addEventListener('click', async (e) => {
 
 // ---------------------------------------------------------------- print and export
 function printMessage(m) {
-  if (m.encryption === 'locked') { toast('加密邮件需要先解锁证书才能打印', { error: true }); return; }
+  if (m.encryption === 'locked') { toast(T('加密邮件需要先解锁证书才能打印'), { error: true }); return; }
   api('printMessage', { mid: m.id, remote: S.allowRemote.has(m.id) }).catch(fail);
 }
-const PLAIN_COPY_TEXT = '导出的文件不再加密，任何能打开这个文件的人都能阅读邮件内容。请只保存到受保护的位置。';
+const PLAIN_COPY_TEXT = T('导出的文件不再加密，任何能打开这个文件的人都能阅读邮件内容。请只保存到受保护的位置。');
 async function exportPdf(m) {
-  if (m.encryption === 'locked') { toast('加密邮件需要先解锁证书才能导出 PDF', { error: true }); return; }
-  if (m.encryption === 'decrypted' && !(await confirmDialog('导出未加密的 PDF', PLAIN_COPY_TEXT, '仍然导出'))) return;
+  if (m.encryption === 'locked') { toast(T('加密邮件需要先解锁证书才能导出 PDF'), { error: true }); return; }
+  if (m.encryption === 'decrypted' && !(await confirmDialog(T('导出未加密的 PDF'), PLAIN_COPY_TEXT, T('仍然导出')))) return;
   api('exportPdf', { mid: m.id, remote: S.allowRemote.has(m.id) }).catch(fail);
 }
 // Ctrl+C on a mail (or the selected mails) copies them as .eml files, to paste into a folder,
@@ -1425,12 +1429,12 @@ function copyMail(e) {
   if (!ids.length) return false;
   e.preventDefault();
   const sealed = ids.length === 1 && S.message.encryption !== 'none';
-  api('copyMail', { mids: ids }).then((n) => toast((n > 1 ? `已复制 ${n} 封邮件` : '已复制邮件') +
-    (sealed ? '（加密原件，对方需要证书才能打开）' : '') + '，可以粘贴到文件夹或聊天窗口')).catch(fail);
+  api('copyMail', { mids: ids }).then((n) => toast((n > 1 ? T`已复制 ${n} 封邮件` : T('已复制邮件')) +
+    (sealed ? T('（加密原件，对方需要证书才能打开）') : '') + T('，可以粘贴到文件夹或聊天窗口'))).catch(fail);
   return true;
 }
 // Right-click on a picture in a mail body (main reader or its own window, attached mail too).
-on('imageMenu', ({ x, y }) => showMenu(x, y, [{ label: '复制图片', icon: 'copy', run: () => api('copyImage').then(() => toast('已复制图片')).catch(fail) }]));
+on('imageMenu', ({ x, y }) => showMenu(x, y, [{ label: T('复制图片'), icon: 'copy', run: () => api('copyImage').then(() => toast(T('已复制图片'))).catch(fail) }]));
 // 精简工具栏 (A4): the buttons folded away in scope, as they stand for this mail (sent, scheduled,
 // read-only), offered as menu items that click them — the same handlers and checks as on the bar
 // (总结 opens its menu at ⋯ when its own button is folded).
@@ -1445,18 +1449,18 @@ function moreMenu(button, m) {
   const folded = foldedItems($('#reader-body .reader-toolbar'));
   showMenu(r.left, r.bottom + 4, [
     ...folded, ...(folded.length ? ['-'] : []),
-    { label: '作为附件转发', icon: 'clip', run: () => startCompose('forward_attach', m.id) },
-    ...(m.imported ? [] : [{ label: '将收件人存为收件人组…', icon: 'contacts', run: () => groupFromMessage(m) }]),
+    { label: T('作为附件转发'), icon: 'clip', run: () => startCompose('forward_attach', m.id) },
+    ...(m.imported ? [] : [{ label: T('将收件人存为收件人组…'), icon: 'contacts', run: () => groupFromMessage(m) }]),
     ...(typeof mailTaskItems === 'function' ? mailTaskItems([m.id], m).slice(1) : []),
-    ...(typeof ruleFromMail === 'function' && !m.imported && !boxOf(m.fid) ?[{ label: '用这封邮件创建规则…', icon: 'rule', run: () => ruleFromMail(m) }] : []),
+    ...(typeof ruleFromMail === 'function' && !m.imported && !boxOf(m.fid) ?[{ label: T('用这封邮件创建规则…'), icon: 'rule', run: () => ruleFromMail(m) }] : []),
     '-',
-    { label: '打印…', icon: 'print', run: () => printMessage(m) },
-    { label: '导出为 PDF…', icon: 'file', run: () => exportPdf(m) },
+    { label: T('打印…'), icon: 'print', run: () => printMessage(m) },
+    { label: T('导出为 PDF…'), icon: 'file', run: () => exportPdf(m) },
   ], button);
 }
 on('printed', (v) => {
-  if (v.ok) toast(v.kind === 'pdf' ? 'PDF 已导出' : '已发送到打印机');
-  else toast(v.message || '打印未完成', { error: true });
+  if (v.ok) toast(v.kind === 'pdf' ? T('PDF 已导出') : T('已发送到打印机'));
+  else toast(v.message || T('打印未完成'), { error: true });
 });
 
 async function setFlags(id, flags) {
@@ -1469,7 +1473,7 @@ async function setFlags(id, flags) {
     if ('read' in flags && r && before && before.read !== flags.read) {
       const f = folderById(r.fid); if (f) { f.unread = Math.max(0, (f.unread || 0) + (flags.read ? -1 : 1)); renderFolders(); }
     }
-    if (flags.read === false) toast('已标为未读');
+    if (flags.read === false) toast(T('已标为未读'));
   } catch (err) { if (r && before) { r.flags = before; renderList(); } fail(err); }
 }
 
@@ -1492,11 +1496,11 @@ function removeRow(id) {
 async function deleteMessage(id) {
   const r = rowOf(id);
   const trash = foldersFor(r ? r.fid : S.folderId).find((f) => f.role === 'trash');
-  if (r && trash && r.fid === trash.id) { toast('邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。'); return; }
+  if (r && trash && r.fid === trash.id) { toast(T('邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。')); return; }
   removeRow(id);
   try {
     await api('delete', { mid: id });
-    toast('已移到「已删除」', { action: trash && r ? { label: '撤销', run: () => moveMessage(id, r.fid, true) } : null });
+    toast(T('已移到「已删除」'), { action: trash && r ? { label: T('撤销'), run: () => moveMessage(id, r.fid, true) } : null });
   } catch (err) { fail(err); loadList(true); }
 }
 async function moveMessage(id, folderId, undo) {
@@ -1507,15 +1511,15 @@ async function moveMessage(id, folderId, undo) {
     const from = r && r.fid;
     await api('move', { mid: id, folder_id: String(folderId) });
     if (r) r.fid = String(folderId);
-    if (undo) { toast('已撤销'); loadList(true); }
-    else toast(`已移到「${(folderById(folderId) || {}).name || '文件夹'}」`, { action: from ? { label: '撤销', run: () => moveMessage(id, from, true) } : null });
+    if (undo) { toast(T('已撤销')); loadList(true); }
+    else toast(T`已移到「${(folderById(folderId) || {}).name || T('文件夹')}」`, { action: from ? { label: T('撤销'), run: () => moveMessage(id, from, true) } : null });
     api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
     if (boxOf(folderId)) loadShared();
   } catch (err) { fail(err); loadList(true); }
 }
 async function pickFolder(id) {
   const r = rowOf(id) || {};
-  await promptDialog({ title: '移动到文件夹',
+  await promptDialog({ title: T('移动到文件夹'),
     body: '<div class="pick-list">' + foldersFor(r.fid || S.folderId).filter((f) => f.id !== r.fid && f.role !== 'virus').map((f) =>
       `<button data-fid="${esc(f.id)}"><i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i>${esc(f.name)}</button>`).join('') + '</div>',
     onOpen: (d, done) => $$('[data-fid]', d).forEach((b) => (b.onclick = () => { done(true); moveMessage(id, b.dataset.fid); })) });
@@ -1560,8 +1564,8 @@ function renderSelection() {
   $('#multi-stack').innerHTML = senders.slice(0, 5).map((r) => avatarHtml(r.fromName, r.fromEmail, '')).join('') +
     (senders.length > 5 ? `<span class="avatar more">+${senders.length - 5}</span>` : '');
   const unread = rows.filter((r) => !r.flags.read).length, flagged = rows.filter((r) => r.flags.flagged).length;
-  $('#multi-sub').textContent = [`来自 ${senders.length} 位发件人`, unread ? `${unread} 封未读` : '', flagged ? `${flagged} 封星标` : ''].filter(Boolean).join(' · ');
-  $('#multi-flag').textContent = rows.length && flagged === rows.length ? '取消星标' : '添加星标';
+  $('#multi-sub').textContent = [T`来自 ${senders.length} 位发件人`, unread ? T`${unread} 封未读` : '', flagged ? T`${flagged} 封星标` : ''].filter(Boolean).join(' · ');
+  $('#multi-flag').textContent = rows.length && flagged === rows.length ? T('取消星标') : T('添加星标');
 }
 $('#reader-multi').addEventListener('click', (e) => {
   const b = e.target.closest('[data-batch]'); if (!b) return;
@@ -1584,9 +1588,9 @@ async function batchFlags(flags) {
     for (const id of res.failed) { const r = rows.find((x) => x.id === id); if (r) r.flags = before.get(id); }
     applyFolders(res);
     redraw();
-    const what = 'read' in flags ? (flags.read ? '标为已读' : '标为未读') : (flags.flagged ? '添加星标' : '取消星标');
-    if (res.failed.length) toast(`${res.done.length} 封已${what}，${res.failed.length} 封未完成，请稍后重试`, { error: true });
-    else toast(`已将 ${res.done.length} 封${what}`);
+    const what = 'read' in flags ? (flags.read ? T('标为已读') : T('标为未读')) : (flags.flagged ? T('添加星标') : T('取消星标'));
+    if (res.failed.length) toast(T`${res.done.length} 封已${what}，${res.failed.length} 封未完成，请稍后重试`, { error: true });
+    else toast(T`已将 ${res.done.length} 封${what}`);
   } catch (err) { rows.forEach((r) => (r.flags = before.get(r.id))); redraw(); fail(err); }
 }
 function removeRows(ids) {
@@ -1602,16 +1606,16 @@ async function batchMove(folderId, opts = {}) {
   const rows = S.rows.filter((r) => ids.includes(r.id));
   const origin = new Map(rows.map((r) => [r.id, r.fid]));
   const moving = rows.filter((r) => r.fid !== target).map((r) => r.id);
-  if (!moving.length) { toast(opts.delete ? '所选邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。' : '所选邮件已在该文件夹中'); return; }
+  if (!moving.length) { toast(opts.delete ? T('所选邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。') : T('所选邮件已在该文件夹中')); return; }
   S.multi.clear();
   if (S.search) { rows.forEach((r) => moving.includes(r.id) && (r.fid = target)); renderList(); } else removeRows(moving);
   renderSelection();
   try {
     const res = opts.delete ? await api('delete', { mid: moving }) : await api('move', { mid: moving, folder_id: target });
     applyFolders(res);
-    const name = (folderById(target) || {}).name || (opts.delete ? '已删除' : '文件夹');
-    toast(`已将 ${res.done.length} 封移到「${name}」` + (res.failed.length ? `，${res.failed.length} 封未完成` : ''),
-      { ms: 8000, error: !!res.failed.length, action: res.done.length ? { label: '撤销', run: () => undoMove(res.done, origin) } : null });
+    const name = (folderById(target) || {}).name || (opts.delete ? T('已删除') : T('文件夹'));
+    toast(T`已将 ${res.done.length} 封移到「${name}」` + (res.failed.length ? T`，${res.failed.length} 封未完成` : ''),
+      { ms: 8000, error: !!res.failed.length, action: res.done.length ? { label: T('撤销'), run: () => undoMove(res.done, origin) } : null });
     if (res.failed.length) loadList(true);
   } catch (err) { fail(err); loadList(true); }
 }
@@ -1620,13 +1624,13 @@ async function undoMove(ids, origin) {
   for (const id of ids) { const fid = origin.get(id); if (fid) groups.set(fid, [...(groups.get(fid) || []), id]); }
   try {
     for (const [fid, group] of groups) { const res = await api('move', { mid: group, folder_id: fid }); if (res.folders.length) S.folders = res.folders; }
-    renderFolders(); toast('已撤销');
+    renderFolders(); toast(T('已撤销'));
   } catch (err) { fail(err); }
   if (S.search) runSearch(S.search); else loadList(true);
 }
 async function pickBatchFolder() {
   const n = S.multi.size;
-  await promptDialog({ title: `移动 ${n} 封邮件到文件夹`,
+  await promptDialog({ title: T`移动 ${n} 封邮件到文件夹`,
     body: '<div class="pick-list">' + foldersFor(S.folderId).filter((f) => f.role !== 'virus').map((f) =>
       `<button data-fid="${esc(f.id)}"><i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i>${esc(f.name)}</button>`).join('') + '</div>',
     onOpen: (d, done) => $$('[data-fid]', d).forEach((b) => (b.onclick = () => { done(true); batchMove(b.dataset.fid); })) });
@@ -1636,7 +1640,7 @@ async function pickBatchFolder() {
 function renderThreadToggle() {
   const b = $('#btn-threads');
   b.classList.toggle('on', !!S.prefs.threads);
-  b.title = S.prefs.threads ? '会话视图：已开启（点击邮件左侧的三角，在原位展开收到和发出的往来邮件）' : '会话视图：已关闭';
+  b.title = S.prefs.threads ? T('会话视图：已开启（点击邮件左侧的三角，在原位展开收到和发出的往来邮件）') : T('会话视图：已关闭');
 }
 $('#btn-threads').onclick = async () => {
   S.prefs.threads = !S.prefs.threads; S.open.clear();
@@ -1646,36 +1650,36 @@ $('#btn-threads').onclick = async () => {
 };
 
 // S/MIME signature badge: valid (with any warnings), invalid, or unverifiable.
-const SIG_REASONS = { SIGNER_CERT_MISSING: '邮件中没有附带签名证书', SIGNATURE_ALGORITHM_UNSUPPORTED: '签名算法暂不支持',
-  SIGNED_CONTENT_MISSING: '签名内容缺失', INVALID_SIGNED_MESSAGE: '签名结构无法识别' };
+const SIG_REASONS = { SIGNER_CERT_MISSING: T('邮件中没有附带签名证书'), SIGNATURE_ALGORITHM_UNSUPPORTED: T('签名算法暂不支持'),
+  SIGNED_CONTENT_MISSING: T('签名内容缺失'), INVALID_SIGNED_MESSAGE: T('签名结构无法识别') };
 function signatureBanner(s) {
   if (!s) return '';
-  if (s.status === 'invalid') return '<div class="banner bad"><i data-icon="alert"></i><span>签名无效：邮件内容在签名后被修改过，请谨慎对待。</span></div>';
-  if (s.status !== 'valid') return `<div class="banner"><i data-icon="alert"></i><span>邮件带有数字签名，但无法验证（${esc(SIG_REASONS[s.code] || '原因未知')}）。</span></div>`;
+  if (s.status === 'invalid') return `<div class="banner bad"><i data-icon="alert"></i><span>${T('签名无效：邮件内容在签名后被修改过，请谨慎对待。')}</span></div>`;
+  if (s.status !== 'valid') return `<div class="banner"><i data-icon="alert"></i><span>${T`邮件带有数字签名，但无法验证（${esc(SIG_REASONS[s.code] || T('原因未知'))}）。`}</span></div>`;
   const warnings = [];
-  if (s.emailMatch === false) warnings.push('签名证书上的邮箱与发件人不一致');
-  if (s.timeValid === false) warnings.push('签名证书不在有效期内');
-  const text = `签名有效，证书由 ${esc(s.issuer || '未知机构')} 签发` + (s.directory ? '，与公司通讯录中的证书一致' : '');
-  const title = esc([s.subject, ...(s.emails || []), s.digest ? '摘要算法 ' + s.digest.toUpperCase() : ''].filter(Boolean).join('\n'));
+  if (s.emailMatch === false) warnings.push(T('签名证书上的邮箱与发件人不一致'));
+  if (s.timeValid === false) warnings.push(T('签名证书不在有效期内'));
+  const text = T`签名有效，证书由 ${esc(s.issuer || T('未知机构'))} 签发` + (s.directory ? T('，与公司通讯录中的证书一致') : '');
+  const title = esc([s.subject, ...(s.emails || []), s.digest ? T('摘要算法 ') + s.digest.toUpperCase() : ''].filter(Boolean).join('\n'));
   return warnings.length
-    ? `<div class="banner" title="${title}"><i data-icon="alert"></i><span>${text}；但${esc(warnings.join('，'))}。</span></div>`
-    : `<div class="banner ok" title="${title}"><i data-icon="seal"></i><span>${text}。</span></div>`;
+    ? `<div class="banner" title="${title}"><i data-icon="alert"></i><span>${T`${text}；但${esc(warnings.join(T('，')))}。`}</span></div>`
+    : `<div class="banner ok" title="${title}"><i data-icon="seal"></i><span>${text}${T('。')}</span></div>`;
 }
 
 async function unlockCertificate(reloadId) {
   const hasCert = !!(S.profile && S.profile.certificate && S.profile.certificate.unlocked);
   const got = await promptDialog({
-    title: hasCert ? '添加个人证书' : '解锁个人证书',
-    text: hasCert ? '输入新证书密码，然后选择 .pfx / .p12 文件（会保留已解锁的旧证书用于读取历史邮件）。' : '输入证书密码，然后选择 .pfx 证书文件。',
-    body: '<input type="password" id="cert-pw" placeholder="证书密码"><label class="check" style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="cert-remember" checked> 记住证书（Windows 加密保存，下次自动解锁）</label>',
-    okText: '选择证书文件…', collect: () => ({ password: $('#cert-pw').value, remember: $('#cert-remember').checked }) });
+    title: hasCert ? T('添加个人证书') : T('解锁个人证书'),
+    text: hasCert ? T('输入新证书密码，然后选择 .pfx / .p12 文件（会保留已解锁的旧证书用于读取历史邮件）。') : T('输入证书密码，然后选择 .pfx 证书文件。'),
+    body: `<input type="password" id="cert-pw" placeholder="${T('证书密码')}"><label class="check" style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="cert-remember" checked> ${T('记住证书（Windows 加密保存，下次自动解锁）')}</label>`,
+    okText: T('选择证书文件…'), collect: () => ({ password: $('#cert-pw').value, remember: $('#cert-remember').checked }) });
   if (got == null) return;
   try {
     const res = await api('unlockCertificate', got);
     if (!res) return;
     S.profile.certificate = res;
     renderCertStatus();
-    toast(hasCert ? '已添加个人证书' : '证书已解锁');
+    toast(hasCert ? T('已添加个人证书') : T('证书已解锁'));
     const targetId = (typeof reloadId === 'string' && reloadId) || (S.message && S.message.id);
     if (targetId) selectMessage(targetId, { noScroll: true });
     return true;
@@ -1700,13 +1704,13 @@ async function refreshDraftCount() {
 $('#nav-drafts').onclick = async () => {
   S.local = 'drafts'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
   renderFolders();
-  $('#list-title').textContent = '本机草稿'; $('#list-sub').textContent = '仅保存在这台电脑，已加密';
+  $('#list-title').textContent = T('本机草稿'); $('#list-sub').textContent = T('仅保存在这台电脑，已加密');
   await refreshDraftCount();
   const list = $('#mail-list');
   list.innerHTML = S.drafts.length ? S.drafts.map((d) => `<div class="row" data-id="${esc(d.local_id)}">
       <span class="avatar xs" style="background:#64748b"><i data-icon="draft"></i></span>
-      <div class="main"><div class="line1"><span class="who">${esc(d.subject || '（无主题）')}</span><span class="when">${esc(d.modified)}</span></div>
-      <div class="prev">点击继续编辑 · 右键删除</div></div></div>`).join('') : '<div class="list-foot">没有本机草稿</div>';
+      <div class="main"><div class="line1"><span class="who">${esc(d.subject || T('（无主题）'))}</span><span class="when">${esc(d.modified)}</span></div>
+      <div class="prev">${T('点击继续编辑 · 右键删除')}</div></div></div>`).join('') : `<div class="list-foot">${T('没有本机草稿')}</div>`;
   renderIcons(list);
 };
 // ---------------------------------------------------------------- scheduled mail (server drafts with a send time)
@@ -1734,13 +1738,13 @@ async function refreshScheduled() {
     const res = await api('scheduled');
     armScheduled(res.rows); scheduledGone(res.rows);
     $('#scheduled-count').textContent = res.rows.length || '';
-    if (S.local === 'scheduled') { S.rows = res.rows; S.total = res.rows.length; S.more = false; renderList(); $('#list-sub').textContent = res.rows.length ? `${res.rows.length} 封等待发出` : ''; }
+    if (S.local === 'scheduled') { S.rows = res.rows; S.total = res.rows.length; S.more = false; renderList(); $('#list-sub').textContent = res.rows.length ? T`${res.rows.length} 封等待发出` : ''; }
   } catch (e) { if (S.local === 'scheduled') $('#mail-list').innerHTML = `<div class="list-foot">${esc(e.message)}</div>`; }
 }
 $('#nav-scheduled').onclick = () => {
   S.local = 'scheduled'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
   S.rows = []; renderFolders();
-  $('#list-title').textContent = '定时发送'; $('#list-sub').textContent = '正在读取服务器草稿箱…';
+  $('#list-title').textContent = T('定时发送'); $('#list-sub').textContent = T('正在读取服务器草稿箱…');
   $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(3);
   refreshScheduled();
 };
@@ -1753,7 +1757,7 @@ async function deleteLocalDraft(id) {
   const row = $(`#mail-list .row[data-id="${CSS.escape(id)}"]`);
   if (row) MOTION.list($('#mail-list'), () => row.remove());
   const mine = pendingDelete(id);
-  afterUndo('已删除草稿', () => {
+  afterUndo(T('已删除草稿'), () => {
     if (mine()) api('deleteDraft', { local_id: id }).then(() => { refreshDraftCount(); if (S.local === 'drafts') $('#nav-drafts').click(); }).catch(fail);
   }, () => { PENDING_DELETE.delete(id); if (S.local === 'drafts') $('#nav-drafts').click(); });
 }
@@ -1779,7 +1783,7 @@ function openComposer(draft) {
   C.sign = draft.sign === true ? true : draft.sign === false ? false : null;
   const box = $('#composer');
   box.classList.remove('hidden');
-  $('#cmp-title').textContent = { new: '写邮件', reply: '回复', reply_all: '全部回复', forward: '转发', forward_attach: '作为附件转发' }[draft.title || draft.mode] || '写邮件';
+  $('#cmp-title').textContent = { new: T('写邮件'), reply: T('回复'), reply_all: T('全部回复'), forward: T('转发'), forward_attach: T('作为附件转发') }[draft.title || draft.mode] || T('写邮件');
   $('#cmp-status').textContent = '';
   const ids = draft.fromChoices || S.profile.identities || [S.profile.account];
   $('#cmp-from').innerHTML = ids.map((i) => `<option${i === draft.from ? ' selected' : ''}>${esc(i)}</option>`).join('');
@@ -1810,7 +1814,7 @@ function chipEl(addr) {
   el.className = 'chip' + (EMAIL_RE.test(p.email) ? '' : ' bad');
   el.dataset.email = p.email; el.dataset.name = p.name || '';
   if (!EMAIL_RE.test(p.email)) el.title = p.email;  // A valid address gets the card on hover (contacts.js).
-  el.innerHTML = `<span>${esc(p.name ? `${p.name}` : p.email)}</span><button tabindex="-1" title="移除">×</button>`;
+  el.innerHTML = `<span>${esc(p.name ? `${p.name}` : p.email)}</span><button tabindex="-1" title="${T('移除')}">×</button>`;
   el.querySelector('button').onclick = () => { el.remove(); C.dirty = true; renderEncrypt(); };
   el.draggable = true;
   el.ondragstart = (e) => { dragChip = el; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.email); el.classList.add('dragging'); };
@@ -1856,14 +1860,14 @@ function renderEncrypt() {
   const on = encryptOn();
   const external = allRecipients().filter((a) => !isInternal(a));
   $('#cmp-encrypt').classList.toggle('on', on);
-  $('#cmp-encrypt span').textContent = on ? '加密发送' : '不加密';
-  $('#cmp-enc-hint').textContent = C.draft.fromScheduledEncrypt ? '原定时邮件未加密'
+  $('#cmp-encrypt span').textContent = on ? T('加密发送') : T('不加密');
+  $('#cmp-enc-hint').textContent = C.draft.fromScheduledEncrypt ? T('原定时邮件未加密')
     : C.encrypt === null || C.encrypt === undefined
-      ? (on ? '收件人均为同事，自动加密' : external.length ? '含外部收件人，默认不加密' : '')
-      : '已手动' + (on ? '开启' : '关闭');
+      ? (on ? T('收件人均为同事，自动加密') : external.length ? T('含外部收件人，默认不加密') : '')
+      : (on ? T('已手动开启') : T('已手动关闭'));
   const sign = signOn();
   $('#cmp-sign').classList.toggle('on', sign);
-  $('#cmp-sign span').textContent = sign ? '签名' : '不签名';
+  $('#cmp-sign span').textContent = sign ? T('签名') : T('不签名');
 }
 $('#cmp-encrypt').onclick = () => { if (C.draft) C.draft.fromScheduledEncrypt = false; C.encrypt = !encryptOn(); C.dirty = true; renderEncrypt(); };
 // ---- signature: follows encryption unless toggled on its own
@@ -1929,7 +1933,7 @@ function drawSuggest() {
   const el = $('#suggest');
   el.innerHTML = sug.items.map((p, i) => `<div class="sug${i === sug.index ? ' on' : ''}" data-i="${i}">${avatarHtml(p.name, p.email, 'sm')}
     <div class="t"><div>${esc(p.name || p.email)}</div><div class="muted small">${esc(p.email)}</div></div>
-    <span class="src">${{ directory: '通讯录', recipient: '收件人' }[p.source] || '最近联系'}</span></div>`).join('');
+    <span class="src">${{ directory: T('通讯录'), recipient: T('收件人') }[p.source] || T('最近联系')}</span></div>`).join('');
   $$('.sug', el).forEach((d) => (d.onmousedown = (e) => { e.preventDefault(); pickSuggest(+d.dataset.i); }));
 }
 function pickSuggest(i) {
@@ -1940,20 +1944,20 @@ function hideSuggest() { $('#suggest').classList.add('hidden'); sug.input = null
 
 function renderAtts() {
   const atts = C.draft.attachments || [];
-  $('#cmp-atts').innerHTML = atts.map((a, i) => `<span class="cmp-att"><i data-icon="file"></i>${esc(a.name)} <span class="muted">${size(a.size)}</span><button data-i="${i}" title="移除">×</button></span>`).join('');
+  $('#cmp-atts').innerHTML = atts.map((a, i) => `<span class="cmp-att"><i data-icon="file"></i>${esc(a.name)} <span class="muted">${size(a.size)}</span><button data-i="${i}" title="${T('移除')}">×</button></span>`).join('');
   renderIcons($('#cmp-atts'));
   $$('#cmp-atts button').forEach((b) => (b.onclick = () => { atts.splice(+b.dataset.i, 1); C.dirty = true; renderAtts(); }));
   const total = atts.reduce((s, a) => s + (a.size || 0), 0);
-  $('#cmp-size').textContent = atts.length ? `${atts.length} 个附件 · ${size(total)}` : '';
+  $('#cmp-size').textContent = atts.length ? T`${atts.length} 个附件 · ${size(total)}` : '';
 }
 function addAttachments(list) {
   const atts = C.draft.attachments || (C.draft.attachments = []);
   for (const a of list) {
-    if (a.size > 10 * 1048576) { toast(`「${a.name}」超过 10 MB，未添加`, { error: true }); continue; }
+    if (a.size > 10 * 1048576) { toast(T`「${a.name}」超过 10 MB，未添加`, { error: true }); continue; }
     atts.push(a);
   }
   const total = atts.reduce((s, a) => s + (a.size || 0), 0);
-  if (total > 20 * 1048576 || atts.length > 20) toast('附件总计不能超过 20 MB / 20 个，发送前请删减', { error: true });
+  if (total > 20 * 1048576 || atts.length > 20) toast(T('附件总计不能超过 20 MB / 20 个，发送前请删减'), { error: true });
   C.dirty = true; renderAtts();
 }
 $('#cmp-attach').onclick = async () => { try { addAttachments(await api('pickFiles')); } catch (err) { fail(err); } };
@@ -2001,7 +2005,7 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
     e.preventDefault();
     const md = tbPaste(mdToHtml(plain));  // Its tables get the same look as any other.
     document.execCommand('insertHTML', false, md ? md.html : mdToHtml(plain));
-    toast('已按 Markdown 排版；要原文请撤销（Ctrl+Z）后按 Ctrl+Shift+V 粘贴');
+    toast(T('已按 Markdown 排版；要原文请撤销（Ctrl+Z）后按 Ctrl+Shift+V 粘贴'));
     return;
   }
   if (types.includes('text/html')) {
@@ -2018,7 +2022,7 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
       const cleaned = cleanPastedHtml(pasted.html, { keepTables: true });
       document.execCommand('insertHTML', false, cleaned ? cleaned.html : pasted.html);
       C.dirty = true;
-      toast(`已整理 ${pasted.count > 1 ? pasted.count + ' 张' : ''}表格的排版（内容没有改动）`, { ms: 8000, action: { label: '撤销整理', run: () => { tbUndoPaste(pasted.id, pasted.raw); C.dirty = true; } } });
+      toast(T`已整理 ${pasted.count > 1 ? T`${pasted.count} 张` : ''}表格的排版（内容没有改动）`, { ms: 8000, action: { label: T('撤销整理'), run: () => { tbUndoPaste(pasted.id, pasted.raw); C.dirty = true; } } });
       return;
     }
     const cleaned = cleanPastedHtml(rawHtml, { plain });
@@ -2034,7 +2038,7 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
   e.preventDefault();
   const images = files.filter(isBodyImage), others = files.filter((f) => !isBodyImage(f));
   if (images.length) await insertImageFiles(images);
-  if (others.length) { addAttachments(await Promise.all(others.map(readFile))); toast('粘贴的文件已作为附件添加'); }
+  if (others.length) { addAttachments(await Promise.all(others.map(readFile))); toast(T('粘贴的文件已作为附件添加')); }
 });
 $('#cmp-editor').addEventListener('keydown', (e) => { C.plainPaste = e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v'; });
 $('#cmp-editor').addEventListener('input', () => { C.dirty = true; });
@@ -2066,10 +2070,10 @@ function execIn(editor, cmd, value) {
 }
 async function insertLink(editor) {
   const sel = getSelection(); const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
-  const url = await promptDialog({ title: '插入链接',
-    body: `<label class="field-label" for="link-url">链接地址${reqMark()}</label><input type="text" id="link-url" placeholder="https://">`,
+  const url = await promptDialog({ title: T('插入链接'),
+    body: `<label class="field-label" for="link-url">${T`链接地址${reqMark()}`}</label><input type="text" id="link-url" placeholder="https://">`,
     collect: () => $('#link-url').value.trim(),
-    submit: (v) => { if (!v) throw { message: '请填写链接地址（必填）。', field: '#link-url' }; return v; } });
+    submit: (v) => { if (!v) throw { message: T('请填写链接地址（必填）。'), field: '#link-url' }; return v; } });
   if (!url) return;
   editor.focus(); if (range) { sel.removeAllRanges(); sel.addRange(range); }
   const href = /^(https?:|mailto:)/i.test(url) ? url : 'https://' + url;
@@ -2106,40 +2110,40 @@ function pad2(n) { return String(n).padStart(2, '0'); }
 function localInput(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
 function scheduleText(ms) {
   const d = new Date(ms), now = new Date(), tomorrow = new Date(now.getTime() + 86400000);
-  const day = sameDay(d, now) ? '今天' : sameDay(d, tomorrow) ? '明天' : `${d.getMonth() + 1}月${d.getDate()}日`;
-  return `${d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '年' : ''}${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const day = sameDay(d, now) ? T('今天') : sameDay(d, tomorrow) ? T('明天') : T`${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '/' : ''}${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 function renderSchedule() {
   const at = C.draft && C.draft.scheduleAt;
   const chip = $('#cmp-schedule-chip');
   chip.classList.toggle('hidden', !at);
   $('#cmp-schedule').classList.toggle('hidden', !!at);
-  if (at) $('span', chip).textContent = scheduleText(at) + ' 发送';
+  if (at) $('span', chip).textContent = scheduleText(at) + T(' 发送');
   const clash = !!at && encryptOn();
   chip.classList.toggle('warn', clash);
-  chip.title = clash ? '服务器不接受加密邮件的定时发送：发送时会请你选择立即加密发送' : '点击修改定时时间';
+  chip.title = clash ? T('服务器不接受加密邮件的定时发送：发送时会请你选择立即加密发送') : T('点击修改定时时间');
   const btn = $('#cmp-send');
-  if (!btn.disabled) { btn.innerHTML = at ? '<i data-icon="clock"></i>定时发送' : '<i data-icon="send"></i>发送'; renderIcons(btn); }
+  if (!btn.disabled) { btn.innerHTML = at ? `<i data-icon="clock"></i>${T('定时发送')}` : `<i data-icon="send"></i>${T('发送')}`; renderIcons(btn); }
   renderIcons(chip);
 }
 async function pickScheduleTime(initialMs, opts = {}) {
   const now = new Date();
   const at = (h, m, days = 0) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d; };
-  const quick = [['1 小时后', new Date(Math.ceil((now.getTime() + 3600000) / 300000) * 300000)],
-    ...(now.getHours() < 17 ? [['今天 18:00', at(18, 0)]] : []), ['明天 09:00', at(9, 0, 1)], ['明天 14:00', at(14, 0, 1)]];
+  const quick = [[T('1 小时后'), new Date(Math.ceil((now.getTime() + 3600000) / 300000) * 300000)],
+    ...(now.getHours() < 17 ? [[T('今天 18:00'), at(18, 0)]] : []), [T('明天 09:00'), at(9, 0, 1)], [T('明天 14:00'), at(14, 0, 1)]];
   const start = initialMs && initialMs > now.getTime() + 120000 ? new Date(initialMs) : quick[0][1];
-  const value = await promptDialog({ title: opts.title || '定时发送', okText: opts.okText || '确定',
-    text: opts.text || ('邮件会先保存在服务器的草稿箱，到时间由服务器发出；在此之前可以随时取消。' +
-      (encryptOn() ? '\n注意：这封邮件会加密，服务器不接受加密邮件定时发送——到发送时会请你选择立即加密发送，或关闭加密再定时。' : '')),
+  const value = await promptDialog({ title: opts.title || T('定时发送'), okText: opts.okText || T('确定'),
+    text: opts.text || (T('邮件会先保存在服务器的草稿箱，到时间由服务器发出；在此之前可以随时取消。') +
+      (encryptOn() ? T('\n注意：这封邮件会加密，服务器不接受加密邮件定时发送——到发送时会请你选择立即加密发送，或关闭加密再定时。') : '')),
     body: `<div class="sched-form"><div class="sched-quick">${quick.map(([label, d]) => `<button data-at="${d.getTime()}">${label}</button>`).join('')}</div>
-      <label class="field-label" for="sched-at">发送时间${reqMark()}</label>
+      <label class="field-label" for="sched-at">${T`发送时间${reqMark()}`}</label>
       <input type="datetime-local" id="sched-at" value="${localInput(start)}" min="${localInput(now)}"></div>`,
     onOpen: (d) => $$('[data-at]', d).forEach((b) => (b.onclick = () => { const el = $('#sched-at', d); el.value = localInput(new Date(+b.dataset.at)); el.dispatchEvent(new Event('input', { bubbles: true })); })),
     collect: () => { const v = $('#sched-at').value; return v ? new Date(v).getTime() : NaN; },
     submit: (ms) => {
-      if (isNaN(ms)) throw { message: '请选择发送时间（必填）。', field: '#sched-at' };
-      if (!(ms > Date.now() + 120000)) throw { message: '定时发送时间至少要在 2 分钟之后。', field: '#sched-at' };
-      if (ms > Date.now() + 365 * 86400000) throw { message: '定时发送时间不能超过一年。', field: '#sched-at' };
+      if (isNaN(ms)) throw { message: T('请选择发送时间（必填）。'), field: '#sched-at' };
+      if (!(ms > Date.now() + 120000)) throw { message: T('定时发送时间至少要在 2 分钟之后。'), field: '#sched-at' };
+      if (ms > Date.now() + 365 * 86400000) throw { message: T('定时发送时间不能超过一年。'), field: '#sched-at' };
       return ms;
     } });
   if (value === null) return null;
@@ -2165,53 +2169,53 @@ async function saveDraft(quiet, server = !!(C.draft && C.draft.serverDraftId)) {
     C.draft.revision = res.revision; C.dirty = false;
     const time = new Date().toTimeString().slice(0, 5);
     if (res.serverDraftId) { C.draft.serverDraftId = res.serverDraftId; serverDraftSaved(); }
-    $('#cmp-status').textContent = res.serverError ? '已保存到本机 ' + time : (res.serverDraftId ? '已保存到服务器草稿箱 ' : '已保存 ') + time;
+    $('#cmp-status').textContent = res.serverError ? T('已保存到本机 ') + time : (res.serverDraftId ? T('已保存到服务器草稿箱 ') : T('已保存 ')) + time;
     if (res.serverError) toast(res.serverError, { error: res.serverErrorCode !== 'DRAFT_ENCRYPTED_LOCAL' });
-    else if (!quiet) toast(res.serverDraftId ? '草稿已保存到服务器草稿箱' : '草稿已保存到本机');
+    else if (!quiet) toast(res.serverDraftId ? T('草稿已保存到服务器草稿箱') : T('草稿已保存到本机'));
     refreshDraftCount();
     return res;
-  } catch (err) { $('#cmp-status').textContent = '草稿保存失败'; if (!quiet) fail(err); return null; }
+  } catch (err) { $('#cmp-status').textContent = T('草稿保存失败'); if (!quiet) fail(err); return null; }
 }
 bindClearInvalid($('#composer'));
 async function sendMail() {
   clearFieldInvalid($('#composer'));
   const value = collectDraft(true);
-  if (!value.to.length && !value.cc.length && !value.bcc.length) { markFieldInvalid($('#composer'), '.chips[data-field="to"]'); toast('请至少填写一个收件人（必填）', { error: true }); return; }
+  if (!value.to.length && !value.cc.length && !value.bcc.length) { markFieldInvalid($('#composer'), '.chips[data-field="to"]'); toast(T('请至少填写一个收件人（必填）'), { error: true }); return; }
   const bad = [...value.to, ...value.cc, ...value.bcc].map((a) => parseAddressList(a)[0]).filter((p) => !EMAIL_RE.test(p.email));
-  if (bad.length) { toast(`收件人地址无效：${bad[0].email}`, { error: true }); return; }
-  if (value.scheduleAt && value.scheduleAt < Date.now() + 60000) { toast('定时发送时间已过，请重新选择', { error: true }); pickSchedule(); return; }
+  if (bad.length) { toast(T`收件人地址无效：${bad[0].email}`, { error: true }); return; }
+  if (value.scheduleAt && value.scheduleAt < Date.now() + 60000) { toast(T('定时发送时间已过，请重新选择'), { error: true }); pickSchedule(); return; }
   if (value.scheduleAt && value.encrypt) {
     // The server accepts scheduling only for ordinary mail; never fall back to plaintext silently.
-    const now = await promptDialog({ title: '加密邮件不能定时发送', okText: '立即加密发送', collect: () => true,
-      text: '服务器只接受普通邮件的定时发送。你可以现在就加密发送，或者取消后关闭加密再定时（关闭加密需要你自己确认）。' });
+    const now = await promptDialog({ title: T('加密邮件不能定时发送'), okText: T('立即加密发送'), collect: () => true,
+      text: T('服务器只接受普通邮件的定时发送。你可以现在就加密发送，或者取消后关闭加密再定时（关闭加密需要你自己确认）。') });
     if (!now) return;
     C.draft.scheduleAt = null; value.scheduleAt = null; renderSchedule();
   }
-  if (!value.subject.trim() && !(await confirmDialog('没有主题', '这封邮件没有主题，仍要发送吗？', '仍然发送'))) return;
+  if (!value.subject.trim() && !(await confirmDialog(T('没有主题'), T('这封邮件没有主题，仍要发送吗？'), T('仍然发送')))) return;
   const text = $('#cmp-editor').innerText;
-  if (/附件|attach/i.test(text.split('原始邮件')[0]) && !(value.attachments || []).length &&
-      !(await confirmDialog('忘记添加附件？', '正文提到了“附件”，但还没有添加附件。仍要发送吗？', '仍然发送'))) return;
+  if (/附件|attach/i.test(text.split(/原始邮件|Original message/)[0]) && !(value.attachments || []).length &&
+      !(await confirmDialog(T('忘记添加附件？'), T('正文提到了“附件”，但还没有添加附件。仍要发送吗？'), T('仍然发送')))) return;
   if (S.prefs.precheck !== false && !(await precheckBeforeSend(value))) return;
-  const btn = $('#cmp-send'); btn.disabled = true; btn.innerHTML = value.scheduleAt ? '<i data-icon="clock"></i>提交中…' : '<i data-icon="send"></i>发送中…'; renderIcons(btn);
-  $('#cmp-status').textContent = (value.attachments || []).length ? '正在上传附件并发送…' : '正在发送…';
+  const btn = $('#cmp-send'); btn.disabled = true; btn.innerHTML = value.scheduleAt ? `<i data-icon="clock"></i>${T('提交中…')}` : `<i data-icon="send"></i>${T('发送中…')}`; renderIcons(btn);
+  $('#cmp-status').textContent = (value.attachments || []).length ? T('正在上传附件并发送…') : T('正在发送…');
   try {
     const res = await api('send', { value, hold: true });
     C.draft.revision = res.revision;
     if (res.state === 'NeedsCertificates') {
-      $('#cmp-status').textContent = '部分收件人没有加密证书';
-      const plain = await promptDialog({ title: '无法加密发送',
-        text: '以下收件人在公司通讯录中没有加密证书，这封邮件无法加密发给他们：',
+      $('#cmp-status').textContent = T('部分收件人没有加密证书');
+      const plain = await promptDialog({ title: T('无法加密发送'),
+        text: T('以下收件人在公司通讯录中没有加密证书，这封邮件无法加密发给他们：'),
         body: '<ul class="miss-list">' + res.missing.map((a) => `<li>${esc(a)}</li>`).join('') + '</ul>' +
-          '<p class="muted small">你可以移除这些收件人后加密发送，或改为不加密发送这一封。</p>',
-        okText: '改为不加密发送', collect: () => true });
+          `<p class="muted small">${T('你可以移除这些收件人后加密发送，或改为不加密发送这一封。')}</p>`,
+        okText: T('改为不加密发送'), collect: () => true });
       if (plain) { C.encrypt = false; renderEncrypt(); setTimeout(sendMail, 0); }
       return;
     }
     if (res.state === 'NeedsSigningKey') {
-      $('#cmp-status').textContent = '签名需要解锁个人证书';
-      const go = await promptDialog({ title: '需要个人证书', text: '这封邮件要求数字签名，需要先解锁你的个人证书。',
-        body: '<p class="muted small">如果不需要签名，可以关闭写信窗口顶部的“签名”后再发送。</p>',
-        okText: '解锁证书…', collect: () => true });
+      $('#cmp-status').textContent = T('签名需要解锁个人证书');
+      const go = await promptDialog({ title: T('需要个人证书'), text: T('这封邮件要求数字签名，需要先解锁你的个人证书。'),
+        body: `<p class="muted small">${T('如果不需要签名，可以关闭写信窗口顶部的“签名”后再发送。')}</p>`,
+        okText: T('解锁证书…'), collect: () => true });
       if (go && (await unlockCertificate())) setTimeout(sendMail, 0);
       return;
     }
@@ -2225,13 +2229,13 @@ async function sendMail() {
       sendOutcome(res, meta);
       showAfter(res.after);  // 发后跟进 (a pop-out passes it to the main window).
     } else if (res.state === 'Unknown') {
-      $('#cmp-status').textContent = '发送结果待确认';
+      $('#cmp-status').textContent = T('发送结果待确认');
       sendOutcome(res, meta);
     } else {
-      $('#cmp-status').textContent = '发送失败，草稿已保留';
-      fail({ message: res.failureMessage || '发送失败，草稿已保存在本机，可修改后重试。' });
+      $('#cmp-status').textContent = T('发送失败，草稿已保留');
+      fail({ message: res.failureMessage || T('发送失败，草稿已保存在本机，可修改后重试。') });
     }
-  } catch (err) { $('#cmp-status').textContent = '发送失败，草稿已保留'; fail(err); }
+  } catch (err) { $('#cmp-status').textContent = T('发送失败，草稿已保留'); fail(err); }
   finally { btn.disabled = false; renderSchedule(); }
 }
 function closeComposer(sent) {
@@ -2240,8 +2244,8 @@ function closeComposer(sent) {
   $('#composer').classList.add('hidden'); $('#composer').classList.remove('max'); placeComposer(null); hideSuggest();
   if (!sent && C.dirty) {
     const id = C.draft && C.draft.localId;
-    saveDraft(true).then((res) => res && !res.serverError && toast(res.serverDraftId ? '已保存到服务器草稿箱' : '已保存到本机草稿',
-      { action: id && !res.serverDraftId ? { label: '继续写', run: () => openLocalDraft(id) } : null }));
+    saveDraft(true).then((res) => res && !res.serverError && toast(res.serverDraftId ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'),
+      { action: id && !res.serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(id) } : null }));
   }
   if (sent) C.draft = null;
 }
@@ -2280,7 +2284,7 @@ function pendingDelete(id) { const token = {}; PENDING_DELETE.set(id, token); re
 // Whatever is open and unsaved is saved before another letter takes the window; if that save fails, nothing is switched.
 async function reopenDraft(open) {
   if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty && !(await saveDraft(true))) {
-    toast('正在写的邮件没能保存，先保存或关闭它再试', { error: true }); return false;
+    toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false;
   }
   open(); return true;
 }
@@ -2290,7 +2294,7 @@ $('#cmp-discard').onclick = () => {
     encrypt: C.encrypt, sign: C.sign };
   const id = C.draft.localId, mine = id ? pendingDelete(id) : () => false;
   C.dirty = false; closeComposer(true);
-  afterUndo('已丢弃草稿', () => {
+  afterUndo(T('已丢弃草稿'), () => {
     if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(() => {});
   }, () => {
     if (id && PENDING_DELETE.has(id)) PENDING_DELETE.delete(id);
@@ -2341,8 +2345,8 @@ function openSettings() {
 function renderSidePicks() {
   const hidden = S.prefs.hiddenFolders || [];
   const pick = (id, name, depth, locked) => `<label class="check" style="padding-left:${depth * 18}px"><input type="checkbox" data-side="${esc(id)}"${hidden.includes(id) ? '' : ' checked'}${locked ? ' checked disabled' : ''}> ${esc(name)}</label>`;
-  $('#pref-side').innerHTML = '<div class="side-col"><b>邮件文件夹</b>' + S.folders.map((f) => pick(f.id, f.name, f.depth || 0, f.role === 'inbox')).join('')
-    + '</div><div class="side-col"><b>本机</b>' + LOCAL_NAV.map(([key, name]) => pick('local:' + key, name, 0, false)).join('') + '</div>';
+  $('#pref-side').innerHTML = `<div class="side-col"><b>${T('邮件文件夹')}</b>` + S.folders.map((f) => pick(f.id, f.name, f.depth || 0, f.role === 'inbox')).join('')
+    + `</div><div class="side-col"><b>${T('本机')}</b>` + LOCAL_NAV.map(([key, name]) => pick('local:' + key, name, 0, false)).join('') + '</div>';
 }
 function renderCertStatus() {
   const c = (S.profile && S.profile.certificate) || {};
@@ -2350,41 +2354,41 @@ function renderCertStatus() {
   const unavailable = Array.isArray(c.unavailable) ? c.unavailable : [];
   const count = c.count || certs.length || (c.unlocked ? 1 : 0);
   if (count > 1) {
-    $('#cert-status').textContent = `已解锁 ${count} 张个人证书 · 签名默认使用主证书（有效期至 ${c.expires}），解密自动匹配新旧私钥`;
+    $('#cert-status').textContent = T`已解锁 ${count} 张个人证书 · 签名默认使用主证书（有效期至 ${c.expires}），解密自动匹配新旧私钥`;
   } else if (c.unlocked) {
-    $('#cert-status').textContent = `个人证书已解锁 · 有效期至 ${c.expires}${c.remembered ? ' · 已记住' : ''}`;
+    $('#cert-status').textContent = T`个人证书已解锁 · 有效期至 ${c.expires}${c.remembered ? T(' · 已记住') : ''}`;
   } else {
-    $('#cert-status').textContent = '个人证书未解锁（不影响加密发送；阅读加密邮件和签名发送需要解锁）';
+    $('#cert-status').textContent = T('个人证书未解锁（不影响加密发送；阅读加密邮件和签名发送需要解锁）');
   }
   const listEl = $('#cert-list');
   if (listEl) {
     const rows = certs.map((item) => {
-      const title = esc((item.emails && item.emails[0]) || item.name || '个人证书');
+      const title = esc((item.emails && item.emails[0]) || item.name || T('个人证书'));
       const badges = [
-        item.primary ? '<span class="usage-badge high">主证书</span>' : '<span class="usage-badge">历史/备用</span>',
-        item.expired ? '<span class="usage-badge cand-tag">已过期</span>' : '',
-        item.remembered ? '<span class="usage-badge">已记住</span>' : '',
+        item.primary ? `<span class="usage-badge high">${T('主证书')}</span>` : `<span class="usage-badge">${T('历史/备用')}</span>`,
+        item.expired ? `<span class="usage-badge cand-tag">${T('已过期')}</span>` : '',
+        item.remembered ? `<span class="usage-badge">${T('已记住')}</span>` : '',
       ].filter(Boolean).join(' ');
       const meta = [
-        item.notBefore && item.expires ? `${item.notBefore} ~ ${item.expires}` : (item.expires ? `有效期至 ${item.expires}` : ''),
+        item.notBefore && item.expires ? `${item.notBefore} ~ ${item.expires}` : (item.expires ? T`有效期至 ${item.expires}` : ''),
         item.name || '',
-        item.serial ? `序列号 …${item.serial.slice(-8)}` : '',
+        item.serial ? T`序列号 …${item.serial.slice(-8)}` : '',
       ].filter(Boolean).join(' · ');
       return `<div class="path-item"><div class="path-main"><div class="path-label">${title} ${badges}</div>` +
         `<span class="small muted">${esc(meta)}</span></div>` +
-        `<button class="btn ghost sm" data-cert-remove data-fp="${esc(item.fingerprint)}" data-path="${esc(item.path || '')}">移除</button></div>`;
+        `<button class="btn ghost sm" data-cert-remove data-fp="${esc(item.fingerprint)}" data-path="${esc(item.path || '')}">${T('移除')}</button></div>`;
     });
     for (const item of unavailable) {
-      rows.push(`<div class="path-item"><div class="path-main"><div class="path-label">${esc(item.name || item.path || '未知证书')} <span class="usage-badge cand-tag">文件不可用</span></div>` +
+      rows.push(`<div class="path-item"><div class="path-main"><div class="path-label">${esc(item.name || item.path || T('未知证书'))} <span class="usage-badge cand-tag">${T('文件不可用')}</span></div>` +
         `<span class="small muted">${esc(item.path || '')}</span></div>` +
-        `<button class="btn ghost sm" data-cert-remove data-fp="${esc(item.fingerprint || '')}" data-path="${esc(item.path || '')}">移除</button></div>`);
+        `<button class="btn ghost sm" data-cert-remove data-fp="${esc(item.fingerprint || '')}" data-path="${esc(item.path || '')}">${T('移除')}</button></div>`);
     }
     listEl.innerHTML = rows.join('');
     listEl.classList.toggle('hidden', !rows.length);
   }
   const total = certs.length + unavailable.length;
-  $('#btn-cert').textContent = c.unlocked ? '添加证书…' : '解锁个人证书…';
-  $('#btn-cert-forget').textContent = total > 1 ? '全部忘记' : '忘记证书';
+  $('#btn-cert').textContent = c.unlocked ? T('添加证书…') : T('解锁个人证书…');
+  $('#btn-cert-forget').textContent = total > 1 ? T('全部忘记') : T('忘记证书');
   $('#btn-cert-forget').classList.toggle('hidden', !c.remembered && !c.unlocked && !unavailable.length);
 }
 $('#cert-list').onclick = async (e) => {
@@ -2396,7 +2400,7 @@ $('#cert-list').onclick = async (e) => {
       path: btn.dataset.path || '',
     });
     renderCertStatus();
-    toast('已移除证书');
+    toast(T('已移除证书'));
   } catch (err) { fail(err); }
 };
 $('#btn-cert-forget').onclick = async () => {
@@ -2404,7 +2408,14 @@ $('#btn-cert-forget').onclick = async () => {
   const total = (c.certificates ? c.certificates.length : (c.unlocked ? 1 : 0)) + (c.unavailable ? c.unavailable.length : 0);
   S.profile.certificate = await api('forgetCertificate').catch(() => S.profile.certificate);
   renderCertStatus();
-  toast(total > 1 ? '已忘记全部证书' : '已忘记证书');
+  toast(total > 1 ? T('已忘记全部证书') : T('已忘记证书'));
+};
+$('#pref-lang').value = LANG;
+$('#pref-lang').onchange = async (e) => {  // 重新载入页面才换文字：正在写的信先存好。
+  if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty && !(await saveDraft(true))) {
+    e.target.value = LANG; toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return;
+  }
+  try { await api('setLanguage', { language: e.target.value }); location.reload(); } catch (err) { e.target.value = LANG; fail(err); }
 };
 $$('#theme-seg button').forEach((b) => (b.onclick = () => {
   $$('#theme-seg button').forEach((x) => x.classList.toggle('on', x === b)); applyTheme(b.dataset.theme); applyAccent(accentDraft());
@@ -2469,14 +2480,14 @@ function saveSettingsNow() {
       applyTheme(S.prefs.theme, S.prefs.density);
       if ('hiddenFolders' in values) renderFolders();
       if ('pollSeconds' in values) api('startSync', { seconds: prefs.pollSeconds });
-      if ('autostart' in values && prefs.autostart !== values.autostart) { $('#pref-autostart').checked = !!prefs.autostart; toast('本机不允许修改开机启动项', { error: true }); }
+      if ('autostart' in values && prefs.autostart !== values.autostart) { $('#pref-autostart').checked = !!prefs.autostart; toast(T('本机不允许修改开机启动项'), { error: true }); }
       else settingsSaved();
     } catch (err) { fail(err); }
   });
   return settingsQueue;
 }
 function settingsSaved() {
-  const s = $('#st-saved'); s.textContent = '已保存'; s.classList.add('on');
+  const s = $('#st-saved'); s.textContent = T('已保存'); s.classList.add('on');
   clearTimeout(s.timer); s.timer = setTimeout(() => s.classList.remove('on'), 1600);
 }
 const settingOf = (el) => { for (let x = el; x && x !== document; x = x.parentElement) if (SETTING_OF[x.id]) return SETTING_OF[x.id]; return null; };
@@ -2498,7 +2509,7 @@ async function quitApp() {
 }
 $('#btn-quit').onclick = quitApp;
 $('#btn-logout').onclick = async () => {
-  if (!(await confirmDialog('退出登录', '退出后需要重新输入密码。本机缓存保持加密保存。', '退出登录'))) return;
+  if (!(await confirmDialog(T('退出登录'), T('退出后需要重新输入密码。本机缓存保持加密保存。'), T('退出登录')))) return;
   await saveSettingsNow();
   $('#settings').classList.add('hidden');
   await api('logout', { forget: true }).catch(() => {});
@@ -2609,13 +2620,13 @@ on('synced', (v) => {
   hideOffline();
 });
 on('syncError', (err) => {
-  if (err && err.code === 'NETWORK_ERROR') showOffline('网络不可用，稍后自动重试。正在显示本机缓存。');
+  if (err && err.code === 'NETWORK_ERROR') showOffline(T('网络不可用，稍后自动重试。正在显示本机缓存。'));
   else if (err && err.code !== 'TLS_ERROR') hideOffline();  // The server answered, so the network is back.
 });
 on('authRequired', (v) => {
   if (READER_MID) { api('notifyMain', { name: 'authRequired', value: v }).catch(() => {}); api('closeWindow'); return; }
   api('closeReaders').catch(() => {});
-  showLogin((v && v.message) || '会话已失效，请重新登录。');
+  showLogin((v && v.message) || T('会话已失效，请重新登录。'));
 });
 on('compose', () => startCompose('new'));
 on('mailto', (addr) => startCompose('new', null, { to: [decodeURIComponent(addr || '')] }));
@@ -2645,11 +2656,13 @@ function connect() {
       const p = pending.get(id); if (!p) return;
       pending.delete(id);
       const value = payload ? JSON.parse(payload) : null;
-      ok ? p.resolve(value) : p.reject(value || { message: '操作未完成' });
+      ok ? p.resolve(value) : p.reject(value || { message: T('操作未完成') });
     });
     tintTitleBar();
     bridge.event.connect((name, payload) => { const fn = handlers[name]; if (fn) fn(payload ? JSON.parse(payload) : null); });
     if (READER_MID) { await enterReader(READER_MID); return; }
+    const live = await api('profile').catch(() => null);  // 换语言后重新载入：会话还在，不必再登录。
+    if (live && live.account) { await enterApp(live); return; }
     const saved = await api('savedLogin').catch(() => ({}));
     if (saved.remember) {
       try { await enterApp(await api('autoLogin')); return; }

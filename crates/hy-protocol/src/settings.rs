@@ -11,6 +11,7 @@
 
 use crate::client::{Coremail, Mailbox, TRASH, fid_value, summary};
 use crate::transport::Func;
+use hy_core::i18n::{self, Lang};
 use hy_core::model::MessagePage;
 use hy_core::{AppError, AppResult, ErrorCode, names};
 use regex::Regex;
@@ -29,32 +30,32 @@ const ORDER: [&str; 25] = [
     "#a8babf", "#00536a", "#888888", "#5d5d5d", "#000000", "#840e21", "#cf500d", "#a45c08", "#ac8801", "#00501e",
     "#005d66", "#077007", "#00204f", "#3c176d", "#5e005e",
 ];
-const NAMES: [&str; 25] = [
-    "红色",
-    "橙色",
-    "桃红",
-    "黄色",
-    "绿色",
-    "青色",
-    "橄榄色",
-    "蓝色",
-    "紫色",
-    "粉色",
-    "浅钢灰色",
-    "钢灰色",
-    "灰色",
-    "深灰色",
-    "黑色",
-    "深红色",
-    "深橙色",
-    "褐色",
-    "深黄色",
-    "深绿色",
-    "深青色",
-    "深橄榄色",
-    "深蓝色",
-    "深紫色",
-    "深洋红色",
+const NAMES: [(&str, &str); 25] = [
+    ("红色", "Red"),
+    ("橙色", "Orange"),
+    ("桃红", "Peach"),
+    ("黄色", "Yellow"),
+    ("绿色", "Green"),
+    ("青色", "Teal"),
+    ("橄榄色", "Olive"),
+    ("蓝色", "Blue"),
+    ("紫色", "Purple"),
+    ("粉色", "Pink"),
+    ("浅钢灰色", "Light steel"),
+    ("钢灰色", "Steel"),
+    ("灰色", "Grey"),
+    ("深灰色", "Dark grey"),
+    ("黑色", "Black"),
+    ("深红色", "Dark red"),
+    ("深橙色", "Dark orange"),
+    ("褐色", "Brown"),
+    ("深黄色", "Dark yellow"),
+    ("深绿色", "Dark green"),
+    ("深青色", "Dark teal"),
+    ("深橄榄色", "Dark olive"),
+    ("深蓝色", "Dark blue"),
+    ("深紫色", "Dark purple"),
+    ("深洋红色", "Dark magenta"),
 ];
 /// 部署上的 limitTagCount。
 pub const TAG_LIMIT: usize = 100;
@@ -105,7 +106,13 @@ impl Tag {
         let given = plain(attrs.get("name"));
         let named = !given.is_empty();
         let name = match given.trim() {
-            "" => format!("{}标签", ORDER.iter().position(|c| *c == color).map_or("", |i| NAMES[i])),
+            "" => {
+                let (zh, en) = ORDER.iter().position(|c| *c == color).map_or(("", "New"), |i| NAMES[i]);
+                match i18n::current() {
+                    Lang::Zh => format!("{zh}标签"),
+                    Lang::En => format!("{en} tag"),
+                }
+            }
             n => n.to_owned(),
         };
         Self { id: id.to_owned(), name, color, named }

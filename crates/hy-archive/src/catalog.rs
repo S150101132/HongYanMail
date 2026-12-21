@@ -23,7 +23,6 @@ pub const PREVIEW_CHARS: usize = 200;
 /// Outlook .pst 在目录里算一个存档包，行按位置找。
 pub const PST_PACK: &str = "outlook.pst";
 const SMIME_TYPES: [&str; 2] = ["application/pkcs7-mime", "application/x-pkcs7-mime"];
-const NO_BODY: &str = "此邮件没有可显示的正文。";
 static PACK_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9A-Za-z_-]{1,40}\.cmpack$").unwrap_or_else(|_| unreachable!()));
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS packs(name TEXT PRIMARY KEY, blob BLOB);
@@ -169,7 +168,7 @@ pub fn describe(raw: &[u8], mid: &str) -> ArchiveRow {
         row.encrypted = true;
         return row;
     }
-    let text = if doc.html.is_none() && doc.text == NO_BODY { "" } else { doc.text.as_str() };
+    let text = if doc.html.is_none() && doc.text == hy_mime::no_body() { "" } else { doc.text.as_str() };
     (row.text, row.preview) = text_fields(text);
     row.attachments =
         hy_mime::leaf_names(content.as_deref().unwrap_or(raw)).into_iter().filter(|n| !n.is_empty()).take(50).collect();

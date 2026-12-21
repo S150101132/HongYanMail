@@ -17,12 +17,12 @@ const SF = {
     $('#sp-subject').checked = f.scope === 'subject'; $('#sp-quick-sel').value = '';  // 精简 (A4): the same choices, folded.
     $('#sp-from').value = f.from || ''; $('#sp-to').value = f.to || '';
     $('#sp-since').value = f.since || ''; $('#sp-until').value = f.until || '';
-    $('#sp-folder').innerHTML = '<option value="">所有文件夹</option>' + S.folders.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+    $('#sp-folder').innerHTML = `<option value="">${T('所有文件夹')}</option>` + S.folders.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
     $('#sp-folder').value = f.folder || '';
     for (const k of ['attachment', 'unread', 'flagged']) $('#sp-' + k).checked = !!f[k];
     const unsupported = Object.keys(SF_LABELS).filter((k) => this.server && !this.server.includes(k));
     $('#sp-note').textContent = this.server == null ? '' : unsupported.length
-      ? `带 * 的条件服务器不支持，只筛选已取回的邮件：${unsupported.map((k) => SF_LABELS[k]).join('、')}` : '所有条件都由服务器筛选，结果覆盖整个邮箱。';
+      ? T`带 * 的条件服务器不支持，只筛选已取回的邮件：${unsupported.map((k) => SF_LABELS[k]).join(T('、'))}` : T('所有条件都由服务器筛选，结果覆盖整个邮箱。');
     p.classList.remove('hidden');
     $('#btn-search-filters').classList.add('on');
     setTimeout(() => $('#sp-from').focus(), 30);
@@ -42,16 +42,16 @@ const SF = {
     if (!S.search || !keys.length) { box.innerHTML = ''; return; }
     box.innerHTML = keys.map((k) => {
       const localOnly = this.local.includes(k);
-      return `<span class="fchip${localOnly ? ' local' : ''}" data-key="${k}" title="${localOnly ? '服务器不支持这个条件，只筛选了已取回的邮件' : '由服务器筛选'}">${esc(chipText(k, this.f[k]))}${localOnly ? '<em>本机</em>' : ''}<button title="去掉这个条件">×</button></span>`;
-    }).join('') + '<button class="link-btn" id="chips-edit">修改条件</button><button class="link-btn" id="chips-clear">清除</button>';
+      return `<span class="fchip${localOnly ? ' local' : ''}" data-key="${k}" title="${localOnly ? T('服务器不支持这个条件，只筛选了已取回的邮件') : T('由服务器筛选')}">${esc(chipText(k, this.f[k]))}${localOnly ? `<em>${T('本机')}</em>` : ''}<button title="${T('去掉这个条件')}">×</button></span>`;
+    }).join('') + `<button class="link-btn" id="chips-edit">${T('修改条件')}</button><button class="link-btn" id="chips-clear">${T('清除')}</button>`;
   },
 };
-const SF_LABELS = { from: '发件人', to: '收件人', with: '往来', scope: '仅主题', since: '开始日期', until: '结束日期', folder: '文件夹', attachment: '有附件', unread: '未读', flagged: '星标' };
+const SF_LABELS = { from: T('发件人'), to: T('收件人'), with: T('往来'), scope: T('仅主题'), since: T('开始日期'), until: T('结束日期'), folder: T('文件夹'), attachment: T('有附件'), unread: T('未读'), flagged: T('星标') };
 function chipText(key, value) {
-  if (key === 'from' || key === 'to' || key === 'with') return `${SF_LABELS[key]}：${value}`;
-  if (key === 'since') return `${value} 起`;
-  if (key === 'until') return `至 ${value}`;
-  if (key === 'folder') return `文件夹：${(folderById(value) || { name: value }).name}`;
+  if (key === 'from' || key === 'to' || key === 'with') return SF_LABELS[key] + T('：') + value;
+  if (key === 'since') return T`${value} 起`;
+  if (key === 'until') return T`至 ${value}`;
+  if (key === 'folder') return T`文件夹：${(folderById(value) || { name: value }).name}`;
   return SF_LABELS[key] || key;
 }
 function isoDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
@@ -73,7 +73,7 @@ $('#sp-quick-sel').onchange = (e) => { const b = $(`#sp-quick [data-days="${e.ta
 $('#sp-clear').onclick = () => { SF.set({}); SF.open(); };
 function applyPanel() {
   const values = SF.collect();
-  if (values.since && values.until && values.since > values.until) { toast('开始日期不能晚于结束日期', { error: true }); return; }
+  if (values.since && values.until && values.since > values.until) { toast(T('开始日期不能晚于结束日期'), { error: true }); return; }
   SF.set(values); SF.close();
   const q = $('#search').value.trim();
   if (q || Object.keys(SF.f).length) runSearch(q); else clearSearch();
@@ -117,11 +117,11 @@ async function loadDirectory(refresh) {
     if (CT.tree[0] && !CT.open.size) CT.open.add(CT.tree[0].id);
     renderTree();
     if (refresh) collectPersonal(pab);
-    $('#ct-tree-note').textContent = dir.at ? `${dir.cached ? '本机缓存' : '已更新'} · ${new Date(dir.at * 1000).toLocaleString('zh-CN', { hour12: false })}` : '';
+    $('#ct-tree-note').textContent = dir.at ? `${dir.cached ? T('本机缓存') : T('已更新')} · ${new Date(dir.at * 1000).toLocaleString('zh-CN', { hour12: false })}` : '';
     if (!CT.dn && CT.mode === 'dept' && !CT.rows.length) showContactsHint();
   } catch (err) {
-    if (!CT.tree.length) $('#ct-tree').innerHTML = `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" id="ct-retry">重试</button></div>`;
-    else if (refresh) $('#ct-tree-note').textContent = '无法连接服务器，正在显示本机缓存';
+    if (!CT.tree.length) $('#ct-tree').innerHTML = `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" id="ct-retry">${T('重试')}</button></div>`;
+    else if (refresh) $('#ct-tree-note').textContent = T('无法连接服务器，正在显示本机缓存');
     CT.loaded = CT.tree.length > 0;
   }
 }
@@ -142,19 +142,19 @@ function renderTree() {
     const kids = n.children && n.children.length;
     const open = CT.open.has(n.id);
     return `<div class="ct-node${CT.mode === 'dept' && CT.dn === n.id ? ' on' : ''}" data-id="${esc(n.id)}" data-name="${esc(n.name)}" data-kids="${kids ? 1 : 0}" role="treeitem" style="padding-left:${8 + depth * 14}px">
-      <span class="ct-twist${kids ? '' : ' none'}${open ? ' open' : ''}"><i data-icon="chevron"></i></span><i data-icon="${depth ? 'folder' : 'building'}"></i><span class="ct-name" title="${esc(n.name)}">${esc(n.name || '（未命名）')}</span></div>`
+      <span class="ct-twist${kids ? '' : ' none'}${open ? ' open' : ''}"><i data-icon="chevron"></i></span><i data-icon="${depth ? 'folder' : 'building'}"></i><span class="ct-name" title="${esc(n.name)}">${esc(n.name || T('（未命名）'))}</span></div>`
       + (kids && open ? draw(n.children, depth + 1) : '');
   }).join('');
   const mine = (id, mode, icon, name, n) => `<div class="ct-node${CT.mode === mode ? ' on' : ''}" data-id="${id}" style="padding-left:8px"><span class="ct-twist none"></span><i data-icon="${icon}"></i><span class="ct-name">${name}</span><span class="count">${n}</span></div>`;
-  const personal = (CT.personal.length ? mine('@personal', 'personal', 'user', '个人通讯录', CT.personal.length) : '')
-    + mine('@groups', 'groups', 'contacts', '收件人组', S.groups.length) + '<div class="ct-sep"></div>';
-  $('#ct-tree').innerHTML = personal + (CT.tree.length ? draw(CT.tree, 0) : '<div class="list-foot">服务器没有返回组织架构</div>');
+  const personal = (CT.personal.length ? mine('@personal', 'personal', 'user', T('个人通讯录'), CT.personal.length) : '')
+    + mine('@groups', 'groups', 'contacts', T('收件人组'), S.groups.length) + '<div class="ct-sep"></div>';
+  $('#ct-tree').innerHTML = personal + (CT.tree.length ? draw(CT.tree, 0) : `<div class="list-foot">${T('服务器没有返回组织架构')}</div>`);
   renderIcons($('#ct-tree'));
 }
 
 function showContactsHint() {
-  $('#ct-title').textContent = '通讯录'; $('#ct-sub').textContent = '';
-  $('#ct-list').innerHTML = '<div class="list-foot">选择左侧部门查看成员，或在上方输入姓名、邮箱后回车搜索全公司。</div>';
+  $('#ct-title').textContent = T('通讯录'); $('#ct-sub').textContent = '';
+  $('#ct-list').innerHTML = `<div class="list-foot">${T('选择左侧部门查看成员，或在上方输入姓名、邮箱后回车搜索全公司。')}</div>`;
   renderCard(null);
 }
 
@@ -162,7 +162,7 @@ async function openDepartment(dn, name, refresh = false) {
   const token = ++CT.token;
   CT.mode = 'dept'; CT.dn = dn; CT.title = name; CT.person = null; CT.page = null;
   renderTree();
-  $('#ct-title').textContent = name || '部门'; $('#ct-sub').textContent = '正在读取…';
+  $('#ct-title').textContent = name || T('部门'); $('#ct-sub').textContent = T('正在读取…');
   if (!refresh) $('#ct-list').innerHTML = '<div class="skeleton"></div>'.repeat(5);
   try {
     let page = await api('members', { dn, refresh });
@@ -183,8 +183,8 @@ function showMembers(page) {
   drawMembers();
 }
 function showPersonal() {
-  CT.token++; CT.mode = 'personal'; CT.dn = null; CT.title = '个人通讯录'; CT.rows = CT.personal; CT.total = CT.personal.length; CT.person = null;
-  renderTree(); $('#ct-title').textContent = '个人通讯录'; drawMembers();
+  CT.token++; CT.mode = 'personal'; CT.dn = null; CT.title = T('个人通讯录'); CT.rows = CT.personal; CT.total = CT.personal.length; CT.person = null;
+  renderTree(); $('#ct-title').textContent = T('个人通讯录'); drawMembers();
 }
 function showPersonalRows(pab) {
   CT.personal = pab.rows || [];
@@ -199,12 +199,12 @@ function showPersonalRows(pab) {
 async function collectPersonal(pab) {
   if (CT.collecting) return;
   try {
-    CT.collecting = '正在整理往来邮件…';
+    CT.collecting = T('正在整理往来邮件…');
     for (let r = { done: pab.scanDone }; !r.done;) {
       r = await api('contactsScan');
       pab = await api('personalContacts'); showPersonalRows(pab); renderTree();
     }
-    CT.collecting = '正在查询所属公司…';
+    CT.collecting = T('正在查询所属公司…');
     while (pab.unknown && pab.unknown.length && (await api('contactCompanies')).found) {
       pab = await api('personalContacts'); showPersonalRows(pab);
     }
@@ -213,11 +213,11 @@ async function collectPersonal(pab) {
 }
 async function renameCompany(company) {
   const domains = [...new Set(CT.personal.filter((p) => p.company === company).map((p) => p.domain))].filter(Boolean);
-  const res = await promptDialog({ title: '修改公司名称', okText: '保存',
-    body: `<label class="field-label" for="ct-company-name">公司名称${reqMark()}</label><input type="text" id="ct-company-name" maxlength="60" spellcheck="false" placeholder="公司名称（必填）" value="${esc(company)}">`,
+  const res = await promptDialog({ title: T('修改公司名称'), okText: T('保存'),
+    body: `<label class="field-label" for="ct-company-name">${T`公司名称${reqMark()}`}</label><input type="text" id="ct-company-name" maxlength="60" spellcheck="false" placeholder="${T('公司名称（必填）')}" value="${esc(company)}">`,
     collect: () => $('#ct-company-name').value.trim(),
     submit: async (name) => {
-      if (!name) throw { message: '请填写公司名称（必填）。', field: '#ct-company-name' };
+      if (!name) throw { message: T('请填写公司名称（必填）。'), field: '#ct-company-name' };
       if (name === company) return { name, pab: null };
       const pab = await api('renameContactCompany', { domains, company: name });
       return { name, pab };
@@ -229,7 +229,7 @@ async function renameCompany(company) {
 async function hideMailContact(p) {
   try {
     CT.person = null; showPersonalRows(await api('setContactHidden', { email: p.email })); renderTree();
-    toast('已从个人通讯录移除', { ms: 8000, action: { label: '撤销', run: async () => {
+    toast(T('已从个人通讯录移除'), { ms: 8000, action: { label: T('撤销'), run: async () => {
       try { showPersonalRows(await api('setContactHidden', { email: p.email, hidden: false })); renderTree(); } catch (err) { fail(err); } } } });
   } catch (err) { fail(err); }
 }
@@ -243,27 +243,27 @@ function drawMembers() {
   const index = new Map(CT.rows.map((p, i) => [p, i]));
   const rows = q ? CT.rows.filter((p) => [p.name, p.email, p.title, p.dept, p.unit, p.company].some((v) => String(v || '').toLowerCase().includes(q))) : CT.rows;
   const more = CT.mode === 'dept' && CT.total > CT.rows.length;
-  const scope = page.departments ? ` · 含 ${page.departments} 个子部门${page.direct ? `，直属 ${page.direct} 人` : ''}` : '';
-  $('#ct-sub').textContent = CT.mode === 'search' ? `${rows.length} 人` : q ? `${rows.length} / ${CT.rows.length} 人`
-    : `${CT.total} 人${scope}` + (more ? ` · 显示前 ${CT.rows.length} 人` : '') + (CT.mode === 'personal' && CT.collecting ? ` · ${CT.collecting}` : '');
-  const empty = q ? (CT.mode === 'search' ? '全公司没有找到匹配的人' : '本部门没有匹配的人 · 回车搜索全公司')
-    : page.departments ? '这个部门及其子部门在组织通讯录中都没有登记成员。<br>可在上方输入姓名，回车搜索全公司。'
-    : CT.mode === 'dept' && CT.tree.some((n) => n.id === CT.dn) ? '请选择下级部门查看成员，或在上方输入姓名，回车搜索全公司。'
-    : CT.mode === 'dept' ? '组织通讯录中这个部门没有登记成员。<br>同事可能登记在上级部门或其他部门，可在上方输入姓名，回车搜索全公司。' : '没有联系人';
+  const scope = page.departments ? T` · 含 ${page.departments} 个子部门${page.direct ? T`，直属 ${page.direct} 人` : ''}` : '';
+  $('#ct-sub').textContent = CT.mode === 'search' ? T`${rows.length} 人` : q ? T`${rows.length} / ${CT.rows.length} 人`
+    : T`${CT.total} 人${scope}` + (more ? T` · 显示前 ${CT.rows.length} 人` : '') + (CT.mode === 'personal' && CT.collecting ? ` · ${CT.collecting}` : '');
+  const empty = q ? (CT.mode === 'search' ? T('全公司没有找到匹配的人') : T('本部门没有匹配的人 · 回车搜索全公司'))
+    : page.departments ? `${T('这个部门及其子部门在组织通讯录中都没有登记成员。')}<br>${T('可在上方输入姓名，回车搜索全公司。')}`
+    : CT.mode === 'dept' && CT.tree.some((n) => n.id === CT.dn) ? T('请选择下级部门查看成员，或在上方输入姓名，回车搜索全公司。')
+    : CT.mode === 'dept' ? `${T('组织通讯录中这个部门没有登记成员。')}<br>${T('同事可能登记在上级部门或其他部门，可在上方输入姓名，回车搜索全公司。')}` : T('没有联系人');
   const list = $('#ct-list');
   const sizes = {};
   if (CT.mode === 'personal') rows.forEach((p) => { sizes[p.company] = (sizes[p.company] || 0) + 1; });
   // Companies start folded; a search opens the ones it matched.
   const shown = (p) => CT.mode !== 'personal' || !!q || CT.companies.has(p.company);
   const heading = (p, i) => CT.mode !== 'personal' || (i && rows[i - 1].company === p.company) ? ''  // The backend keeps each company's people together.
-    : `<div class="ct-company"><button class="ct-company-toggle" data-company="${esc(p.company)}" aria-expanded="${shown(p)}"><span class="ct-twist${shown(p) ? ' open' : ''}"><i data-icon="chevron"></i></span><span class="ct-company-name" title="${esc(p.company)}">${esc(p.company)}</span><span class="count">${sizes[p.company]}</span></button>${p.company === '个人邮箱' || !p.domain ? ''
-      : `<button class="icon-btn ct-company-edit" data-company="${esc(p.company)}" title="修改公司名称" aria-label="修改公司名称"><i data-icon="pen"></i></button>`}</div>`;
+    : `<div class="ct-company"><button class="ct-company-toggle" data-company="${esc(p.company)}" aria-expanded="${shown(p)}"><span class="ct-twist${shown(p) ? ' open' : ''}"><i data-icon="chevron"></i></span><span class="ct-company-name" title="${esc(T(p.company))}">${esc(T(p.company))}</span><span class="count">${sizes[p.company]}</span></button>${p.company === '个人邮箱' || !p.domain ? ''
+      : `<button class="icon-btn ct-company-edit" data-company="${esc(p.company)}" title="${T('修改公司名称')}" aria-label="${T('修改公司名称')}"><i data-icon="pen"></i></button>`}</div>`;
   list.innerHTML = rows.length ? rows.map((p, i) => `${heading(p, i)}${!shown(p) ? '' : `<div class="row ct-row${CT.person && CT.person.email === p.email ? ' sel' : ''}" data-i="${index.get(p)}" role="option">
       ${avatarHtml(p.name, p.email)}
       <div class="main"><div class="line1"><span class="who">${esc(p.name || p.email)}</span>${p.title ? `<span class="tag">${esc(p.title)}</span>` : ''}</div>
       <div class="prev">${esc(p.email)}${p.unit ? `<span class="ct-unit"> · ${esc(p.unit)}</span>` : ''}</div></div></div>`}`).join('')
-    + (more && !q ? '<div class="list-foot">人数较多，只显示一部分。请在上方输入姓名搜索。</div>' : '')
-    + (page.partial && !more && !q ? '<div class="list-foot">部分子部门没能读取，名单可能不完整。点击刷新重试。</div>' : '')
+    + (more && !q ? `<div class="list-foot">${T('人数较多，只显示一部分。请在上方输入姓名搜索。')}</div>` : '')
+    + (page.partial && !more && !q ? `<div class="list-foot">${T('部分子部门没能读取，名单可能不完整。点击刷新重试。')}</div>` : '')
     : `<div class="list-foot">${empty}</div>`;
   renderIcons(list);
   if (!CT.person) renderCard(null);  // A new list starts without a selection.
@@ -294,13 +294,13 @@ $('#ct-search').addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter') return;
   const q = e.target.value.trim(); if (!q) return;
   const token = ++CT.token;
-  $('#ct-title').textContent = '全公司搜索'; $('#ct-sub').textContent = '正在搜索…';
+  $('#ct-title').textContent = T('全公司搜索'); $('#ct-sub').textContent = T('正在搜索…');
   try {
     const rows = await api('findPeople', { query: q });
     if (token !== CT.token) return;
     CT.mode = 'search'; CT.rows = rows; CT.total = rows.length; CT.person = null; renderTree();
     drawMembers();  // Every server match is shown (the directory also matches pinyin).
-    $('#ct-sub').textContent = `${rows.length} 人` + (rows.length >= 20 ? ' · 最多显示 20 人' : '');
+    $('#ct-sub').textContent = T`${rows.length} 人` + (rows.length >= 20 ? T(' · 最多显示 20 人') : '');
   } catch (err) { if (token === CT.token) { $('#ct-sub').textContent = ''; fail(err); } }
 });
 
@@ -308,8 +308,8 @@ $('#ct-search').addEventListener('keydown', async (e) => {
 // refreshed daily). Fields the directory leaves empty are not shown (this server
 // exposes no 工号/办公地点/上级 today). Every field copies on click; the head image replaces the
 // coloured initials when the directory has one.
-const PERSON_FIELDS = [['name', '姓名'], ['email', '邮箱'], ['company', '公司'], ['dept', '部门'], ['unit', '子部门'], ['title', '职位'], ['mobile', '手机'], ['phone', '办公电话'],
-  ['fax', '传真'], ['address', '地址'], ['employeeNo', '工号'], ['office', '办公地点'], ['manager', '上级']];
+const PERSON_FIELDS = [['name', T('姓名')], ['email', T('邮箱')], ['company', T('公司')], ['dept', T('部门')], ['unit', T('子部门')], ['title', T('职位')], ['mobile', T('手机')], ['phone', T('办公电话')],
+  ['fax', T('传真')], ['address', T('地址')], ['employeeNo', T('工号')], ['office', T('办公地点')], ['manager', T('上级')]];
 const PERSON = new Map();  // email (lower case) -> details promise, for this run only.
 function personDetails(email, refresh = false) {
   const key = String(email || '').toLowerCase();
@@ -331,11 +331,11 @@ function personAvatar(p, cls) {
 }
 function factsHtml(p) {
   return PERSON_FIELDS.filter(([k]) => p[k]).map(([k, label]) =>
-    `<dt>${label}</dt><dd class="copyable" data-copy="${esc(p[k])}" title="点击复制${label}">${esc(p[k])}<i data-icon="copy"></i></dd>`).join('');
+    `<dt>${label}</dt><dd class="copyable" data-copy="${esc(p[k])}" title="${T`点击复制${label}`}">${esc(p[k])}<i data-icon="copy"></i></dd>`).join('');
 }
 async function copyText(text, label) {
   const ok = await api('copyText', { text }).catch(() => false);
-  toast(ok ? `已复制${label || ''}` : '无法访问剪贴板', { error: !ok });
+  toast(ok ? T`已复制${label || ''}` : T('无法访问剪贴板'), { error: !ok });
   return ok;
 }
 document.addEventListener('click', (e) => {
@@ -346,20 +346,20 @@ document.addEventListener('click', (e) => {
 
 function renderCard(p, details) {
   const card = $('#ct-card');
-  if (!p) { card.innerHTML = '<div class="empty"><div class="empty-art ct-art"></div><p>选择一位同事查看详情</p><p class="muted small">双击联系人直接写邮件</p></div>'; return; }
+  if (!p) { card.innerHTML = `<div class="empty"><div class="empty-art ct-art"></div><p>${T('选择一位同事查看详情')}</p><p class="muted small">${T('双击联系人直接写邮件')}</p></div>`; return; }
   const shown = mergePerson({ ...p, dept: p.dept || (CT.mode === 'dept' ? CT.title : '') }, details);
   card.innerHTML = `<div class="ct-card">
     ${personAvatar(shown, 'xl')}
     <h1>${esc(shown.name || shown.email)}</h1>
     ${shown.title ? `<p class="muted">${esc(shown.title)}</p>` : ''}
     <dl class="ct-facts">${factsHtml(shown)}
-      ${CT.mode === 'personal' ? `<dt>来源</dt><dd>${p.fromMail ? '往来邮件（只在本机）' : '个人通讯录'}</dd>` : ''}
+      ${CT.mode === 'personal' ? `<dt>${T('来源')}</dt><dd>${p.fromMail ? T('往来邮件（只在本机）') : T('个人通讯录')}</dd>` : ''}
     </dl>
-    <p class="muted small ct-detail-note">${details === undefined ? '正在读取详细信息…' : details && details.found ? '点击任一项即可复制' : CT.mode === 'personal' ? '' : '组织通讯录中没有更多信息'}</p>
+    <p class="muted small ct-detail-note">${details === undefined ? T('正在读取详细信息…') : details && details.found ? T('点击任一项即可复制') : CT.mode === 'personal' ? '' : T('组织通讯录中没有更多信息')}</p>
     <div class="ct-actions">
-      <button class="btn primary" id="ct-write"><i data-icon="pen"></i>写邮件</button>
-      <button class="btn ghost" id="ct-mails"><i data-icon="search"></i>查看往来邮件</button>
-      ${CT.mode === 'personal' && p.fromMail ? '<button class="btn ghost" id="ct-hide">移除</button>' : ''}
+      <button class="btn primary" id="ct-write"><i data-icon="pen"></i>${T('写邮件')}</button>
+      <button class="btn ghost" id="ct-mails"><i data-icon="search"></i>${T('查看往来邮件')}</button>
+      ${CT.mode === 'personal' && p.fromMail ? `<button class="btn ghost" id="ct-hide">${T('移除')}</button>` : ''}
     </div></div>`;
   renderIcons(card);
   if ($('#ct-hide')) $('#ct-hide').onclick = () => hideMailContact(p);
@@ -382,9 +382,9 @@ function personPopover(anchor, person, hover = false) {
     pop.innerHTML = `<div class="pp-head">${personAvatar(p, '')}<div class="pp-who"><b>${esc(p.name || p.email)}</b>
         ${p.title ? `<div class="muted small">${esc(p.title)}</div>` : ''}</div></div>
       <dl class="ct-facts pp-facts">${factsHtml({ ...p, name: '' })}</dl>
-      ${details === undefined ? '<p class="muted small pp-note">正在读取…</p>' : ''}
-      <div class="pp-actions"><button class="btn primary" data-pp="write"><i data-icon="pen"></i>写邮件</button>
-        <button class="btn ghost" data-pp="mails"><i data-icon="search"></i>查看往来邮件</button></div>`;
+      ${details === undefined ? `<p class="muted small pp-note">${T('正在读取…')}</p>` : ''}
+      <div class="pp-actions"><button class="btn primary" data-pp="write"><i data-icon="pen"></i>${T('写邮件')}</button>
+        <button class="btn ghost" data-pp="mails"><i data-icon="search"></i>${T('查看往来邮件')}</button></div>`;
     renderIcons(pop);
     if (hover) $$('.pp-actions > *', pop).forEach((b) => b.remove());
     else $('[data-pp="write"]', pop).onclick = () => { closePersonPop(); writeTo(p); };
@@ -433,7 +433,7 @@ function mailsWith(p) {
   // 往来邮件: every message between this person and me (webmail's 'dealings').
   SF.set({ with: p.email }); $('#search').value = '';  // The chip names the person.
   runSearch('');
-  $('#list-title').textContent = '往来邮件';
+  $('#list-title').textContent = T('往来邮件');
 }
 // Ctrl+F in the contacts view searches people, not mail.
 document.addEventListener('keydown', (e) => {

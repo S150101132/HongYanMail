@@ -1,0 +1,34 @@
+# 已译界面里不给人看的中文（识别用的正则、和后端值比较），按“文件: 行开头”放行，见 tests/i18n.rs。
+# 头像缩写、主题前缀
+app.js: if (/^[一-龥]/.test(n))
+app.js: const SUBJECT_PREFIX =
+# Ctrl+K 的中文搜索语句
+commands.js: const CMD_QUESTION =
+commands.js: const CMD_NUM =
+commands.js: take(/
+commands.js: const [days, name] = (
+commands.js: const words = rest.replace(
+commands.js: .replace(/(?:所有
+# 和后端的分组名比较
+contacts.js: : `<div class="ct-company">
+# 表格内容识别
+table/layout.js: const tokens =
+table/structure.js: const TB_
+table/types.js:
+# 拆分输入、认括号的正则（两种标点都认）
+app.js: for (const part of String(text).split(
+app.js: if (/[,;，；]$/
+commands.js: const CMD_SPACE =
+commands.js: const m = /^(.*?)
+groups.js: if (!q || /[,;，；]/
+markdown.js: s = s.replace(/(^|[\s(（：:])
+mention.js: const MENTION_AT =
+rules.js: return [...$$('.chip', box)
+rules.js: const add = () => put(
+rules.js: if (!q || !address() ||
+rules.js: if (e.key === 'Enter' ||
+rules.js: if (open && sug.items.length
+table/structure.js: const words =
+understand.js: function ucShort(gist)
+understand.js: const word = (/(周报|
+understand.js: saveUcEncrypted({ senders:

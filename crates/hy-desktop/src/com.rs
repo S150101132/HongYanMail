@@ -1,4 +1,4 @@
-//! 宿主里必须 unsafe 的 COM 调用：WebView2 打印、导出 PDF，线程进 WinRT 套间（登记在 architecture.toml [unsafe_code]）。
+//! 宿主里必须 unsafe 的 COM 调用：WebView2 打印、导出 PDF，线程进 WinRT 套间，读系统界面语言（登记在 architecture.toml [unsafe_code]）。
 #![allow(unsafe_code)]
 
 use std::path::Path;
@@ -34,4 +34,10 @@ pub fn mta() {
     // SAFETY: 只初始化本线程的套间；失败（已在别的套间）时后面的 WinRT 调用自己报错。
     let _ =
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) };
+}
+
+/// Windows 界面语言（LANGID）。
+pub fn ui_langid() -> u16 {
+    // SAFETY: 没有参数，只读系统设置。
+    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() }
 }

@@ -2,6 +2,7 @@
 //! （mail_rcl_state_*、mail_sent_state_*）。不认识的代码显示为“未知”，绝不当作成功。
 //! 文字表在 B16（双语）迁到 hy-core 的文字表。
 
+use hy_core::i18n::pick;
 use serde::Serialize;
 
 /// 显示类别：ok 成功 / wait 进行中或未知 / bad 失败 / read 已读。
@@ -17,49 +18,49 @@ fn state(text: &str, kind: &'static str) -> State {
 
 fn recall_table(code: i64) -> Option<(&'static str, &'static str)> {
     Some(match code {
-        0 | 16 => ("不支持撤回", "bad"),
-        1 => ("正在撤回", "wait"),
-        2 => ("已撤回", "ok"),
-        3 => ("已撤回（重复操作）", "ok"),
-        4 => ("撤回失败：邮件不存在", "bad"),
-        5 => ("撤回失败：对方已阅读", "bad"),
-        6 => ("撤回失败：对方已用 POP 收取", "bad"),
-        7 => ("撤回失败：邮件已被对方转发出去", "bad"),
-        8 => ("撤回失败：邮件已过期", "bad"),
-        9 => ("撤回失败：系统不允许", "bad"),
-        14 => ("撤回失败：收件人不存在", "bad"),
-        15 => ("撤回出错", "bad"),
+        0 | 16 => (pick("不支持撤回", "Recall not supported"), "bad"),
+        1 => (pick("正在撤回", "Recalling"), "wait"),
+        2 => (pick("已撤回", "Recalled"), "ok"),
+        3 => (pick("已撤回（重复操作）", "Recalled (repeated)"), "ok"),
+        4 => (pick("撤回失败：邮件不存在", "Recall failed: message not found"), "bad"),
+        5 => (pick("撤回失败：对方已阅读", "Recall failed: already read"), "bad"),
+        6 => (pick("撤回失败：对方已用 POP 收取", "Recall failed: already downloaded by POP"), "bad"),
+        7 => (pick("撤回失败：邮件已被对方转发出去", "Recall failed: already forwarded"), "bad"),
+        8 => (pick("撤回失败：邮件已过期", "Recall failed: message expired"), "bad"),
+        9 => (pick("撤回失败：系统不允许", "Recall failed: not allowed by the system"), "bad"),
+        14 => (pick("撤回失败：收件人不存在", "Recall failed: recipient not found"), "bad"),
+        15 => (pick("撤回出错", "Recall error"), "bad"),
         _ => return None,
     })
 }
 
 fn delivery_table(code: i64) -> Option<(&'static str, &'static str)> {
     Some(match code {
-        0 => ("已成功处理", "ok"),
-        1 => ("重新投递中", "wait"),
-        2 => ("发送失败", "bad"),
-        3 => ("对方邮箱拒收", "bad"),
-        4 => ("投递不成功", "bad"),
-        5 => ("邮件被丢弃", "bad"),
-        6 => ("对方已接收，但被判为病毒邮件", "bad"),
-        7 | 100 => ("已投递到对方邮箱", "ok"),
-        8 => ("已被自动转发", "ok"),
-        9 => ("对方已阅读", "read"),
-        12 => ("投递已取消", "bad"),
-        13 => ("已投递到隔离区", "bad"),
-        15 => ("网关审核中", "wait"),
-        16 => ("被网关拦截", "bad"),
-        101 => ("投递出错，重新投递中", "wait"),
-        110 => ("重复投递", "ok"),
-        200 => ("已到达对方服务器", "ok"),
-        201 => ("对方服务器未响应，重新投递中", "wait"),
-        204 => ("被对方服务器退回", "bad"),
-        412 => ("审核邮件已被撤回", "bad"),
-        600 => ("已通过审核", "ok"),
-        601 => ("待审核", "wait"),
-        602 | 603 => ("未通过审核", "bad"),
-        700 | 800 => ("已撤回", "ok"),
-        709 | 809 => ("撤回失败：对方已阅读", "bad"),
+        0 => (pick("已成功处理", "Processed"), "ok"),
+        1 => (pick("重新投递中", "Retrying delivery"), "wait"),
+        2 => (pick("发送失败", "Sending failed"), "bad"),
+        3 => (pick("对方邮箱拒收", "Rejected by the recipient's mailbox"), "bad"),
+        4 => (pick("投递不成功", "Not delivered"), "bad"),
+        5 => (pick("邮件被丢弃", "Discarded"), "bad"),
+        6 => (pick("对方已接收，但被判为病毒邮件", "Received, but marked as virus mail"), "bad"),
+        7 | 100 => (pick("已投递到对方邮箱", "Delivered to the mailbox"), "ok"),
+        8 => (pick("已被自动转发", "Forwarded automatically"), "ok"),
+        9 => (pick("对方已阅读", "Read"), "read"),
+        12 => (pick("投递已取消", "Delivery cancelled"), "bad"),
+        13 => (pick("已投递到隔离区", "Delivered to quarantine"), "bad"),
+        15 => (pick("网关审核中", "Under gateway review"), "wait"),
+        16 => (pick("被网关拦截", "Blocked by the gateway"), "bad"),
+        101 => (pick("投递出错，重新投递中", "Delivery error, retrying"), "wait"),
+        110 => (pick("重复投递", "Delivered again"), "ok"),
+        200 => (pick("已到达对方服务器", "Reached the recipient's server"), "ok"),
+        201 => (pick("对方服务器未响应，重新投递中", "The recipient's server didn't respond, retrying"), "wait"),
+        204 => (pick("被对方服务器退回", "Returned by the recipient's server"), "bad"),
+        412 => (pick("审核邮件已被撤回", "Recalled during review"), "bad"),
+        600 => (pick("已通过审核", "Approved"), "ok"),
+        601 => (pick("待审核", "Waiting for approval"), "wait"),
+        602 | 603 => (pick("未通过审核", "Not approved"), "bad"),
+        700 | 800 => (pick("已撤回", "Recalled"), "ok"),
+        709 | 809 => (pick("撤回失败：对方已阅读", "Recall failed: already read"), "bad"),
         _ => return None,
     })
 }
@@ -68,7 +69,7 @@ fn delivery_table(code: i64) -> Option<(&'static str, &'static str)> {
 pub fn recall_state(code: Option<i64>) -> (State, bool) {
     match code.and_then(|c| recall_table(c).map(|t| (c, t))) {
         Some((c, (text, kind))) => (state(text, kind), matches!(c, 2 | 3)),
-        None => (state("撤回结果未知", "wait"), false),
+        None => (state(pick("撤回结果未知", "Recall result unknown"), "wait"), false),
     }
 }
 
@@ -78,11 +79,14 @@ pub fn delivery_state(result: Option<i64>, recall: Option<i64>) -> State {
         return recall_state(Some(r)).0;
     }
     let Some(code) = result else {
-        return state("投递状态未知", "wait");
+        return state(pick("投递状态未知", "Delivery status unknown"), "wait");
     };
     match delivery_table(code).or_else(|| delivery_table(code.rem_euclid(100))) {
         Some((text, kind)) => state(text, kind),
-        None => state(&format!("投递状态未知（代码 {code}）"), "wait"),
+        None => match hy_core::i18n::current() {
+            hy_core::i18n::Lang::Zh => state(&format!("投递状态未知（代码 {code}）"), "wait"),
+            hy_core::i18n::Lang::En => state(&format!("Delivery status unknown (code {code})"), "wait"),
+        },
     }
 }
 

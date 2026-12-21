@@ -19,24 +19,23 @@ const TG = {
 
 // ---------------------------------------------------------------- meeting invitations
 const IV = {
-  ANSWER: { accept: '接受', tentative: '暂定', decline: '拒绝' },
-  STATE: { 'ACCEPTED': ['已接受', 'ok'], 'DECLINED': ['已拒绝', 'bad'], 'TENTATIVE': ['暂定', 'maybe'], 'NEEDS-ACTION': ['未答复', ''], 'DELEGATED': ['已委托', ''] },
+  ANSWER: { accept: T('接受'), tentative: T('暂定'), decline: T('拒绝') },
+  STATE: { 'ACCEPTED': [T('已接受'), 'ok'], 'DECLINED': [T('已拒绝'), 'bad'], 'TENTATIVE': [T('暂定'), 'maybe'], 'NEEDS-ACTION': [T('未答复'), ''], 'DELEGATED': [T('已委托'), ''] },
   when(c) {
-    const W = '日一二三四五六';
-    const day = (d) => `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${W[d.getDay()]}`;
+    const day = (d) => T`${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${weekday(d)}`;
     const hm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     if (c.allDay) {
       const s = new Date(c.startDate + 'T00:00'), e = new Date((c.endDate || c.startDate) + 'T00:00');
       const last = new Date(e.getTime() - 86400000);
-      return last > s ? `${day(s)} – ${day(last)}（全天）` : `${day(s)}（全天）`;
+      return last > s ? T`${day(s)} – ${day(last)}（全天）` : T`${day(s)}（全天）`;
     }
-    if (c.start == null) return c.floating ? `${c.floating}（邀请未注明可识别的时区，按原样显示）` : '时间未注明';
+    if (c.start == null) return c.floating ? T`${c.floating}（邀请未注明可识别的时区，按原样显示）` : T('时间未注明');
     const s = new Date(c.start), e = c.end != null ? new Date(c.end) : null;
     const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (x) { return ''; } })();
     const range = !e ? `${day(s)} ${hm(s)}` : sameDay(s, e) ? `${day(s)} ${hm(s)} – ${hm(e)}` : `${day(s)} ${hm(s)} – ${day(e)} ${hm(e)}`;
-    return range + (zone ? `<span class="muted small">（本机时区 ${esc(zone)}）</span>` : '');
+    return range + (zone ? `<span class="muted small">${T`（本机时区 ${esc(zone)}）`}</span>` : '');
   },
-  person(p) { return p.name ? `${esc(p.name)} <span class="muted">&lt;${esc(p.email)}&gt;</span>` : esc(p.email || '（未注明）'); },
+  person(p) { return p.name ? `${esc(p.name)} <span class="muted">&lt;${esc(p.email)}&gt;</span>` : esc(p.email || T('（未注明）')); },
   render(m) {
     const old = $('#iv-card'); if (old) old.remove();
     const c = m.invitation; if (!c) return;
@@ -46,105 +45,105 @@ const IV = {
     const mine = c.attendees.find((a) => me.includes(String(a.email).toLowerCase()));
     const counts = {}; c.attendees.forEach((a) => (counts[a.partstat] = (counts[a.partstat] || 0) + 1));
     const answered = m.invitation.answer;
-    const kind = c.cancelled ? '会议已取消' : c.method === 'REQUEST' ? '会议邀请' : c.method === 'REPLY' ? '会议答复' : '会议信息';
-    card.innerHTML = `<div class="iv-head"><i data-icon="calendar"></i><span class="iv-kind">${kind}</span>${c.recurring ? '<span class="iv-badge">周期会议</span>' : ''}
-        <span class="spacer"></span><button class="btn ghost sm" id="iv-ics" title="保存为 .ics 文件，可导入其他日历"><i data-icon="download"></i>下载 .ics</button></div>
-      <div class="iv-title">${esc(c.summary || '（无标题会议）')}</div>
+    const kind = c.cancelled ? T('会议已取消') : c.method === 'REQUEST' ? T('会议邀请') : c.method === 'REPLY' ? T('会议答复') : T('会议信息');
+    card.innerHTML = `<div class="iv-head"><i data-icon="calendar"></i><span class="iv-kind">${kind}</span>${c.recurring ? `<span class="iv-badge">${T('周期会议')}</span>` : ''}
+        <span class="spacer"></span><button class="btn ghost sm" id="iv-ics" title="${T('保存为 .ics 文件，可导入其他日历')}"><i data-icon="download"></i>${T('下载 .ics')}</button></div>
+      <div class="iv-title">${esc(c.summary || T('（无标题会议）'))}</div>
       <div class="iv-grid">
-        <span class="muted">时间</span><span>${this.when(c)}</span>
-        ${c.location ? `<span class="muted">地点</span><span>${esc(c.location)}</span>` : ''}
-        <span class="muted">组织者</span><span>${this.person(c.organizer)}</span>
-        ${c.attendees.length ? `<span class="muted">参会人</span><span><a id="iv-people">${c.attendees.length} 人</a>
+        <span class="muted">${T('时间')}</span><span>${this.when(c)}</span>
+        ${c.location ? `<span class="muted">${T('地点')}</span><span>${esc(c.location)}</span>` : ''}
+        <span class="muted">${T('组织者')}</span><span>${this.person(c.organizer)}</span>
+        ${c.attendees.length ? `<span class="muted">${T('参会人')}</span><span><a id="iv-people">${T`${c.attendees.length} 人`}</a>
           <span class="muted small">${Object.entries(counts).map(([k, n]) => `${(this.STATE[k] || [k])[0]} ${n}`).join(' · ')}</span></span>` : ''}
       </div>
       <div class="iv-people hidden">${c.attendees.map((a) => { const [t, cls] = this.STATE[a.partstat] || [a.partstat, '']; return `<div class="iv-person">
-        ${avatarHtml(a.name, a.email)}<span>${this.person(a)}${a.role === 'OPT-PARTICIPANT' ? '<span class="muted small"> · 可选</span>' : ''}</span>
+        ${avatarHtml(a.name, a.email)}<span>${this.person(a)}${a.role === 'OPT-PARTICIPANT' ? `<span class="muted small"> ${T('· 可选')}</span>` : ''}</span>
         <span class="iv-state ${cls}">${t}</span></div>`; }).join('')}</div>
-      ${c.description ? `<details class="iv-desc"><summary>会议说明</summary><div>${esc(c.description)}</div></details>` : ''}
-      <div class="iv-foot">${c.cancelled ? '<span class="iv-cancel"><i data-icon="alert"></i>组织者已取消这次会议，无需答复。</span>'
-        : c.method === 'REQUEST' && m.invitation.canAnswer ? `<span class="muted small">${answered ? `你已答复：<b>${this.ANSWER[answered]}</b> · 可以更改` : mine && mine.partstat !== 'NEEDS-ACTION' ? `邀请中的状态：${(this.STATE[mine.partstat] || [''])[0]}` : '答复会发送给组织者'}</span>
+      ${c.description ? `<details class="iv-desc"><summary>${T('会议说明')}</summary><div>${esc(c.description)}</div></details>` : ''}
+      <div class="iv-foot">${c.cancelled ? `<span class="iv-cancel"><i data-icon="alert"></i>${T('组织者已取消这次会议，无需答复。')}</span>`
+        : c.method === 'REQUEST' && m.invitation.canAnswer ? `<span class="muted small">${answered ? `${T('你已答复：')}<b>${this.ANSWER[answered]}</b> ${T('· 可以更改')}` : mine && mine.partstat !== 'NEEDS-ACTION' ? T`邀请中的状态：${(this.STATE[mine.partstat] || [''])[0]}` : T('答复会发送给组织者')}</span>
           <span class="spacer"></span>${Object.entries(this.ANSWER).map(([k, t]) => `<button class="btn ${k === 'accept' ? 'primary' : 'ghost'} sm${answered === k ? ' on' : ''}" data-answer="${k}">${t}</button>`).join('')}`
-        : c.method === 'REQUEST' ? '<span class="muted small">共享邮箱的邀请请在网页版中答复</span>' : ''}</div>`;
+        : c.method === 'REQUEST' ? `<span class="muted small">${T('共享邮箱的邀请请在网页版中答复')}</span>` : ''}</div>`;
     $('#r-banners').after(card);
     renderIcons(card);
     const people = $('#iv-people', card); if (people) people.onclick = () => $('.iv-people', card).classList.toggle('hidden');
-    $('#iv-ics', card).onclick = () => api('saveAttachment', { mid: m.id, part: 'invite.ics' }).then((ok) => ok && toast('已保存 .ics 文件')).catch(fail);
+    $('#iv-ics', card).onclick = () => api('saveAttachment', { mid: m.id, part: 'invite.ics' }).then((ok) => ok && toast(T('已保存 .ics 文件'))).catch(fail);
     $$('[data-answer]', card).forEach((b) => (b.onclick = () => this.answer(m, b.dataset.answer)));
   },
   async answer(m, answer) {
     const c = m.invitation;
-    const to = c.organizer.name || c.organizer.email || '组织者';
-    if (!(await confirmDialog(`${this.ANSWER[answer]}会议邀请`, `将通过邮箱服务器向 ${to} 发送「${this.ANSWER[answer]}」答复：${c.summary || '（无标题会议）'}。`, `发送「${this.ANSWER[answer]}」`))) return;
+    const to = c.organizer.name || c.organizer.email || T('组织者');
+    if (!(await confirmDialog(T`${this.ANSWER[answer]}会议邀请`, T`将通过邮箱服务器向 ${to} 发送「${this.ANSWER[answer]}」答复：${c.summary || T('（无标题会议）')}。`, T`发送「${this.ANSWER[answer]}」`))) return;
     try {
       await api('respondInvitation', { mid: m.id, answer });
       c.answer = answer;
       if (S.message === m) this.render(m);
-      toast(`已向组织者发送「${this.ANSWER[answer]}」`);
+      toast(T`已向组织者发送「${this.ANSWER[answer]}」`);
     } catch (err) { fail(err); }
   },
 };
 
 // ---------------------------------------------------------------- settings: rules, auto-reply
 const RL = {
-  FIELDS: { from: '发件人', to: '收件人', cc: '抄送', recipients: '收件人或抄送', subject: '主题', attachment: '有附件', size: '邮件大小' },
-  OPS: { contains: '包含', excludes: '不包含', '=': '是', '!=': '不是', startsWith: '开头是', endsWith: '结尾是' },
+  FIELDS: { from: T('发件人'), to: T('收件人'), cc: T('抄送'), recipients: T('收件人或抄送'), subject: T('主题'), attachment: T('有附件'), size: T('邮件大小') },
+  OPS: { contains: T('包含'), excludes: T('不包含'), '=': T('是'), '!=': T('不是'), startsWith: T('开头是'), endsWith: T('结尾是') },
   ADDR: ['from', 'to', 'cc', 'recipients'],
-  ACTIONS: { move: '移动到', read: '标为已读', flag: '添加星标', forward: '转发到' },
+  ACTIONS: { move: T('移动到'), read: T('标为已读'), flag: T('添加星标'), forward: T('转发到') },
   APPLY: ['move', 'read', 'flag'],  // Actions 对已有邮件执行 may repeat; forward never.
   rules: [], loaded: false,
-  folderName(id) { const f = S.folders.find((x) => x.id === String(id)); return f ? f.name : `文件夹 ${id}`; },
+  folderName(id) { const f = S.folders.find((x) => x.id === String(id)); return f ? f.name : T`文件夹 ${id}`; },
   values(v) { return String(v || '').split(',').map((x) => x.trim()).filter(Boolean); },
   // `"Name" <addr>` shows just the name; the full value is the tooltip.
   label(v) { return (v.match(/^"?([^"<]+?)"?\s*<[^>]+>$/) || [])[1] || v; },
   condText(c) {
-    if (c.field === 'attachment') return '有附件';
-    if (c.field === 'size') return `邮件大小${c.op === '>' ? '大于' : '小于'} ${+(c.value / 1048576).toFixed(2)} MB`;
+    if (c.field === 'attachment') return T('有附件');
+    if (c.field === 'size') return T`邮件大小${c.op === '>' ? T('大于') : T('小于')} ${+(c.value / 1048576).toFixed(2)} MB`;
     const vs = this.values(c.value).map((v) => esc(this.label(v)));
-    const many = this.ADDR.includes(c.field) ? ' 人' : ' 项';
-    return `${this.FIELDS[c.field]}${this.OPS[c.op] || c.op} ${vs.length > 3 ? `${vs.slice(0, 3).join('、')} 等 ${vs.length}${many}` : vs.join('、')}`;
+    const many = this.ADDR.includes(c.field) ? T(' 人') : T(' 项');
+    return T`${this.FIELDS[c.field]}${this.OPS[c.op] || c.op} ${vs.length > 3 ? T`${vs.slice(0, 3).join(T('、'))} 等 ${vs.length}${many}` : vs.join(T('、'))}`;
   },
   actText(a) {
-    if (a.type === 'move') return `移动到「${esc(this.folderName(a.folder))}」`;
-    if (a.type === 'forward') return `转发到 ${esc(a.to)}`;
-    if (a.type === 'tag') { const t = TG.byId(a.tag); return `添加标签「${esc(t ? t.name : a.tag)}」`; }
+    if (a.type === 'move') return T`移动到「${esc(this.folderName(a.folder))}」`;
+    if (a.type === 'forward') return T`转发到 ${esc(a.to)}`;
+    if (a.type === 'tag') { const t = TG.byId(a.tag); return T`添加标签「${esc(t ? t.name : a.tag)}」`; }
     return this.ACTIONS[a.type] || a.type;
   },
   sentence(r) {  // Parts only webmail can show are counted, not described.
-    const web = (n, what) => (n > 0 ? [`${n} 个网页版${what}`] : []);
-    const conds = [...r.conditions.map((c) => this.condText(c)), ...web(r.counts ? r.counts.conditions - r.conditions.length : 0, '条件')];
-    const acts = [...r.actions.map((a) => this.actText(a)), ...web(r.counts ? r.counts.actions - r.actions.length : 0, '动作')];
-    return `${conds.join(r.match === 'any' ? '，或 ' : '，且 ') || '（没有条件）'} → ${acts.join('，') || '（没有动作）'}`;
+    const web = (n, what) => (n > 0 ? [T`${n} 个网页版${what}`] : []);
+    const conds = [...r.conditions.map((c) => this.condText(c)), ...web(r.counts ? r.counts.conditions - r.conditions.length : 0, T('条件'))];
+    const acts = [...r.actions.map((a) => this.actText(a)), ...web(r.counts ? r.counts.actions - r.actions.length : 0, T('动作'))];
+    return `${conds.join(r.match === 'any' ? T('，或 ') : T('，且 ')) || T('（没有条件）')} → ${acts.join(T('，')) || T('（没有动作）')}`;
   },
   applicable(r) { return r.editable && r.actions.length && r.actions.every((a) => this.APPLY.includes(a.type)); },
   async load() {
     const pane = $('#st-rules');
-    pane.innerHTML = '<p class="muted">正在读取服务器上的收信规则…</p>';
+    pane.innerHTML = `<p class="muted">${T('正在读取服务器上的收信规则…')}</p>`;
     try { this.rules = (await api('rules')).rules; this.loaded = true; this.render(); } catch (err) { pane.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
   },
   render() {
     const pane = $('#st-rules');
-    pane.innerHTML = `<div class="st-intro"><p class="muted small">新邮件到达时，服务器按从上到下的顺序执行这些规则（与网页版共用）。也可以在邮件的「⋯」菜单里「用这封邮件创建规则」。</p>
-      <button class="btn primary" id="rl-new"><i data-icon="rule"></i>新建规则</button></div>
+    pane.innerHTML = `<div class="st-intro"><p class="muted small">${T('新邮件到达时，服务器按从上到下的顺序执行这些规则（与网页版共用）。也可以在邮件的「⋯」菜单里「用这封邮件创建规则」。')}</p>
+      <button class="btn primary" id="rl-new"><i data-icon="rule"></i>${T('新建规则')}</button></div>
       <div class="rl-list">${this.rules.length ? this.rules.map((r, i) => `<div class="rl-item${r.enabled ? '' : ' off'}" data-id="${esc(r.id)}">
-        <label class="switch" title="${r.enabled ? '已启用，点击停用' : '已停用，点击启用'}"><input type="checkbox" data-on ${r.enabled ? 'checked' : ''}><span></span></label>
-        <div class="rl-main"><div class="rl-name">${esc(r.name)}${r.editable ? '' : '<span class="iv-badge" title="含鸿雁暂不支持的条件或动作，只能在网页版修改">网页版规则</span>'}${r.stop ? '<span class="iv-badge">执行后停止</span>' : ''}</div>
-          <div class="rl-sum muted small">${r.match === 'any' ? '满足任一：' : ''}${this.sentence(r)}</div></div>
-        <button class="icon-btn" data-run ${this.applicable(r) ? '' : 'disabled'} title="${this.applicable(r) ? '对收件箱已有邮件执行' : '只有移动、标为已读、星标的规则可以对已有邮件执行'}"><i data-icon="play"></i></button>
-        <button class="icon-btn" data-up ${i ? '' : 'disabled'} title="上移"><i data-icon="up"></i></button>
-        <button class="icon-btn" data-down ${i < this.rules.length - 1 ? '' : 'disabled'} title="下移"><i data-icon="down"></i></button>
-        <button class="icon-btn" data-edit ${r.editable ? '' : 'disabled'} title="${r.editable ? '编辑' : '请在网页版中编辑'}"><i data-icon="pen"></i></button>
-        <button class="icon-btn" data-del title="删除"><i data-icon="trash"></i></button></div>`).join('') : '<p class="muted">还没有收信规则。</p>'}</div>`;
+        <label class="switch" title="${r.enabled ? T('已启用，点击停用') : T('已停用，点击启用')}"><input type="checkbox" data-on ${r.enabled ? 'checked' : ''}><span></span></label>
+        <div class="rl-main"><div class="rl-name">${esc(r.name)}${r.editable ? '' : `<span class="iv-badge" title="${T('含鸿雁暂不支持的条件或动作，只能在网页版修改')}">${T('网页版规则')}</span>`}${r.stop ? `<span class="iv-badge">${T('执行后停止')}</span>` : ''}</div>
+          <div class="rl-sum muted small">${r.match === 'any' ? T('满足任一：') : ''}${this.sentence(r)}</div></div>
+        <button class="icon-btn" data-run ${this.applicable(r) ? '' : 'disabled'} title="${this.applicable(r) ? T('对收件箱已有邮件执行') : T('只有移动、标为已读、星标的规则可以对已有邮件执行')}"><i data-icon="play"></i></button>
+        <button class="icon-btn" data-up ${i ? '' : 'disabled'} title="${T('上移')}"><i data-icon="up"></i></button>
+        <button class="icon-btn" data-down ${i < this.rules.length - 1 ? '' : 'disabled'} title="${T('下移')}"><i data-icon="down"></i></button>
+        <button class="icon-btn" data-edit ${r.editable ? '' : 'disabled'} title="${r.editable ? T('编辑') : T('请在网页版中编辑')}"><i data-icon="pen"></i></button>
+        <button class="icon-btn" data-del title="${T('删除')}"><i data-icon="trash"></i></button></div>`).join('') : `<p class="muted">${T('还没有收信规则。')}</p>`}</div>`;
     renderIcons(pane);
     $('#rl-new').onclick = () => this.edit(null);
     $$('.rl-item', pane).forEach((el) => {
       const rule = this.rules.find((r) => String(r.id) === el.dataset.id), id = rule.id;
-      $('[data-on]', el).onchange = (e) => this.run('setRuleEnabled', { rule_id: id, enabled: e.target.checked }, e.target.checked ? '规则已启用' : '规则已停用');
+      $('[data-on]', el).onchange = (e) => this.run('setRuleEnabled', { rule_id: id, enabled: e.target.checked }, e.target.checked ? T('规则已启用') : T('规则已停用'));
       $('[data-run]', el).onclick = () => this.offerApply(rule, true);
-      $('[data-up]', el).onclick = () => this.run('moveRule', { rule_id: id, step: -1 }, '已调整顺序');
-      $('[data-down]', el).onclick = () => this.run('moveRule', { rule_id: id, step: 1 }, '已调整顺序');
+      $('[data-up]', el).onclick = () => this.run('moveRule', { rule_id: id, step: -1 }, T('已调整顺序'));
+      $('[data-down]', el).onclick = () => this.run('moveRule', { rule_id: id, step: 1 }, T('已调整顺序'));
       $('[data-edit]', el).onclick = () => this.edit(rule);
       $('[data-del]', el).onclick = async () => {
-        if (await confirmDialog('删除收信规则', `删除规则「${rule.name}」后，服务器不再对新邮件执行它。已经处理过的邮件不受影响。`, '删除', true)) this.run('deleteRule', { rule_id: id }, '规则已删除');
+        if (await confirmDialog(T('删除收信规则'), T`删除规则「${rule.name}」后，服务器不再对新邮件执行它。已经处理过的邮件不受影响。`, T('删除'), true)) this.run('deleteRule', { rule_id: id }, T('规则已删除'));
       };
     });
   },
@@ -157,21 +156,21 @@ const RL = {
     if (!this.applicable(rule)) return;
     let found;
     try { found = await api('ruleMatches', { rule_id: rule.id, limit: 5 }); } catch (err) { if (asked) fail(err); return; }
-    if (!found.total) { if (asked) toast(`收件箱里没有符合「${rule.name}」的邮件`); return; }
-    const list = found.rows.map((m) => `<li><b>${esc(m.fromName || m.fromEmail || '')}</b> <span class="muted">${esc(m.subject || '（无主题）')}</span></li>`).join('');
-    const ok = await promptDialog({ title: '对已有邮件执行', okText: `执行（${found.total} 封）`, collect: () => true,
-      text: `收件箱里已有 ${found.total} 封邮件符合「${rule.name}」。`,
-      body: `<div class="rl-apply"><ul>${list}${found.total > found.rows.length ? `<li class="muted">… 共 ${found.total} 封</li>` : ''}</ul>
-        <p>将对它们执行：<b>${rule.actions.map((a) => this.actText(a)).join('，')}</b>${found.total > 500 ? '（一次最多 500 封）' : ''}。执行后可以撤销。</p></div>` });
+    if (!found.total) { if (asked) toast(T`收件箱里没有符合「${rule.name}」的邮件`); return; }
+    const list = found.rows.map((m) => `<li><b>${esc(m.fromName || m.fromEmail || '')}</b> <span class="muted">${esc(m.subject || T('（无主题）'))}</span></li>`).join('');
+    const ok = await promptDialog({ title: T('对已有邮件执行'), okText: T`执行（${found.total} 封）`, collect: () => true,
+      text: T`收件箱里已有 ${found.total} 封邮件符合「${rule.name}」。`,
+      body: `<div class="rl-apply"><ul>${list}${found.total > found.rows.length ? `<li class="muted">${T`… 共 ${found.total} 封`}</li>` : ''}</ul>
+        <p>${T('将对它们执行：')}<b>${rule.actions.map((a) => this.actText(a)).join(T('，'))}</b>${T`${found.total > 500 ? T('（一次最多 500 封）') : ''}。执行后可以撤销。`}</p></div>` });
     if (!ok) return;
     try {
       const res = await api('applyRule', { rule_id: rule.id });
       this.afterMail(res);
-      toast(`已对 ${res.done} 封邮件执行「${rule.name}」${res.failed ? `，${res.failed} 封未完成` : ''}`, { ms: 8000, action: { label: '撤销', run: () => this.undoApply() } });
+      toast(T`已对 ${res.done} 封邮件执行「${rule.name}」${res.failed ? T`，${res.failed} 封未完成` : ''}`, { ms: 8000, action: { label: T('撤销'), run: () => this.undoApply() } });
     } catch (err) { fail(err); }
   },
   async undoApply() {
-    try { const res = await api('undoRuleApply'); this.afterMail(res); toast(`已恢复 ${res.restored} 封邮件`); } catch (err) { fail(err); }
+    try { const res = await api('undoRuleApply'); this.afterMail(res); toast(T`已恢复 ${res.restored} 封邮件`); } catch (err) { fail(err); }
   },
   afterMail(res) { if (res.folders && res.folders.length) applyFolders(res); if (!S.local) loadList(true); },
 
@@ -179,16 +178,16 @@ const RL = {
   condRow(c = { field: 'from', op: 'contains', value: '' }) {
     const opts = (map, v) => Object.entries(map).map(([k, t]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${t}</option>`).join('');
     const size = c.field === 'size' ? +(c.value / 1048576).toFixed(2) || '' : '';
-    const hint = this.ADDR.includes(c.field) ? '输入姓名或地址，回车添加' : '输入关键词，回车添加';
+    const hint = this.ADDR.includes(c.field) ? T('输入姓名或地址，回车添加') : T('输入关键词，回车添加');
     return `<div class="rl-row" data-cond><select data-field>${opts(this.FIELDS, c.field)}</select>
       <select data-op class="${['attachment', 'size'].includes(c.field) ? 'hidden' : ''}">${opts(this.OPS, c.op)}</select>
-      <select data-sop class="${c.field === 'size' ? '' : 'hidden'}">${opts({ '>': '大于', '<': '小于' }, c.op)}</select>
+      <select data-sop class="${c.field === 'size' ? '' : 'hidden'}">${opts({ '>': T('大于'), '<': T('小于') }, c.op)}</select>
       ${c.field === 'size' ? `<input data-value value="${esc(size)}" placeholder="MB">`
         : `<div data-value class="chips rl-chips${c.field === 'attachment' ? ' hidden' : ''}">${this.values(c.value).map((v) => this.chip(v)).join('')}<input spellcheck="false" placeholder="${hint}"></div>`}
-      <button class="icon-btn" data-rm title="删除这个条件"><i data-icon="close"></i></button></div>`;
+      <button class="icon-btn" data-rm title="${T('删除这个条件')}"><i data-icon="close"></i></button></div>`;
   },
   chip(v) {
-    return `<span class="chip" data-v="${esc(v)}" title="${esc(v)}"><span>${esc(this.label(v))}</span><button type="button" data-unchip title="移除">×</button></span>`;
+    return `<span class="chip" data-v="${esc(v)}" title="${esc(v)}"><span>${esc(this.label(v))}</span><button type="button" data-unchip title="${T('移除')}">×</button></span>`;
   },
   chipValues(box) {
     return [...$$('.chip', box).map((c) => c.dataset.v), ...$('input', box).value.split(/[,，;；]/)].map((x) => x.trim()).filter(Boolean);
@@ -196,23 +195,23 @@ const RL = {
   folderOptions(selected) {
     const folders = S.folders.filter((f) => !['drafts', 'sent', 'virus'].includes(f.role));
     return folders.map((f) => `<option value="${esc(f.id)}"${f.id === selected ? ' selected' : ''}>${esc(f.name)}</option>`).join('')
-      + '<option value="" disabled>──────</option><option value="+new">新建文件夹…</option>';
+      + `<option value="" disabled>──────</option><option value="+new">${T('新建文件夹…')}</option>`;
   },
   actRow(a = { type: 'move' }) {
-    const kinds = a.type === 'tag' ? { ...this.ACTIONS, tag: '添加标签' } : this.ACTIONS;  // Kept, not offered.
+    const kinds = a.type === 'tag' ? { ...this.ACTIONS, tag: T('添加标签') } : this.ACTIONS;  // Kept, not offered.
     return `<div class="rl-row" data-act-row><select data-type>${Object.entries(kinds).map(([k, t]) => `<option value="${k}"${k === a.type ? ' selected' : ''}>${t}</option>`).join('')}</select>
       <select data-folder class="${a.type === 'move' ? '' : 'hidden'}">${this.folderOptions(a.folder)}</select>
       <select data-tag class="${a.type === 'tag' ? '' : 'hidden'}">${TG.list.map((t) => `<option value="${esc(t.id)}"${t.id === a.tag ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
-      <input data-to class="${a.type === 'forward' ? '' : 'hidden'}" value="${esc(a.to || '')}" placeholder="转发到的邮件地址">
-      <button class="icon-btn" data-rm title="删除这个动作"><i data-icon="close"></i></button></div>`;
+      <input data-to class="${a.type === 'forward' ? '' : 'hidden'}" value="${esc(a.to || '')}" placeholder="${T('转发到的邮件地址')}">
+      <button class="icon-btn" data-rm title="${T('删除这个动作')}"><i data-icon="close"></i></button></div>`;
   },
   // Webmail names a new rule after its sender (auto_create_ruleName); here after the first condition.
   autoName(view) {
     const c = view.conditions[0], a = view.actions[0];
-    let base = '收信规则';
-    if (c && c.field === 'attachment') base = '有附件的邮件';
-    else if (c && c.field === 'size') base = `大于 ${+(c.value / 1048576).toFixed(2)} MB 的邮件`;
-    else if (c) { const vs = this.values(c.value); base = `${c.field === 'from' ? '来自' : this.FIELDS[c.field]} ${this.label(vs[0] || '')}${vs.length > 1 ? ` 等 ${vs.length} 项` : ''}`; }
+    let base = T('收信规则');
+    if (c && c.field === 'attachment') base = T('有附件的邮件');
+    else if (c && c.field === 'size') base = T`大于 ${+(c.value / 1048576).toFixed(2)} MB 的邮件`;
+    else if (c) { const vs = this.values(c.value); base = `${c.field === 'from' ? T('来自') : this.FIELDS[c.field]} ${this.label(vs[0] || '')}${vs.length > 1 ? T` 等 ${vs.length} 项` : ''}`; }
     if (a && a.type === 'move') base += ` → ${this.folderName(a.folder)}`;
     base = base.slice(0, 54);
     let name = base;
@@ -274,21 +273,21 @@ const RL = {
     const r = draft || rule || { name: '', enabled: true, match: 'all', stop: false, conditions: [{ field: 'from', op: '=', value: '' }], actions: [{ type: 'move', folder: '' }] };
     const id = rule ? rule.id : null;
     const body = `<div class="rl-form">
-      <div class="rl-sec">当邮件满足 <select id="rl-match"><option value="all"${r.match === 'any' ? '' : ' selected'}>以下所有条件</option><option value="any"${r.match === 'any' ? ' selected' : ''}>以下任一条件</option></select> 时${reqMark()}</div>
-      <div id="rl-conds">${r.conditions.map((c) => this.condRow(c)).join('')}</div><a id="rl-add-cond">+ 添加条件</a>
-      <div class="rl-sec">执行以下动作${reqMark()}</div>
-      <div id="rl-acts">${r.actions.map((a) => this.actRow(a)).join('')}</div><a id="rl-add-act">+ 添加动作</a>
-      <div class="rl-sec">选项</div>
-      <label class="pref-row">规则名称 <input id="rl-name" value="${esc(r.name)}" maxlength="60" placeholder="不填则自动命名"></label>
-      <label class="check"><input type="checkbox" id="rl-stop"${r.stop ? ' checked' : ''}> 执行后不再执行后面的规则</label>
-      <label class="check"><input type="checkbox" id="rl-enabled"${r.enabled ? ' checked' : ''}> 启用这条规则</label>
+      <div class="rl-sec">${T('当邮件满足')} <select id="rl-match"><option value="all"${r.match === 'any' ? '' : ' selected'}>${T('以下所有条件')}</option><option value="any"${r.match === 'any' ? ' selected' : ''}>${T('以下任一条件')}</option></select> ${T`时${reqMark()}`}</div>
+      <div id="rl-conds">${r.conditions.map((c) => this.condRow(c)).join('')}</div><a id="rl-add-cond">${T('+ 添加条件')}</a>
+      <div class="rl-sec">${T`执行以下动作${reqMark()}`}</div>
+      <div id="rl-acts">${r.actions.map((a) => this.actRow(a)).join('')}</div><a id="rl-add-act">${T('+ 添加动作')}</a>
+      <div class="rl-sec">${T('选项')}</div>
+      <label class="pref-row">${T('规则名称')} <input id="rl-name" value="${esc(r.name)}" maxlength="60" placeholder="${T('不填则自动命名')}"></label>
+      <label class="check"><input type="checkbox" id="rl-stop"${r.stop ? ' checked' : ''}> ${T('执行后不再执行后面的规则')}</label>
+      <label class="check"><input type="checkbox" id="rl-enabled"${r.enabled ? ' checked' : ''}> ${T('启用这条规则')}</label>
       <div class="rl-preview" id="rl-preview"></div></div>`;
     let dlg;
     const preview = () => {
       const v = this.collect(dlg, id);
       const conds = v.conditions.filter((c) => c.field === 'attachment' || c.value), acts = v.actions.filter((a) => a.type !== 'move' || a.folder);
       $('#rl-preview', dlg).innerHTML = `<i data-icon="rule"></i><span>${conds.length && acts.length
-        ? (v.match === 'any' && conds.length > 1 ? '满足任一：' : '') + this.sentence({ ...v, conditions: conds, actions: acts }) : '填写条件和动作后，这里显示规则的效果'}</span>`;
+        ? (v.match === 'any' && conds.length > 1 ? T('满足任一：') : '') + this.sentence({ ...v, conditions: conds, actions: acts }) : T('填写条件和动作后，这里显示规则的效果')}</span>`;
       renderIcons($('#rl-preview', dlg));
     };
     const wire = (d) => {
@@ -312,7 +311,7 @@ const RL = {
       preview();
     };
     const saved = await promptDialog({
-      title: rule ? '编辑收信规则' : '新建收信规则', body, okText: '保存到服务器',
+      title: rule ? T('编辑收信规则') : T('新建收信规则'), body, okText: T('保存到服务器'),
       onOpen: (d) => {
         dlg = d;
         $('#rl-add-cond', d).onclick = () => { $('#rl-conds', d).insertAdjacentHTML('beforeend', this.condRow()); wire(d); $$('#rl-conds .rl-chips input', d).pop()?.focus(); };
@@ -324,30 +323,30 @@ const RL = {
       collect: () => this.collect(dlg, id),
       submit: async (value) => {
         const condRows = $$('#rl-conds [data-cond]', dlg), actRows = $$('#rl-acts [data-act-row]', dlg);
-        if (!value.conditions.length) throw { message: '请至少添加一个条件（必填）。', field: '#rl-add-cond' };
-        if (value.conditions.length > 10) throw { message: '最多只能添加 10 个条件。' };
+        if (!value.conditions.length) throw { message: T('请至少添加一个条件（必填）。'), field: '#rl-add-cond' };
+        if (value.conditions.length > 10) throw { message: T('最多只能添加 10 个条件。') };
         for (let i = 0; i < value.conditions.length; i++) {
           const c = value.conditions[i], row = condRows[i];
           if (c.field === 'size' && !(c.value >= 1024 && c.value < 2 * 1024 ** 3)) {
-            throw { message: '请填写有效的邮件大小（大于 0 MB，必填）。', field: $('[data-value]', row) };
+            throw { message: T('请填写有效的邮件大小（大于 0 MB，必填）。'), field: $('[data-value]', row) };
           }
           if (c.field !== 'attachment' && c.field !== 'size' && !c.value) {
-            throw { message: `请填写「${this.FIELDS[c.field] || '条件'}」的内容（必填）。`, field: $('[data-value]', row) };
+            throw { message: T`请填写「${this.FIELDS[c.field] || T('条件')}」的内容（必填）。`, field: $('[data-value]', row) };
           }
         }
-        if (!value.actions.length) throw { message: '请至少添加一个动作（必填）。', field: '#rl-add-act' };
-        if (value.actions.length > 6) throw { message: '最多只能添加 6 个动作。' };
+        if (!value.actions.length) throw { message: T('请至少添加一个动作（必填）。'), field: '#rl-add-act' };
+        if (value.actions.length > 6) throw { message: T('最多只能添加 6 个动作。') };
         for (let i = 0; i < value.actions.length; i++) {
           const a = value.actions[i], row = actRows[i];
-          if (a.type === 'move' && !a.folder) throw { message: '请选择要移动到的目标文件夹（必填）。', field: $('[data-folder]', row) };
+          if (a.type === 'move' && !a.folder) throw { message: T('请选择要移动到的目标文件夹（必填）。'), field: $('[data-folder]', row) };
           if (a.type === 'forward') {
-            if (!a.to) throw { message: '请填写要转发到的邮箱地址（必填）。', field: $('[data-to]', row) };
-            if (!EMAIL_RE.test(a.to)) throw { message: '转发目标不是有效的邮箱地址。', field: $('[data-to]', row) };
+            if (!a.to) throw { message: T('请填写要转发到的邮箱地址（必填）。'), field: $('[data-to]', row) };
+            if (!EMAIL_RE.test(a.to)) throw { message: T('转发目标不是有效的邮箱地址。'), field: $('[data-to]', row) };
           }
-          if (a.type === 'tag' && !a.tag) throw { message: '请选择标签（必填）。', field: $('[data-tag]', row) };
+          if (a.type === 'tag' && !a.tag) throw { message: T('请选择标签（必填）。'), field: $('[data-tag]', row) };
         }
         if (!value.name) value.name = this.autoName(value);
-        if (value.name.length > 60) throw { message: '规则名称不能超过 60 个字。', field: '#rl-name' };
+        if (value.name.length > 60) throw { message: T('规则名称不能超过 60 个字。'), field: '#rl-name' };
         const { id: rid, ...view } = value;
         const res = await api('saveRule', { rule: rid == null ? view : { ...view, id: rid } });
         return { res, value };
@@ -356,7 +355,7 @@ const RL = {
     if (sug.input) hideSuggest();
     if (!saved) return;
     this.rules = saved.res.rules; if ($('#st-rules') && this.loaded) this.render();
-    toast(rule ? `规则「${saved.value.name}」已保存` : `规则「${saved.value.name}」已创建`);
+    toast(rule ? T`规则「${saved.value.name}」已保存` : T`规则「${saved.value.name}」已创建`);
     const created = this.rules.find((x) => x.id === saved.res.saved);
     if (created && created.enabled) this.offerApply(created, false);
   },
@@ -364,7 +363,7 @@ const RL = {
     const { id, ...view } = value;
     try {
       const res = await api('saveRule', { rule: id == null ? view : { ...view, id } });
-      this.rules = res.rules; if ($('#st-rules') && this.loaded) this.render(); toast(rule ? `规则「${value.name}」已保存` : `规则「${value.name}」已创建`);
+      this.rules = res.rules; if ($('#st-rules') && this.loaded) this.render(); toast(rule ? T`规则「${value.name}」已保存` : T`规则「${value.name}」已创建`);
       const saved = this.rules.find((x) => x.id === res.saved);
       if (saved && saved.enabled) this.offerApply(saved, false);
     } catch (err) { fail(err); this.edit(rule, value); }
@@ -373,7 +372,7 @@ const RL = {
   // ---- 用这封邮件创建规则 (Outlook 创建规则 / Gmail 过滤类似邮件)
   async fromMail(m) {
     const p = m.from && m.from[0] ? m.from[0] : { name: m.fromName, email: m.fromEmail };
-    if (!p || !p.email) { toast('这封邮件没有发件人地址', { error: true }); return; }
+    if (!p || !p.email) { toast(T('这封邮件没有发件人地址'), { error: true }); return; }
     const value = p.name ? `"${p.name.replace(/"/g, '')}" <${p.email}>` : p.email;
     try { await TG.load(); this.rules = (await api('rules')).rules; this.loaded = true; } catch (err) { fail(err); return; }
     const has = (r) => r.conditions.some((c) => c.field === 'from' && this.values(c.value).some((v) => v.toLowerCase().includes(p.email.toLowerCase())));
@@ -381,10 +380,10 @@ const RL = {
     const fresh = { name: '', enabled: true, match: 'all', stop: false, conditions: [{ field: 'from', op: '=', value }],
       actions: [{ type: 'move', folder: (S.folders.find((f) => !f.role && !f.system) || {}).id || '' }] };
     if (!targets.length) { this.edit(null, fresh); return; }
-    const pick = await promptDialog({ title: '用这封邮件创建规则', text: `发件人：${p.name ? `${p.name} <${p.email}>` : p.email}`,
-      body: `<div class="rl-pick"><button class="rl-pick-row" data-pick="new"><i data-icon="rule"></i><span><b>新建规则</b><span class="muted small">来自这个发件人的邮件…</span></span></button>
-        <div class="rl-sec">或加到已有规则的发件人里</div>${targets.map((r) => `<button class="rl-pick-row" data-pick="${esc(r.id)}"${has(r) ? ' disabled' : ''}><i data-icon="route"></i>
-          <span><b>${esc(r.name)}</b>${has(r) ? '<span class="muted small">已包含这个发件人</span>' : `<span class="muted small">${this.sentence(r)}</span>`}</span></button>`).join('')}</div>`,
+    const pick = await promptDialog({ title: T('用这封邮件创建规则'), text: T`发件人：${p.name ? `${p.name} <${p.email}>` : p.email}`,
+      body: `<div class="rl-pick"><button class="rl-pick-row" data-pick="new"><i data-icon="rule"></i><span><b>${T('新建规则')}</b><span class="muted small">${T('来自这个发件人的邮件…')}</span></span></button>
+        <div class="rl-sec">${T('或加到已有规则的发件人里')}</div>${targets.map((r) => `<button class="rl-pick-row" data-pick="${esc(r.id)}"${has(r) ? ' disabled' : ''}><i data-icon="route"></i>
+          <span><b>${esc(r.name)}</b>${has(r) ? `<span class="muted small">${T('已包含这个发件人')}</span>` : `<span class="muted small">${this.sentence(r)}</span>`}</span></button>`).join('')}</div>`,
       onOpen: (d, done) => { renderIcons(d); $('.rl-pick', d).onclick = (e) => { const b = e.target.closest('[data-pick]'); if (b && !b.disabled) done(b.dataset.pick); }; } });
     if (!pick) return;
     if (pick === 'new') { this.edit(null, fresh); return; }
@@ -402,36 +401,38 @@ const AR = {
   server(v) { return v ? v.replace('T', ' ') + ':00' : ''; },
   async load() {
     const pane = $('#st-autoreply');
-    pane.innerHTML = '<p class="muted">正在读取自动回复设置…</p>';
+    pane.innerHTML = `<p class="muted">${T('正在读取自动回复设置…')}</p>`;
     try { this.data = await api('autoReply'); this.render(); } catch (err) { pane.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
   },
   render() {
     const d = this.data;
     $('#st-autoreply').innerHTML = `<div class="ar-form">
-      <p class="muted small">休假或外出时，服务器会在设定的时间内自动回复来信（与网页版共用）。正文中可写明外出时间和工作代理人。</p>
-      <label class="switch-row"><label class="switch"><input type="checkbox" id="ar-on"${d.enabled ? ' checked' : ''}><span></span></label><b>开启休假自动回复</b>
+      <p class="muted small">${T('休假或外出时，服务器会在设定的时间内自动回复来信（与网页版共用）。正文中可写明外出时间和工作代理人。')}</p>
+      <label class="switch-row"><label class="switch"><input type="checkbox" id="ar-on"${d.enabled ? ' checked' : ''}><span></span></label><b>${T('开启休假自动回复')}</b>
         <span id="ar-state" class="muted small"></span></label>
-      <div class="ar-time"><span class="ar-time-lbl"><span>开始时间${reqMark(d.enabled, 'ar-start')}</span><input type="datetime-local" id="ar-start" value="${esc(this.local(d.start))}"></span>
-        <span class="ar-time-lbl"><span>结束时间</span><input type="datetime-local" id="ar-end" value="${esc(this.local(d.end))}"></span>
-        <span class="muted small">结束时间可不填${d.zone ? ` · 按账号时区 ${esc(d.zone)}` : ''}</span></div>
-      <label class="check"><input type="checkbox" id="ar-internal"${d.internalOnly ? ' checked' : ''}> 只对本单位用户发送回复</label>
-      <label class="field-label" for="ar-text">自动回复内容${reqMark(d.enabled, 'ar-text')}</label>
-      <textarea id="ar-text" rows="7" maxlength="4000" placeholder="自动回复内容${d.enabled ? '（开启时必填）' : ''}">${esc(d.text)}</textarea>
+      <div class="ar-time"><span class="ar-time-lbl"><span>${T`开始时间${reqMark(d.enabled, 'ar-start')}`}</span><input type="datetime-local" id="ar-start" value="${esc(this.local(d.start))}"></span>
+        <span class="ar-time-lbl"><span>${T('结束时间')}</span><input type="datetime-local" id="ar-end" value="${esc(this.local(d.end))}"></span>
+        <span class="muted small">${T`结束时间可不填${d.zone ? T` · 按账号时区 ${esc(d.zone)}` : ''}`}</span></div>
+      <label class="check"><input type="checkbox" id="ar-internal"${d.internalOnly ? ' checked' : ''}> ${T('只对本单位用户发送回复')}</label>
+      <label class="field-label" for="ar-text">${T`自动回复内容${reqMark(d.enabled, 'ar-text')}`}</label>
+      <textarea id="ar-text" rows="7" maxlength="4000" placeholder="${T`自动回复内容${d.enabled ? T('（开启时必填）') : ''}`}">${esc(d.text)}</textarea>
       <p id="ar-error" class="form-error" role="alert"></p>
-      <div class="row-end"><button class="btn ghost" id="ar-default">填入示例文字</button><button class="btn primary" id="ar-save">保存到服务器</button></div></div>`;
+      <div class="row-end"><button class="btn ghost" id="ar-default">${T('填入示例文字')}</button><button class="btn primary" id="ar-save">${T('保存到服务器')}</button></div></div>`;
     const form = $('.ar-form'), errEl = $('#ar-error');
     bindClearInvalid(form, errEl);
     const state = () => {
       const on = $('#ar-on').checked, s = $('#ar-start').value, e = $('#ar-end').value, now = localInput(new Date());
-      $('#ar-state').textContent = !on ? '已关闭' : e && e < now ? '时间已过，不会回复' : s > now ? '将于开始时间生效' : '生效中';
+      $('#ar-state').textContent = !on ? T('已关闭') : e && e < now ? T('时间已过，不会回复') : s > now ? T('将于开始时间生效') : T('生效中');
       $$('[data-req-for="ar-start"], [data-req-for="ar-text"]', form).forEach((m) => m.classList.toggle('hidden', !on));
-      $('#ar-text').placeholder = on ? '自动回复内容（开启时必填）' : '自动回复内容';
+      $('#ar-text').placeholder = on ? T('自动回复内容（开启时必填）') : T('自动回复内容');
       if (!on) clearFormError(form, errEl);
     };
     ['ar-on', 'ar-start', 'ar-end'].forEach((id) => ($('#' + id).oninput = state)); state();
     $('#ar-default').onclick = () => {
       const s = $('#ar-start').value || localInput(new Date()), e = $('#ar-end').value;
-      $('#ar-text').value = `${s.replace('T', ' ')} 到 ${e ? e.replace('T', ' ') : '（返回日期）'}，我不在办公室。\n\n已收到您的来信。我正在休假中，很抱歉暂无法及时回复您的邮件。如有紧急情况请联系我的同事：【 】`;
+      $('#ar-text').value = T`${s.replace('T', ' ')} 到 ${e ? e.replace('T', ' ') : T('（返回日期）')}，我不在办公室。
+
+已收到您的来信。我正在休假中，很抱歉暂无法及时回复您的邮件。如有紧急情况请联系我的同事：【 】`;
       $('#ar-text').dispatchEvent(new Event('input', { bubbles: true }));
     };
     $('#ar-save').onclick = () => this.save();
@@ -442,15 +443,15 @@ const AR = {
     const rawStart = $('#ar-start').value, rawEnd = $('#ar-end').value;
     const v = { enabled: $('#ar-on').checked, start: this.server(rawStart), end: this.server(rawEnd),
       internalOnly: $('#ar-internal').checked, text: $('#ar-text').value.trim(), welcomeTip: !!this.data.welcomeTip };
-    if (v.enabled && !rawStart) { showFormError(form, errEl, '开启自动回复时请填写开始时间（必填）。', '#ar-start'); return; }
-    if (v.enabled && !v.text) { showFormError(form, errEl, '开启自动回复时请填写自动回复内容（必填）。', '#ar-text'); return; }
-    if (rawStart && rawEnd && rawEnd < rawStart) { showFormError(form, errEl, '结束时间不能早于开始时间。', '#ar-end'); return; }
-    if (v.enabled && rawEnd && rawEnd < localInput(new Date())) { showFormError(form, errEl, '结束时间已经过去，请调整时间后再开启自动回复。', '#ar-end'); return; }
-    const who = v.internalOnly ? '本单位的同事' : '所有发信人（包括外部联系人）';
-    const text = v.enabled ? `保存后，${v.start ? v.start.slice(0, 16) : '现在'} 起${v.end ? `到 ${v.end.slice(0, 16)}` : '（没有结束时间，需手动关闭）'}，${who}给你发信时会收到这段自动回复。`
-      : '保存后，自动回复保持关闭，任何人都不会收到自动回复。';
-    if (!(await confirmDialog('保存休假自动回复', text, '保存'))) return;
-    try { this.data = await api('setAutoReply', { values: v }); this.render(); toast(v.enabled ? '自动回复已开启' : '自动回复设置已保存'); } catch (err) { showFormError(form, errEl, (err && err.message) || '保存失败，请稍后重试。'); }
+    if (v.enabled && !rawStart) { showFormError(form, errEl, T('开启自动回复时请填写开始时间（必填）。'), '#ar-start'); return; }
+    if (v.enabled && !v.text) { showFormError(form, errEl, T('开启自动回复时请填写自动回复内容（必填）。'), '#ar-text'); return; }
+    if (rawStart && rawEnd && rawEnd < rawStart) { showFormError(form, errEl, T('结束时间不能早于开始时间。'), '#ar-end'); return; }
+    if (v.enabled && rawEnd && rawEnd < localInput(new Date())) { showFormError(form, errEl, T('结束时间已经过去，请调整时间后再开启自动回复。'), '#ar-end'); return; }
+    const who = v.internalOnly ? T('本单位的同事') : T('所有发信人（包括外部联系人）');
+    const text = v.enabled ? T`保存后，${v.start ? v.start.slice(0, 16) : T('现在')} 起${v.end ? T`到 ${v.end.slice(0, 16)}` : T('（没有结束时间，需手动关闭）')}，${who}给你发信时会收到这段自动回复。`
+      : T('保存后，自动回复保持关闭，任何人都不会收到自动回复。');
+    if (!(await confirmDialog(T('保存休假自动回复'), text, T('保存')))) return;
+    try { this.data = await api('setAutoReply', { values: v }); this.render(); toast(v.enabled ? T('自动回复已开启') : T('自动回复设置已保存')); } catch (err) { showFormError(form, errEl, (err && err.message) || T('保存失败，请稍后重试。')); }
   },
 };
 
@@ -466,8 +467,8 @@ function addSettingsPage(name, label, icon) {
   renderIcons($('#st-nav'));
 }
 (function settingsTabs() {
-  addSettingsPage('rules', '收信规则', 'route');
-  addSettingsPage('autoreply', '休假自动回复', 'clock');
+  addSettingsPage('rules', T('收信规则'), 'route');
+  addSettingsPage('autoreply', T('休假自动回复'), 'clock');
   const show = (name) => {
     if (!$(`#st-nav [data-tab="${name}"]`)) name = 'general';
     $$('#st-nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));

@@ -5,6 +5,7 @@
 
 use hy_app::App;
 use hy_core::error::{AppError, ErrorCode, login_message, user_message};
+use hy_core::i18n::{self, Lang, pick};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -113,6 +114,15 @@ fn serve(web: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>>
         return not_found();
     }
     match std::fs::read(web.join(path)) {
+        // 页面开始时就要知道语言：写在 <html> 上（i18n.js 读）。
+        Ok(body) if path == "index.html" => Response::builder()
+            .header(CONTENT_TYPE, content_type(path))
+            .body(Cow::Owned(
+                String::from_utf8_lossy(&body)
+                    .replacen("<html ", &format!("<html data-lang=\"{}\" ", i18n::current().code()), 1)
+                    .into_bytes(),
+            ))
+            .unwrap_or_else(|_| not_found()),
         Ok(body) => Response::builder()
             .header(CONTENT_TYPE, content_type(path))
             .body(Cow::Owned(body))
@@ -249,11 +259,13 @@ fn main() -> wry::Result<()> {
         Ok(app) => Arc::new(app),
         Err(_) => return Ok(()),
     };
+    #[cfg(windows)]
+    app.start_language(Lang::from_langid(com::ui_langid()));
     let web = web_dir(&beside);
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
-        .with_title("鸿雁")
+        .with_title(pick("鸿雁", "Hongyan"))
         .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
         .build(&event_loop)
         .map_err(|_| wry::Error::InitScriptError)?;
@@ -359,7 +371,7 @@ fn main() -> wry::Result<()> {
                         Err(code) => {
                             let _ = rfd::MessageDialog::new()
                                 .set_level(rfd::MessageLevel::Warning)
-                                .set_title("打开邮件文件")
+                                .set_title(pick("打开邮件文件", "Open message file"))
                                 .set_description(user_message(code.as_str()))
                                 .show();
                         }
@@ -380,7 +392,8 @@ fn main() -> wry::Result<()> {
             },
             Event::UserEvent(UserEvent::Window(_, w)) => match w {
                 natives::Window::Unread(n) => {
-                    window.set_title(&if n > 0 { format!("鸿雁 ({n})") } else { "鸿雁".to_owned() })
+                    let name = pick("鸿雁", "Hongyan");
+                    window.set_title(&if n > 0 { format!("{name} ({n})") } else { name.to_owned() });
                 }
                 natives::Window::Close => *control_flow = ControlFlow::Exit,
                 natives::Window::Find(text, backward) => {
@@ -497,7 +510,7 @@ fn main_window(
                 return;
             }
             let Ok(window) = WindowBuilder::new()
-                .with_title("鸿雁 · 邮件")
+                .with_title(pick("鸿雁 · 邮件", "Hongyan · Message"))
                 .with_inner_size(tao::dpi::LogicalSize::new(980.0, 820.0))
                 .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 420.0))
                 .build(target)
@@ -549,7 +562,11 @@ impl Printing {
         html: &str,
         pdf: Option<PathBuf>,
     ) -> Option<Self> {
-        let window = WindowBuilder::new().with_visible(false).with_title("鸿雁 · 打印").build(target).ok()?;
+        let window = WindowBuilder::new()
+            .with_visible(false)
+            .with_title(pick("鸿雁 · 打印", "Hongyan · Print"))
+            .build(target)
+            .ok()?;
         let proxy = proxy.clone();
         let webview = WebViewBuilder::new()
             .with_html(html)

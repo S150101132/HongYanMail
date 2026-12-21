@@ -44,28 +44,28 @@ function cmdParse(text, today = new Date()) {
   let rest = ` ${String(text || '')} `;
   const filters = {}, labels = [];
   const take = (re, fn) => { rest = rest.replace(re, (...m) => { fn(m); return ' '; }); };
-  take(/(?:只看|只显示|显示)?未读(?:的)?/, () => { filters.unread = true; labels.push('未读'); });
-  take(/(?:加了?|标了?)?星标(?:的)?|标星(?:的)?/, () => { filters.flagged = true; labels.push('星标'); });
-  take(/(?:带|有|含)(?:着)?附件(?:的)?/, () => { filters.attachment = true; labels.push('有附件'); });
-  take(/仅(?:搜|看)?主题|只(?:搜|看)主题/, () => { filters.scope = 'subject'; labels.push('仅主题'); });
+  take(/(?:只看|只显示|显示)?未读(?:的)?/, () => { filters.unread = true; labels.push(T('未读')); });
+  take(/(?:加了?|标了?)?星标(?:的)?|标星(?:的)?/, () => { filters.flagged = true; labels.push(T('星标')); });
+  take(/(?:带|有|含)(?:着)?附件(?:的)?/, () => { filters.attachment = true; labels.push(T('有附件')); });
+  take(/仅(?:搜|看)?主题|只(?:搜|看)主题/, () => { filters.scope = 'subject'; labels.push(T('仅主题')); });
   const range = (since, until, label) => { filters.since = cmdDay(since); if (until) filters.until = cmdDay(until); labels.push(label); };
   const monday = cmdShift(today, (today.getDay() + 6) % 7);
-  take(/今天|今日/, () => range(today, null, '今天'));
-  take(/昨天|昨日/, () => { const y = cmdShift(today, 1); range(y, y, '昨天'); });
-  take(/上周|上个?星期|上个?礼拜/, () => range(cmdShift(monday, 7), cmdShift(monday, 1), '上周'));
-  take(/本周|这周|这个?星期|这个?礼拜/, () => range(monday, null, '本周'));
-  take(/上个?月/, () => range(new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0), '上个月'));
-  take(/本月|这个月/, () => range(new Date(today.getFullYear(), today.getMonth(), 1), null, '本月'));
-  take(/今年/, () => range(new Date(today.getFullYear(), 0, 1), null, '今年'));
+  take(/今天|今日/, () => range(today, null, T('今天')));
+  take(/昨天|昨日/, () => { const y = cmdShift(today, 1); range(y, y, T('昨天')); });
+  take(/上周|上个?星期|上个?礼拜/, () => range(cmdShift(monday, 7), cmdShift(monday, 1), T('上周')));
+  take(/本周|这周|这个?星期|这个?礼拜/, () => range(monday, null, T('本周')));
+  take(/上个?月/, () => range(new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0), T('上个月')));
+  take(/本月|这个月/, () => range(new Date(today.getFullYear(), today.getMonth(), 1), null, T('本月')));
+  take(/今年/, () => range(new Date(today.getFullYear(), 0, 1), null, T('今年')));
   take(/(?:最近|近|过去)\s*(\d{1,3}|[一两二三四五六七八九十半])\s*(?:个)?\s*(天|日|周|星期|礼拜|月|年)(?:内|以来)?|(\d{1,3}|[一两二三四五六七八九十])\s*(天|日|周|个月)内/, (m) => {
     const n = m[1] || m[3], unit = m[2] || m[4];
     const count = /\d/.test(n) ? +n : CMD_NUM[n];
-    const [days, name] = ({ 天: [1, '天'], 日: [1, '天'], 周: [7, '周'], 星期: [7, '周'], 礼拜: [7, '周'], 个月: [30, '个月'], 月: [30, '个月'], 年: [365, '年'] })[unit];
-    range(cmdShift(today, Math.round(count * days)), null, `近 ${count} ${name}`);
+    const [days, name] = ({ 天: [1, T('天')], 日: [1, T('天')], 周: [7, T('周')], 星期: [7, T('周')], 礼拜: [7, T('周')], 个月: [30, T('个月')], 月: [30, T('个月')], 年: [365, T('年')] })[unit];
+    range(cmdShift(today, Math.round(count * days)), null, T`近 ${count} ${name}`);
   });
-  take(/(?:来自|发件人[是为]?)\s*([^\s的，,]{1,20}?)(?=\s|的|发|$)(?:的)?/, (m) => { filters.from = m[1]; labels.push('发件人：' + m[1]); });
+  take(/(?:来自|发件人[是为]?)\s*([^\s的，,]{1,20}?)(?=\s|的|发|$)(?:的)?/, (m) => { filters.from = m[1]; labels.push(T('发件人：') + m[1]); });
   if (!filters.from) {
-    take(/(?:^|\s)([^\s，,的]{1,20}?)(?:发来的|发给我的|发的|寄来的)/, (m) => { filters.from = m[1]; labels.push('发件人：' + m[1]); });
+    take(/(?:^|\s)([^\s，,的]{1,20}?)(?:发来的|发给我的|发的|寄来的)/, (m) => { filters.from = m[1]; labels.push(T('发件人：') + m[1]); });
   }
   const words = rest.replace(/(?:帮我)?(?:搜索?一下|搜索|查找|查一下|找一下|找找|找出|找|看看|显示|列出)/g, ' ')
     .replace(/(?:所有|全部|有关|关于)(?:的)?/g, ' ').replace(/(?:的)?邮件/g, ' ').replace(/(?:^|\s)的(?=\s|$)/g, ' ')
@@ -95,77 +95,77 @@ if (typeof document !== 'undefined') {
       // The reader's own buttons as they stand, so a command does what its button does.
       // Buttons folded by 精简 (A4) count too, unless they do not apply to this mail.
       const folded = (b) => b.classList.contains('lean-hide') && !b.closest('.hidden');
-      for (const b of $$('#reader-body .reader-toolbar [data-act]')) if ((visible(b) || folded(b)) && b.dataset.act !== 'more') list.push(fromButton('这封邮件', b));
-      add('这封邮件', 'clip', '作为附件转发', () => startCompose('forward_attach', m.id));
-      add('这封邮件', 'file', '导出为 PDF', () => exportPdf(m), ['pdf']);
-      add('这封邮件', 'ask', '问问这封邮件', () => { S.chat.attach = m.id; showAsk(); }, ['问这封', '这封说了什么']);
+      for (const b of $$('#reader-body .reader-toolbar [data-act]')) if ((visible(b) || folded(b)) && b.dataset.act !== 'more') list.push(fromButton(T('这封邮件'), b));
+      add(T('这封邮件'), 'clip', T('作为附件转发'), () => startCompose('forward_attach', m.id));
+      add(T('这封邮件'), 'file', T('导出为 PDF'), () => exportPdf(m), ['pdf']);
+      add(T('这封邮件'), 'ask', T('问问这封邮件'), () => { S.chat.attach = m.id; showAsk(); }, [T('问这封'), T('这封说了什么')]);
     }
     if (S.multi.size >= 2) {
-      for (const b of $$('#reader-multi [data-batch]')) if (visible(b)) list.push(fromButton(`已选 ${S.multi.size} 封`, b));
+      for (const b of $$('#reader-multi [data-batch]')) if (visible(b)) list.push(fromButton(T`已选 ${S.multi.size} 封`, b));
     }
-    add('命令', 'ask', '问鸿雁', () => showAsk(), ['ai', '提问', '对话', '聊天', 'AI 助手', '问邮箱'], 'Ctrl+J');
-    add('命令', 'pen', '写邮件', () => startCompose('new'), ['新邮件', '写信', '新建邮件', '发邮件'], 'Ctrl+N');
+    add(T('命令'), 'ask', T('问鸿雁'), () => showAsk(), ['ai', T('提问'), T('对话'), T('聊天'), T('AI 助手'), T('问邮箱')], 'Ctrl+J');
+    add(T('命令'), 'pen', T('写邮件'), () => startCompose('new'), [T('新邮件'), T('写信'), T('新建邮件'), T('发邮件')], 'Ctrl+N');
     if (typeof showToday === 'function') {
-      add('前往', 'clock', '在等别人', () => showToday('wait'), ['等回复', '等对方回复', '催办', '跟进', '受阻']); // 旧叫法也能搜到
-      add('前往', 'spark', '待我确认', () => showToday('confirm'), ['待确认', 'AI 建议', '确认建议']);
-      if (ucOn() && S.prefs.memoryFacts) add('前往', 'spark', '本周概括', () => showToday('week'), ['本周需要知道', '需要知道', '周报', '本周']);
+      add(T('前往'), 'clock', T('在等别人'), () => showToday('wait'), [T('等回复'), T('等对方回复'), T('催办'), T('跟进'), T('受阻')]); // 旧叫法也能搜到
+      add(T('前往'), 'spark', T('待我确认'), () => showToday('confirm'), [T('待确认'), T('AI 建议'), T('确认建议')]);
+      if (ucOn() && S.prefs.memoryFacts) add(T('前往'), 'spark', T('本周概括'), () => showToday('week'), [T('本周需要知道'), T('需要知道'), T('周报'), T('本周')]);
     }
-    add('命令', 'refresh', '收信', () => $('#btn-refresh').click(), ['刷新', '同步', '收邮件'], 'F5');
-    add('命令', 'filter', '高级搜索', () => SF.open(), ['筛选', '条件搜索', '搜索条件']);
+    add(T('命令'), 'refresh', T('收信'), () => $('#btn-refresh').click(), [T('刷新'), T('同步'), T('收邮件')], 'F5');
+    add(T('命令'), 'filter', T('高级搜索'), () => SF.open(), [T('筛选'), T('条件搜索'), T('搜索条件')]);
     if (!S.local || S.local.startsWith('u-')) {
-      add('命令', 'mail', '只看未读', () => $('#filter-seg [data-filter="unread"]').click(), ['未读']);
-      add('命令', 'star', '只看星标', () => $('#filter-seg [data-filter="flagged"]').click(), ['星标']);
-      add('命令', 'inbox', '显示全部邮件', () => $('#filter-seg [data-filter="all"]').click(), ['全部', '取消筛选']);
-      add('命令', 'thread', '按会话分组（开 / 关）', () => $('#btn-threads').click(), ['会话', '会话分组', '线索']);
+      add(T('命令'), 'mail', T('只看未读'), () => $('#filter-seg [data-filter="unread"]').click(), [T('未读')]);
+      add(T('命令'), 'star', T('只看星标'), () => $('#filter-seg [data-filter="flagged"]').click(), [T('星标')]);
+      add(T('命令'), 'inbox', T('显示全部邮件'), () => $('#filter-seg [data-filter="all"]').click(), [T('全部'), T('取消筛选')]);
+      add(T('命令'), 'thread', T('按会话分组（开 / 关）'), () => $('#btn-threads').click(), [T('会话'), T('会话分组'), T('线索')]);
       const f = folderById(S.folderId);
-      if (f && typeof MG !== 'undefined' && f.role !== 'sent' && f.role !== 'drafts') add('命令', 'checkall', `「${f.name}」全部标为已读`, () => MG.markAllRead(f.id), ['全部已读', '全部标为已读']);
+      if (f && typeof MG !== 'undefined' && f.role !== 'sent' && f.role !== 'drafts') add(T('命令'), 'checkall', T`「${f.name}」全部标为已读`, () => MG.markAllRead(f.id), [T('全部已读'), T('全部标为已读')]);
     }
-    if (typeof MG !== 'undefined') add('命令', 'folderplus', '新建文件夹', () => MG.createFolder(null), ['建文件夹']);
-    if (typeof toggleSidebar === 'function') add('命令', 'sidebar', '隐藏 / 显示左侧栏', () => toggleSidebar(), ['侧栏', '左侧栏'], 'Ctrl+B');
-    add('命令', 'tasks', '周报', () => Weekly.open(), ['本周总结', '下周计划', '上周总结', '本周计划']);
-    add('命令', 'tasks', '新建任务', () => { if (S.local !== 'tasks') $('#nav-tasks').click(); setTimeout(() => $('#tk-new').click(), 50); }, ['任务', '加任务']);
-    add('命令', 'lock', '解锁或添加个人证书', () => unlockCertificate(), ['证书', '解锁证书', '添加证书']);
-    const theme = (t, label, names) => add('外观', 'settings', label, async () => {
+    if (typeof MG !== 'undefined') add(T('命令'), 'folderplus', T('新建文件夹'), () => MG.createFolder(null), [T('建文件夹')]);
+    if (typeof toggleSidebar === 'function') add(T('命令'), 'sidebar', T('隐藏 / 显示左侧栏'), () => toggleSidebar(), [T('侧栏'), T('左侧栏')], 'Ctrl+B');
+    add(T('命令'), 'tasks', T('周报'), () => Weekly.open(), [T('本周总结'), T('下周计划'), T('上周总结'), T('本周计划')]);
+    add(T('命令'), 'tasks', T('新建任务'), () => { if (S.local !== 'tasks') $('#nav-tasks').click(); setTimeout(() => $('#tk-new').click(), 50); }, [T('任务'), T('加任务')]);
+    add(T('命令'), 'lock', T('解锁或添加个人证书'), () => unlockCertificate(), [T('证书'), T('解锁证书'), T('添加证书')]);
+    const theme = (t, label, names) => add(T('外观'), 'settings', label, async () => {
       applyTheme(t); try { S.prefs = await api('setPrefs', { values: { theme: t } }); } catch (err) { fail(err); }
     }, names);
-    theme('dark', '深色模式', ['暗色', '夜间模式', '黑色主题']);
-    theme('light', '浅色模式', ['亮色', '白色主题']);
-    theme('system', '主题跟随系统', ['跟随系统']);
-    theme('color', '多彩模式', ['彩色', '多彩主题']);
-    const density = (d, label, names) => add('外观', 'settings', label, async () => {
+    theme('dark', T('深色模式'), [T('暗色'), T('夜间模式'), T('黑色主题')]);
+    theme('light', T('浅色模式'), [T('亮色'), T('白色主题')]);
+    theme('system', T('主题跟随系统'), [T('跟随系统')]);
+    theme('color', T('多彩模式'), [T('彩色'), T('多彩主题')]);
+    const density = (d, label, names) => add(T('外观'), 'settings', label, async () => {
       applyTheme(S.prefs.theme, d); try { S.prefs = await api('setPrefs', { values: { density: d } }); } catch (err) { fail(err); }
     }, names);
-    density('compact', '紧凑模式', ['紧凑', '密集']);
-    density('comfortable', '舒适模式', ['舒适', '宽松']);
-    const bars = (t, label, names) => add('外观', 'settings', label, async () => {
+    density('compact', T('紧凑模式'), [T('紧凑'), T('密集')]);
+    density('comfortable', T('舒适模式'), [T('舒适'), T('宽松')]);
+    const bars = (t, label, names) => add(T('外观'), 'settings', label, async () => {
       try { S.prefs = await api('setPrefs', { values: { toolbar: t } }); applyTheme(S.prefs.theme, S.prefs.density); } catch (err) { fail(err); }
     }, names);
-    bars('lean', '精简工具栏', ['精简', '收起按钮']);
-    bars('full', '完整工具栏', ['完整', '显示全部按钮']);
-    const surface = (sf, label, names) => add('外观', 'settings', label, async () => {
+    bars('lean', T('精简工具栏'), [T('精简'), T('收起按钮')]);
+    bars('full', T('完整工具栏'), [T('完整'), T('显示全部按钮')]);
+    const surface = (sf, label, names) => add(T('外观'), 'settings', label, async () => {
       applyTheme(S.prefs.theme, S.prefs.density, sf);
       try { S.prefs = await api('setPrefs', { values: { surface: sf } }); } catch (err) { fail(err); }
     }, names);
-    surface('glass', '液态玻璃质感', ['液态玻璃', '玻璃', '毛玻璃', 'glass']);
-    surface('standard', '标准平面质感', ['标准质感', '关闭玻璃', '纯平', 'standard']);
-    add('命令', 'settings', '设置', () => openSettings(), ['选项', '偏好']);
-    for (const b of $$('#st-nav [data-tab]')) add('设置', 'settings', '设置：' + b.textContent.trim(), () => openSettings(b.dataset.tab), [b.textContent.trim()]);
-    for (const f of S.folders) add('前往', ROLE_ICON[f.role] || 'folder', folderTitle(f), () => selectFolder(f.id), [f.name, '打开' + f.name]);
-    for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el) add('前往', el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), ['打开' + name, key]); }
-    add('命令', 'close', '退出鸿雁', () => quitApp(), ['退出', '关闭程序'], 'Ctrl+Q');
-    add('命令', 'user', '退出登录', () => $('#btn-logout').click(), ['注销', '切换账号']);
+    surface('glass', T('液态玻璃质感'), [T('液态玻璃'), T('玻璃'), T('毛玻璃'), 'glass']);
+    surface('standard', T('标准平面质感'), [T('标准质感'), T('关闭玻璃'), T('纯平'), 'standard']);
+    add(T('命令'), 'settings', T('设置'), () => openSettings(), [T('选项'), T('偏好')]);
+    for (const b of $$('#st-nav [data-tab]')) add(T('设置'), 'settings', T('设置：') + b.textContent.trim(), () => openSettings(b.dataset.tab), [b.textContent.trim()]);
+    for (const f of S.folders) add(T('前往'), ROLE_ICON[f.role] || 'folder', folderTitle(f), () => selectFolder(f.id), [f.name, T('打开') + f.name]);
+    for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el) add(T('前往'), el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), [T('打开') + name, key]); }
+    add(T('命令'), 'close', T('退出鸿雁'), () => quitApp(), [T('退出'), T('关闭程序')], 'Ctrl+Q');
+    add(T('命令'), 'user', T('退出登录'), () => $('#btn-logout').click(), [T('注销'), T('切换账号')]);
     const hiddenCheck = (c) => {
       if (!window.HY_USAGE || !HY_USAGE.hidden || !HY_USAGE.hidden.size) return false;
       const map = {
-        '导出为 PDF': 'mail.pdf', '问问这封邮件': 'ask.chat', '问鸿雁': 'ask.chat',
-        '在等别人': 'today.wait', '待我确认': 'today.confirm', '本周概括': 'today.week',
-        '高级搜索': 'mail.adv_search', '按会话分组（开 / 关）': 'mail.threads',
-        '周报': 'weekly.plan', '新建任务': 'tasks.core',
-        '设置：关于我': 'ai.about', '设置：本地存档': 'tools.archive', '设置：任务中心': 'tasks.core',
-        '本地存档': 'tools.archive', '通讯录': 'tools.contacts', '任务': 'tasks.core', '定时发送': 'mail.scheduled',
+        [T('导出为 PDF')]: 'mail.pdf', [T('问问这封邮件')]: 'ask.chat', [T('问鸿雁')]: 'ask.chat',
+        [T('在等别人')]: 'today.wait', [T('待我确认')]: 'today.confirm', [T('本周概括')]: 'today.week',
+        [T('高级搜索')]: 'mail.adv_search', [T('按会话分组（开 / 关）')]: 'mail.threads',
+        [T('周报')]: 'weekly.plan', [T('新建任务')]: 'tasks.core',
+        [T('设置：关于我')]: 'ai.about', [T('设置：本地存档')]: 'tools.archive', [T('设置：任务中心')]: 'tasks.core',
+        [T('本地存档')]: 'tools.archive', [T('通讯录')]: 'tools.contacts', [T('任务')]: 'tasks.core', [T('定时发送')]: 'mail.scheduled',
       };
       if (c.title in map) return HY_USAGE.isHidden(map[c.title]);
-      if (c.group === '外观') return HY_USAGE.isHidden('tools.appearance');
+      if (c.group === T('外观')) return HY_USAGE.isHidden('tools.appearance');
       return false;
     };
     return list.filter((c) => !hiddenCheck(c));
@@ -175,18 +175,18 @@ if (typeof document !== 'undefined') {
   // with the conditions read from the words, and the question for 问邮箱.
   function rank(text) {
     const q = text.trim(), all = commands();
-    if (!q) return all.filter((c) => c.group !== '前往' && c.group !== '设置' && c.group !== '外观').slice(0, 9);
+    if (!q) return all.filter((c) => c.group !== T('前往') && c.group !== T('设置') && c.group !== T('外观')).slice(0, 9);
     const hits = all.map((c, i) => ({ c, s: cmdScore(c.names, q), i })).filter((x) => x.s >= 30)
       .sort((a, b) => b.s - a.s || a.i - b.i).slice(0, 7).map((x) => ({ ...x.c, score: x.s }));
     const tail = [];
     const number = q.match(/^#?\s*(\d{1,4})$/);
-    if (number && typeof openTask === 'function') tail.push({ group: '任务', icon: 'tasks', title: `打开任务 #${number[1]}`, hint: '任务中心', run: () => openTask(number[1]) });
+    if (number && typeof openTask === 'function') tail.push({ group: T('任务'), icon: 'tasks', title: T`打开任务 #${number[1]}`, hint: T('任务中心'), run: () => openTask(number[1]) });
     const p = cmdParse(q);
     if (p.labels.length || (!cmdIsQuestion(q) && q.length <= 30)) {
-      tail.push({ group: '搜索', icon: 'search', title: [...p.labels, p.words ? `「${p.words}」` : ''].filter(Boolean).join(' · '), hint: '搜索邮件',
+      tail.push({ group: T('搜索'), icon: 'search', title: [...p.labels, p.words ? T`「${p.words}」` : ''].filter(Boolean).join(' · '), hint: T('搜索邮件'),
         run: () => { SF.set(p.filters); $('#search').value = p.words; runSearch(p.words); } });
     }
-    const ask = { group: 'AI', icon: 'ask', title: q, hint: '问鸿雁', run: () => showAsk(q) };
+    const ask = { group: 'AI', icon: 'ask', title: q, hint: T('问鸿雁'), run: () => showAsk(q) };
     // A clear command wins; a question goes to the AI before the search; else the search first.
     const strong = hits.length && hits[0].score >= 60;
     if (cmdIsQuestion(q) && !(strong && hits[0].score === 100)) return [ask, ...tail, ...hits];
@@ -196,9 +196,9 @@ if (typeof document !== 'undefined') {
   function render() {
     const out = $('#cp-list');
     out.innerHTML = P.items.map((c, i) => `<div class="cp-item${i === P.index ? ' on' : ''}" data-i="${i}"><i data-icon="${esc(c.icon || 'spark')}"></i>` +
-      `<span class="cp-title">${c.hint ? `<b>${esc(c.hint)}：</b>` : ''}${esc(c.title)}</span>` +
+      `<span class="cp-title">${c.hint ? `<b>${esc(c.hint)}${T('：')}</b>` : ''}${esc(c.title)}</span>` +
       `<span class="cp-meta">${c.key ? `<kbd>${esc(c.key)}</kbd>` : ''}<span>${esc(c.group)}</span></span></div>`).join('') ||
-      '<div class="cp-none muted small">没有可用的命令</div>';
+      `<div class="cp-none muted small">${T('没有可用的命令')}</div>`;
     renderIcons(out);
     const on = out.querySelector('.cp-item.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   }
