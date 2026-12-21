@@ -163,3 +163,6 @@
 - 剩 6 个：printMessage、exportPdf、previewPdfPage、closePreview、copyImage、replaceMisspelled；还有双击 .eml 从命令行打开（及第二次启动转交）。
   打印的做法：hy-app 移植 print_html；宿主建不显示的窗口装打印文档，载入后用 webview2-com 的 ICoreWebView2_7::PrintToPdf（导出 PDF）和 ICoreWebView2_16::ShowPrintUI（系统打印对话框），结果发 printed 事件给发起的窗口。PDF 页预览要渲染 PDF（原系统用 QtPdf/PDFium），可用 Windows.Data.Pdf。
 - 未验证：读信窗口、复制邮件、查找都没在真机界面上点过（只编译和后端测试）。
+- c13fd1f 打印和导出 PDF：hy-mail print_html（与原系统同样的独立文档）；宿主用不显示的窗口载入，WebView2 系统打印对话框 / PrintToPdf，printed 事件回发起的窗口。两个 COM 调用在 hy-desktop/src/print.rs，登记进 architecture.toml [unsafe_code]（ADR-0004 那句已改）。有意不同：系统打印对话框打完不回报，成功不再提示「已发送到打印机」。
+  - 剩 4 个宿主方法：previewPdfPage、closePreview（PDF 渲染，可用 Windows.Data.Pdf）、copyImage、replaceMisspelled；双击 .eml 从命令行打开。
+  - 未验证：打印和导出 PDF 没在真机上点过；不显示的窗口里 PrintToPdf 能否出页面要实测。
