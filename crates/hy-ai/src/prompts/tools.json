@@ -1,0 +1,613 @@
+{
+ "mailbox": [
+  {
+   "type": "function",
+   "function": {
+    "name": "search_mail",
+    "description": "全文搜索用户的邮件（主题、正文、附件名）：服务器上的邮件，以及官方客户端移到本机的「本地存档」（较早的邮件常在这里）。多个关键词用空格分开，表示同时包含。返回总数和每个来源每页最多 20 封的摘要：编号、来源、主题、发件人、时间、文件夹、是否有附件、正文开头约 100 字。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "keywords": {
+       "type": "string",
+       "description": "关键词，空格分开；只按发件人或日期查时可以为空"
+      },
+      "sender": {
+       "type": "string",
+       "description": "发件人：姓名、find_contact 返回的编号（如 P1）或邮箱地址的一部分"
+      },
+      "since": {
+       "type": "string",
+       "description": "起始日期 YYYY-MM-DD（含）"
+      },
+      "until": {
+       "type": "string",
+       "description": "截止日期 YYYY-MM-DD（含）"
+      },
+      "folder": {
+       "type": "string",
+       "enum": [
+        "all",
+        "inbox",
+        "sent"
+       ],
+       "description": "服务器上的范围，默认 all；指定 inbox 或 sent 时不搜本地存档"
+      },
+      "source": {
+       "type": "string",
+       "enum": [
+        "all",
+        "server",
+        "archive"
+       ],
+       "description": "来源：all（默认）、server 只搜服务器、archive 只搜本地存档"
+      },
+      "page": {
+       "type": "integer",
+       "description": "页码，从 1 开始"
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read_mail",
+    "description": "阅读一封邮件的正文（纯文本，较长时截断）、收件人、附件名和附件里的文字（Word、Excel、PPT、PDF、文本，较长时截断）。最多读 5 封。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "ref": {
+       "type": "string",
+       "description": "search_mail 返回的邮件编号，如 M3"
+      }
+     },
+     "required": [
+      "ref"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "find_contact",
+    "description": "在公司通讯录里按姓名查人，返回编号（如 P1）、姓名和邮箱域名；编号可作为 search_mail 的 sender。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string",
+       "description": "姓名或其中一部分"
+      }
+     },
+     "required": [
+      "name"
+     ]
+    }
+   }
+  }
+ ],
+ "tasks": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_tasks",
+    "description": "列出任务中心的任务：编号（如 T12）、系统、内容、状态、优先级、计划完成日期、是否已到期、负责人、下一步。mine=true 只列负责人是用户本人或为空的。最多 40 条。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "view": {
+       "type": "string",
+       "enum": [
+        "open",
+        "done",
+        "canceled",
+        "all"
+       ],
+       "description": "open 未完成（默认）、done 已完成、canceled 已取消、all 全部"
+      },
+      "query": {
+       "type": "string",
+       "description": "关键词，空格分开，每个词都要在任务的某个字段里出现；可空"
+      },
+      "mine": {
+       "type": "boolean",
+       "description": "只列用户自己负责的"
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "read_task",
+    "description": "读一条任务的全部字段、最近 5 条进展和关联的邮件（邮件编号可以再用 read_mail 阅读）。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "ref": {
+       "type": "string",
+       "description": "任务编号，如 T12"
+      }
+     },
+     "required": [
+      "ref"
+     ]
+    }
+   }
+  }
+ ],
+ "pending": {
+  "type": "function",
+  "function": {
+   "name": "pending_mail",
+   "description": "「要我做」：AI 读过新邮件后认为需要用户本人做事的邮件（要做什么、截止日期、项目），已经关联到任务的不列出。",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ },
+ "plan": {
+  "type": "function",
+  "function": {
+   "name": "plan_tasks",
+   "description": "提议修改任务：只生成计划，显示为预览卡片，用户点「执行」后才写入。返回每项操作能否执行、会改哪些字段。操作：progress 记录进展（text 必填，可同时改 fields 里的 status、next、blockers）；update 修改字段（fields）；complete 标记完成并归档（note 可写交付结果）；cancel 取消并归档（reason 必填）；reopen 重新打开已归档任务（status、reason）；create 新建任务（fields.content 必填，不填 task；可给 ref：N1、N2…，同一计划里其他操作的 text / fields 写 #N1 就指这条新任务，执行时换成真实编号）。字段名：system、content、priority（高/中/低）、status、latest、owner、start、due、end、blockers、next、updated、acceptance。未完成状态只有：未开始、待处理、进行中、受阻、待验收。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "summary": {
+      "type": "string",
+      "description": "一句话说明这次要做什么，显示在卡片上"
+     },
+     "actions": {
+      "type": "array",
+      "description": "最多 10 项；每条任务在一个计划里最多出现一次",
+      "items": {
+       "type": "object",
+       "properties": {
+        "op": {
+         "type": "string",
+         "enum": [
+          "progress",
+          "update",
+          "complete",
+          "cancel",
+          "reopen",
+          "create"
+         ]
+        },
+        "task": {
+         "type": "string",
+         "description": "任务编号，如 T12；必须是 list_tasks / read_task 返回过的"
+        },
+        "ref": {
+         "type": "string",
+         "description": "create 的占位编号 N1、N2…"
+        },
+        "text": {
+         "type": "string"
+        },
+        "date": {
+         "type": "string",
+         "description": "YYYY-MM-DD，用户没说就留空（默认今天）"
+        },
+        "fields": {
+         "type": "object"
+        },
+        "note": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        },
+        "status": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "op"
+       ]
+      }
+     }
+    },
+    "required": [
+     "actions"
+    ]
+   }
+  }
+ },
+ "draft": [
+  {
+   "type": "function",
+   "function": {
+    "name": "task_thread",
+    "description": "任务关联邮件所在的会话，按时间从早到晚：每封的编号、发件人、日期、是否用户本人发的。另给出最后一封、最后一封别人发的、之后用户是否回复过，以及会话里的外部联系人（编号如 P2、姓名、域名）。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "task": {
+       "type": "string",
+       "description": "任务编号，如 T12"
+      }
+     },
+     "required": [
+      "task"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "list_groups",
+    "description": "用户的收件人组：编号（如 G1）、组名、人数、主送/抄送人数、成员的域名、外部人数；给了任务时按与任务会话参与人的重合人数排序。不含邮箱地址。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "task": {
+       "type": "string",
+       "description": "任务编号，可空"
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "draft_reply",
+    "description": "提议起草一封回复：只生成计划，显示为卡片，用户点「起草」后才打开写信窗口，由用户检查后自己发送。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "mail": {
+       "type": "string",
+       "description": "要回复的邮件编号，如 M3（通常是 task_thread 给出的最后一封别人发的）"
+      },
+      "purpose": {
+       "type": "string",
+       "description": "目的，一句话，如「询问 LDAP 对接还缺的端口和 Base DN」「告知已完成」"
+      },
+      "points": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "要写的要点，最多 8 条，只写用户说的和任务、会话里有的"
+      },
+      "group": {
+       "type": "string",
+       "description": "用户指定的收件人组编号（list_groups 返回的 G 编号），没指定就不填"
+      },
+      "all": {
+       "type": "boolean",
+       "description": "全部回复"
+      },
+      "send_at": {
+       "type": "string",
+       "description": "用户要求定时发送时填：YYYY-MM-DD HH:MM（本机时间）；只设在草稿上，仍由用户点发送"
+      },
+      "task": {
+       "type": "string",
+       "description": "相关任务编号，如 T12"
+      }
+     },
+     "required": [
+      "mail",
+      "purpose"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "draft_new",
+    "description": "提议起草一封新邮件（例如发给任务相关的客户）：只生成计划，用户点「起草」后才打开写信窗口。to 和 group 至少一个。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "收件人：task_thread 或 find_contact 返回的联系人编号，如 P2"
+      },
+      "group": {
+       "type": "string",
+       "description": "收件人组编号，如 G1"
+      },
+      "subject": {
+       "type": "string"
+      },
+      "purpose": {
+       "type": "string"
+      },
+      "points": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "send_at": {
+       "type": "string",
+       "description": "定时发送：YYYY-MM-DD HH:MM（本机时间），没要求就不填"
+      },
+      "task": {
+       "type": "string",
+       "description": "相关任务编号"
+      }
+     },
+     "required": [
+      "subject",
+      "purpose"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "suggest_links",
+    "description": "任务没有关联邮件时，提议几封候选邮件：显示为卡片，用户勾选后点「关联」才关联到任务。只提议，不关联。",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "task": {
+       "type": "string",
+       "description": "任务编号，如 T12"
+      },
+      "mails": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "search_mail 返回的邮件编号，最多 5 封，最可能相关的在前"
+      }
+     },
+     "required": [
+      "task",
+      "mails"
+     ]
+    }
+   }
+  }
+ ],
+ "mail": {
+  "type": "function",
+  "function": {
+   "name": "plan_mail",
+   "description": "提议对邮件做操作：只生成计划，显示为预览卡片（动作、封数、前几封主题、目标文件夹），用户点「执行」后才操作，执行后可撤销。action：read 标为已读、unread 标为未读、flag 加星标、unflag 取消星标、move 移动到文件夹（folder 必填）、trash 移到已删除（不是彻底删除）。邮件用 mails（search_mail 等返回过的编号）或 search（search_mail 返回的 search 编号，代表服务器上这次搜索的全部结果），二选一；一次最多 200 封。本地存档里的邮件不能操作。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "read",
+       "unread",
+       "flag",
+       "unflag",
+       "move",
+       "trash"
+      ]
+     },
+     "mails": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "邮件编号，如 M3"
+     },
+     "search": {
+      "type": "string",
+      "description": "search_mail 返回的 search 编号，如 S1"
+     },
+     "folder": {
+      "type": "string",
+      "description": "move 的目标文件夹名称"
+     },
+     "summary": {
+      "type": "string",
+      "description": "一句话说明要做什么，显示在卡片上"
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ "memory": {
+  "type": "function",
+  "function": {
+   "name": "memory_search",
+   "description": "查工作记忆：鸿雁读邮件时记下的项目事实（进展 status、决定 decision、分工 owner、关键日期 date），每条带日期和出处邮件编号。按项目名和 / 或关键词查；history=true 时也列出已被更新取代的旧事实（看事情怎么变过来的）。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "项目名（用户名单里的名字或别名），可空"
+     },
+     "text": {
+      "type": "string",
+      "description": "关键词，空格分开，可空"
+     },
+     "history": {
+      "type": "boolean"
+     }
+    }
+   }
+  }
+ },
+ "followups": {
+  "type": "function",
+  "function": {
+   "name": "followups",
+   "description": "在等别人：用户最近 30 天发出、在主送里提了问、几天还没有人回复的邮件（编号、主题、收件人、已等几天）。",
+   "parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ },
+ "remember": {
+  "type": "function",
+  "function": {
+   "name": "remember_me",
+   "description": "提议把关于用户本人的长期情况记进「关于我」（岗位、项目和系统里做什么不做什么、和某人的关系、工作习惯）。一次调用可以带多条（最多 12 条），同一件事要记的都放进这一次，例如客户各模块的负责人一人一条。只生成一张卡片，用户勾选后点「记住」才写入。一次性的待办不要用它。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "description": "要记的条目，1–12 条",
+      "items": {
+       "type": "object",
+       "properties": {
+        "group": {
+         "type": "string",
+         "enum": [
+          "role",
+          "projects",
+          "people",
+          "ways"
+         ],
+         "description": "role 我的岗位、projects 项目和系统、people 人、ways 工作方式"
+        },
+        "text": {
+         "type": "string",
+         "description": "一句话，不超过 100 字"
+        },
+        "replaces": {
+         "type": "string",
+         "description": "更新了「关于用户」里的哪一条：它的 A 编号，如 A3；新的一条就不填"
+        }
+       },
+       "required": [
+        "group",
+        "text"
+       ]
+      }
+     }
+    },
+    "required": [
+     "items"
+    ]
+   }
+  }
+ },
+ "readNote": {
+  "type": "function",
+  "function": {
+   "name": "read_note",
+   "description": "读一份「资料」的正文：系统提示【资料目录】里的 N 编号（客户组织和各模块负责人、某个系统找谁、流程等，鸿雁从邮件整理、用户可改）。标「已附上」的正文已经在系统提示里，不用再读。每次回答最多读 3 份。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string",
+      "description": "资料编号，如 N2"
+     }
+    },
+    "required": [
+     "note"
+    ]
+   }
+  }
+ },
+ "saveNote": {
+  "type": "function",
+  "function": {
+   "name": "save_note",
+   "description": "把用户明确要求记下的名单或多行细节直接写进「资料」（不出确认卡，用户可在回答下方撤销）：已有同一对象的资料就改那一份（填 note），没有就新建。一两句关于用户本人的长期情况用 remember_me，不用它。",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string",
+      "description": "要改的资料的 N 编号；新建就不填"
+     },
+     "title": {
+      "type": "string",
+      "description": "新建时的标题，不超过 40 字，如「客户组织 · NG DCM&AD」"
+     },
+     "folder": {
+      "type": "string",
+      "description": "新建时的文件夹：客户 / 系统 / 流程 / 供应商之一"
+     },
+     "about": {
+      "type": "string",
+      "description": "新建时一句话说明什么时候该看它，不超过 60 字"
+     },
+     "domains": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "新建时对应的邮箱域名，处理这些域名的邮件时自动附上"
+     },
+     "add": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "新的行，一行一件事"
+     },
+     "replace": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "line": {
+         "type": "string",
+         "description": "原有的一行（原文）"
+        },
+        "with": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "line",
+        "with"
+       ]
+      }
+     },
+     "remove": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "要删掉的原有行（原文）"
+     }
+    }
+   }
+  }
+ },
+ "kinds": {
+  "search_mail": "read",
+  "read_mail": "read",
+  "find_contact": "read",
+  "list_tasks": "read",
+  "read_task": "read",
+  "pending_mail": "read",
+  "task_thread": "read",
+  "list_groups": "read",
+  "memory_search": "read",
+  "followups": "read",
+  "plan_tasks": "card",
+  "draft_reply": "card",
+  "draft_new": "card",
+  "suggest_links": "card",
+  "plan_mail": "card",
+  "remember_me": "card",
+  "read_note": "read",
+  "save_note": "write"
+ }
+}

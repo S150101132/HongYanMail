@@ -16,6 +16,7 @@ pub mod story;
 pub mod summary;
 pub mod tables;
 pub mod thread;
+pub mod tools;
 pub mod understand;
 pub mod week_report;
 pub mod weekly;
