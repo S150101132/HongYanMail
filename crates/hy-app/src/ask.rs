@@ -1118,6 +1118,38 @@ impl App {
         Ok(json!({"text": writing::tidy_draft(&written, &self.my_names())}))
     }
 
+    /// 助理起草的信发出（或排队）了：给它的任务提议一条进展，要用户确认（从不自己写）。没有任务时 None。
+    pub(crate) fn assistant_sent(&self, id: &str) -> AppResult<Value> {
+        let entry = self.plan_entry(id, "draft")?;
+        let task = entry.plan["task"].as_i64().unwrap_or(0);
+        if entry.plan["sent"] == true || task == 0 {
+            return Ok(Value::Null);
+        }
+        if let Some((_, kept)) = guard(&self.ask.plans).iter_mut().find(|(k, _)| k == id) {
+            kept.plan["sent"] = json!(true);
+        }
+        self.chat_note(&entry, &format!("\n（用户已发出按计划 {} 起草的邮件。）", text(&entry.plan["ref"])));
+        let center = self.tasks()?;
+        if entry.plan["reply"] == true {
+            // 已经回了：不再为那封提醒（发出的那封可能还没进列表）。
+            center.store.set(&format!("assist_nudge:{task}"), entry.plan["mid"].clone())?;
+        }
+        let names: Vec<String> =
+            entry.plan["sentTo"].as_array().into_iter().flatten().map(text).filter(|n| !n.is_empty()).collect();
+        let names = if names.is_empty() { "对方".to_owned() } else { names.join("、") };
+        let purpose = text(&entry.plan["purpose"]);
+        let line = if purpose.is_empty() {
+            format!("已发邮件给{names}。")
+        } else {
+            format!("已发邮件给{names}：{purpose}。")
+        };
+        let actions = hy_tasks::actions::check_actions(&json!([{"op": "progress", "id": task, "text": line}]))?;
+        let preview = center.preview(&actions)?;
+        let plan = json!({"ref": format!("{}′", text(&entry.plan["ref"])), "summary": "记一条进展",
+            "actions": to_value(&actions)?, "preview": preview});
+        Ok(self.keep_plan(&plan, &entry.chat, &entry.basis, 0))
+    }
+
     pub(crate) fn ask_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {
         if !METHODS.contains(&method) {
             return Ok(None);

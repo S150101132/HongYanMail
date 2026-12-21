@@ -4,6 +4,7 @@
 mod about;
 mod about_draft;
 mod actions;
+mod aftersend;
 mod ai;
 mod archive;
 mod ask;

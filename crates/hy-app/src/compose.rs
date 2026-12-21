@@ -31,7 +31,9 @@ const COMPOSE_METHODS: [&str; 20] = [
 ];
 
 /// 一次发送的结果，和原 `_dispatch` 同形：失败码给 `failureCode`（排队的不算失败），定时的给 `scheduledAt`。
-fn sent_value(sent: Sent) -> AppResult<Value> {
+/// 服务器收下时带上发后跟进（`after`）。
+fn sent_value(app: &App, sent: Sent) -> AppResult<Value> {
+    let after = sent.accepted.as_ref().filter(|_| sent.state == "Accepted").map(|d| app.after_send(d));
     let scheduled = sent.accepted.as_ref().and_then(|d| schedule_ms(d.schedule_at.as_deref()));
     let failure = sent.failure.clone();
     let queued = sent.state == "Queued";
@@ -39,6 +41,9 @@ fn sent_value(sent: Sent) -> AppResult<Value> {
     out["failure"] = json!(failure);
     out["failureCode"] = if queued { Value::Null } else { json!(failure) };
     out["scheduledAt"] = json!(scheduled);
+    if let Some(after) = after {
+        out["after"] = after;
+    }
     Ok(out)
 }
 
@@ -152,7 +157,7 @@ impl App {
                     0
                 };
                 let can_sign = !self.crypto.unlocked_entries(chrono::Utc::now()).is_empty();
-                sent_value(account.sending.send(draft, hold, can_sign)?)?
+                sent_value(self, account.sending.send(draft, hold, can_sign)?)?
             }
             "unschedule" => json!({"draftId": account.sending.unschedule(a.str("mid")?)?}),
             "cancelSend" => {
@@ -170,7 +175,8 @@ impl App {
             "outboxRemove" => Self::outbox_value(account.sending.remove_queued(a.str("local_id")?)?)?,
             "dismissReview" => Self::outbox_value(account.sending.dismiss_review(a.str("job_id")?)?)?,
             "flushOutbox" => {
-                let results = account.sending.flush()?.into_iter().map(sent_value).collect::<AppResult<Vec<_>>>()?;
+                let results =
+                    account.sending.flush()?.into_iter().map(|s| sent_value(self, s)).collect::<AppResult<Vec<_>>>()?;
                 json!({"results": results, "queued": account.sending.view()?.queued.len()})
             }
             "deliveryStatus" => to_value(account.sending.delivery_status(a.str("mid")?)?)?,
@@ -207,7 +213,7 @@ impl App {
                 draft.server_draft_id = account.sending.unschedule(mid)?;
                 let draft_id = draft.server_draft_id.clone();
                 let subject = draft.subject.clone();
-                let mut result = sent_value(account.sending.send(draft, 0, false)?)?;
+                let mut result = sent_value(self, account.sending.send(draft, 0, false)?)?;
                 result["draftId"] = json!(draft_id);
                 if result["state"] == "Accepted" {
                     let _ = account.cache.purge(&draft_id);
@@ -251,7 +257,7 @@ impl App {
 
     /// 撤销等待结束（宿主的计时器调用，界面不能直接调）：没被撤销就发出。
     pub fn release_send(&self, local_id: &str, revision: i64) -> AppResult<Value> {
-        let mut value = sent_value(self.account()?.sending.release(local_id, revision)?)?;
+        let mut value = sent_value(self, self.account()?.sending.release(local_id, revision)?)?;
         hy_core::error::with_text(&mut value);
         Ok(value)
     }
