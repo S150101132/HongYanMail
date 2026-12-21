@@ -169,3 +169,9 @@
 - a1b6f33 双击 .eml：命令行参数是 .eml 时，第一次收信成功后只读导入并弹出读信窗口。还没做：第二次启动时转交给已开着的鸿雁（单实例），以及安装包里的 .eml 文件关联。
 - 9953a05 copyImage / replaceMisspelled：原系统自己画右键菜单再回调；WebView2 用自己的右键菜单（拼写建议、复制图片），这两个方法不会被调到，回 true。未验证：WebView2 菜单在写信窗口里确实出现拼写建议。
 - PDF 附件逐页预览：Windows.Data.Pdf 渲染成 PNG（不用 PDFium，不加依赖包），只留最近一份；宿主的 unsafe 文件改名 com.rs（WebView2 打印、导出 PDF、线程进 WinRT 套间）。界面要的宿主方法全部实现（33 个，ALL_NATIVE 随之删掉）。测试用现算的一页 PDF 渲染并核对尺寸、PNG 头、坏文件拒绝。
+
+## B15 本机只读 MCP：设计（2026-12-21，开工前记下）
+
+- 原系统：应用在「允许本机 AI 工具读取邮箱」打开时监听命名管道；mcp.key（DPAPI 保护的 JSON `{pipe, key}`）给转接程序；转接程序（`python -m coremail_desktop.mcp`）把 stdio 上一行一条的 JSON-RPC 转给应用。工具是问邮箱的只读四个（hy_ai::tools::mcp_specs）。错误只给固定码和固定文字。mcpStatus 返回 `{enabled, command, ...本次使用统计}`；setMcp(bool) 建/删 mcp.key。
+- Rust 版：新 crate hy-mcp（L2，依赖 hy-core、hy-vault）：`handle()`（纯 JSON-RPC，和原系统一致）、帧（4 字节长度 + JSON）、HMAC-SHA256 双向挑战认证（任意 Read+Write，可测）、Windows 命名管道服务端（CreateNamedPipeW，unsafe 单独一个文件登记 architecture.toml）；客户端用 std 打开 `\\.\pipe\…`。二进制 `hongyan-mcp`（转接程序）。hy-app 拿 Host 和 answer。
+- mcp.key 格式保持 `{pipe, key}`，原系统写的文件 Rust 版能直接用（换管道协议后旧的 Python 转接程序连不上，需要按设置里的新命令重新添加——设置里会给出 hongyan-mcp.exe 的命令）。
