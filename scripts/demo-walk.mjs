@@ -52,6 +52,7 @@ async function letter(what) {
   return w;
 }
 const closed = (what, w) => until(`${what}：写信窗口没有关上`, async () => !(await letterPages()).some((t) => t.id === w.id));
+const stuck = setTimeout(() => { console.error('demo-walk: 五分钟没走完，程序可能卡死了'); app.kill(); process.exit(1); }, 300000); stuck.unref();
 try {
   let first;
   for (let i = 0; i < 40 && !first; i++) { await sleep(500); first = (await pages())[0]; }
@@ -154,8 +155,22 @@ try {
   await main.js(`deleteLocalDraft(${JSON.stringify(idE)})`); await closed('丢弃', g); await sleep(300);
   await main.js(`[...document.querySelectorAll('.toast button')].at(-1).click()`);
   const h = await letter('撤销丢弃'); await h.check('撤销丢弃，信不完整', `body().includes('还没存的') && C.dirty`);
+  // 窗口还在载入就要全部关掉：没存过的话先存下，不等到超时。
+  const early = await main.js(`(async()=>{ const d=await api('compose', { mode: 'new' }); d.html='<p>刚打开就要关</p>'; await openLetter(d, { dirty: true });
+    const t=performance.now(), ok=await closeLetters(); return { ok, id: d.localId, ms: performance.now() - t } })()`);
+  if (!early.ok || early.ms > 8000) errors.push(`窗口还在载入时关全部，没有关好：${JSON.stringify(early)}`);
+  await check('窗口还在载入时关全部，没存过的话丢了', `${drafts(early.id)}.then((t) => t.includes('刚打开就要关'))`);
+  await check('关全部写信窗口时，开着的那封丢了', `${drafts(idE)}.then((t) => t.includes('还没存的'))`);
+  // 换服务器也是换账号：先关写信窗口。
+  await main.js(`openLocalDraft(${JSON.stringify(idE)})`); const sv = await letter('换服务器前');
+  await main.js(`$('#login-server').value='https://other.example.invalid/'; $('#login-user').value=S.profile.account; $('#login-pass').value='x';
+    window.keep=api; window.asked=[]; api=(m,...x)=>{ asked.push(m); return m==='login'?Promise.reject({message:'x'}):keep(m,...x) }; $('#login-form').requestSubmit(); 1`);
+  await closed('换服务器登录前', sv);
+  await until('换服务器时关完窗口再登录', () => main.js(`asked.includes('login') && asked.indexOf('closeLetters') < asked.indexOf('login')`));
+  await main.js(`api=keep; 1`);
+  await main.js(`openLocalDraft(${JSON.stringify(idE)})`); const h2 = await letter('再开草稿');
   // 页面崩溃：从最后一次保存接着写。
-  await h.js(`saveDraft(true)`); h.cmd('Page.crash'); await sleep(3500); h.close();
+  await h2.js(`saveDraft(true)`); h2.cmd('Page.crash'); await sleep(3500); h2.close();
   const back = await until('崩溃后重新载入', async () => (await letterPages())[0]);
   const i = await attach(back); await until('崩溃后的信', () => i.js(`typeof C !== 'undefined' && !!C.draft`));
   await i.check('页面崩溃后，存过的话丢了', `document.querySelector('#cmp-editor').innerText.includes('还没存的')`);

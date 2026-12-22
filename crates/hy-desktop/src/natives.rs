@@ -47,7 +47,7 @@ pub const NATIVE: [&str; 41] = [
     "usageExport",
     "openLetter",
     "letterJob",
-    "letterServerId",
+    "letterIds",
     "frontLetter",
     "discardLetter",
     "closeLetters",
@@ -494,8 +494,8 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             json!(new)
         }
         "letterJob" => letters().take(token(params)?).ok_or(ErrorCode::InvalidRequest)?,
-        "letterServerId" => {
-            letters().set_server_id(token(params)?, str_arg(params, "id"));
+        "letterIds" => {
+            letters().set_ids(token(params)?, str_arg(params, "local"), str_arg(params, "server"));
             json!(true)
         }
         "frontLetter" | "discardLetter" => {

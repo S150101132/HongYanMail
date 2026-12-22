@@ -385,7 +385,9 @@ $('#login-form').addEventListener('submit', async (e) => {
   if (!pass) { showFormError(form, errEl, T('请填写密码（必填）。'), '#login-pass'); return; }
   // Another account: letters still open belong to the one before, and are kept there first.
   const was = S.profile && S.profile.account.toLowerCase(), now = user.toLowerCase();
-  if (was && was !== now && was.split('@')[0] !== now && !(await closeLetters())) { errEl.textContent = T('有一封正在写的邮件没能保存，请先处理它的写信窗口'); return; }
+  const before = was ? await api('savedLogin').catch(() => ({})) : null;
+  const same = before && before.server === $('#login-server').value.trim() && (was === now || was.split('@')[0] === now);
+  if (was && !same && !(await closeLetters())) { errEl.textContent = T('有一封正在写的邮件没能保存，请先处理它的写信窗口'); return; }
   const btn = $('#login-submit');
   btn.disabled = true; btn.textContent = T('正在登录…'); clearFormError(form, errEl);
   try {
@@ -2207,13 +2209,17 @@ async function saveDraft(quiet, server) {
     const res = await api('saveDraft', { value, server: server === undefined ? !!letter.serverDraftId : server });
     letter.revision = res.revision;
     const time = new Date().toTimeString().slice(0, 5);
-    if (res.serverDraftId) { letter.serverDraftId = res.serverDraftId; await api('letterServerId', { token: LETTER, id: res.serverDraftId }).catch(() => {}); }
+    if (res.serverDraftId) { letter.serverDraftId = res.serverDraftId; await api('letterIds', { token: LETTER, local: letter.localId, server: res.serverDraftId }).catch(() => {}); }
     say(res.serverError ? T('已保存到本机 ') + time : (res.serverDraftId ? T('已保存到服务器草稿箱 ') : T('已保存 ')) + time);
     if (res.serverError) toast(res.serverError, { error: res.serverErrorCode !== 'DRAFT_ENCRYPTED_LOCAL' });
     else if (!quiet) toast(res.serverDraftId ? T('草稿已保存到服务器草稿箱') : T('草稿已保存到本机'));
     tellMain('letterSaved', { localId: letter.localId, server: !!res.serverDraftId });
     return res;
-  } catch (err) { C.dirty = true; say(T('草稿保存失败')); if (!quiet) fail(err); return null; } finally { C.saving = null; done(); }
+  } catch (err) {
+    // The sign-in ran out after this computer had kept the copy: count it, or every later save would look out of date.
+    if (letter.serverDraftId && ['SESSION_EXPIRED', 'NOT_AUTHENTICATED'].includes(err.code)) letter.revision = (letter.revision || 0) + 1;
+    C.dirty = true; say(T('草稿保存失败')); if (!quiet) fail(err); return null;
+  } finally { C.saving = null; done(); }
 }
 bindClearInvalid($('#composer'));
 async function sendMail() {

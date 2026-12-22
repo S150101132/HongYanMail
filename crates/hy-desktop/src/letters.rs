@@ -11,6 +11,8 @@ struct Letter {
     server_id: String,
     job: Value,
     taken: bool,
+    /// 要它存好就关；页面还没起来时听不到，随信一起告诉它。
+    closing: bool,
 }
 
 /// 开着的写信窗口：编号从 1 起，不重复用。
@@ -29,7 +31,7 @@ impl Letters {
             return (token, false);
         }
         self.last += 1;
-        self.open.insert(self.last, Letter { local_id, server_id, job: job.clone(), taken: false });
+        self.open.insert(self.last, Letter { local_id, server_id, job: job.clone(), taken: false, closing: false });
         (self.last, true)
     }
 
@@ -44,6 +46,8 @@ impl Letters {
         let letter = self.open.get_mut(&token)?;
         let mut job = letter.job.clone();
         job["again"] = json!(std::mem::replace(&mut letter.taken, true));
+        job["close"] = json!(std::mem::take(&mut letter.closing));
+        job["draft"]["localId"] = json!(letter.local_id);
         job["draft"]["serverDraftId"] = json!(letter.server_id);
         Some(job)
     }
@@ -52,9 +56,18 @@ impl Letters {
         self.open.get(&token).is_some_and(|l| l.taken)
     }
 
-    pub fn set_server_id(&mut self, token: u64, id: &str) {
+    /// 信的编号变了：存回服务器后，或页面重载后从服务器那份接着写。
+    pub fn set_ids(&mut self, token: u64, local: &str, server: &str) {
         if let Some(letter) = self.open.get_mut(&token) {
-            id.clone_into(&mut letter.server_id);
+            local.clone_into(&mut letter.local_id);
+            server.clone_into(&mut letter.server_id);
+        }
+    }
+
+    /// `closing`：要这个窗口存好就关；不关了是 false。
+    pub fn set_closing(&mut self, token: u64, closing: bool) {
+        if let Some(letter) = self.open.get_mut(&token) {
+            letter.closing = closing;
         }
     }
 
@@ -91,7 +104,7 @@ mod tests {
         assert_eq!(l.open(&json!({"draft": {"localId": "b", "serverDraftId": "s1"}})), (2, true));
         // 同一封服务器草稿每次打开都有新的本机编号：按服务器编号认。
         assert_eq!(l.open(&json!({"draft": {"localId": "c", "serverDraftId": "s1"}})), (2, false));
-        l.set_server_id(2, "s2");
+        l.set_ids(2, "b", "s2");
         assert_eq!((l.find("s1"), l.find("s2"), l.find("")), (None, Some(2), None));
         l.close(1);
         assert_eq!(l.open(&a), (3, true));
@@ -103,9 +116,13 @@ mod tests {
         let (token, _) = l.open(&json!({"draft": {"localId": "a"}, "then": {"method": "x"}}));
         assert!(!l.taken(token));
         assert_eq!(l.take(token).map(|j| j["again"].clone()), Some(json!(false)));
-        l.set_server_id(token, "s");
+        l.set_ids(token, "a2", "s");
+        l.set_closing(token, true);
         let again = l.take(token).unwrap_or_default();
         assert_eq!((&again["again"], &again["draft"]["serverDraftId"]), (&json!(true), &json!("s")));
+        assert_eq!((&again["close"], &again["draft"]["localId"]), (&json!(true), &json!("a2")));
+        assert_eq!((l.find("a"), l.find("a2")), (None, Some(token)));
+        assert_eq!(l.take(token).map(|j| j["close"].clone()), Some(json!(false)));
         assert!(l.take(99).is_none());
     }
 }

@@ -197,11 +197,11 @@ async function streamIntoComposer(method, params) {
     text = (await streamCall(method, params, (d) => { text += d; if (C.closing) return; live.textContent = text; if (text.trim()) { live.dataset.text = '1'; C.dirty = true; } })).text;
   } finally {
     aiBusy('');
-    if (live.isConnected && !C.closing) {
+    if (live.isConnected) {
       if (text.trim()) { live.insertAdjacentHTML('beforebegin', textHtml(text)); C.dirty = true; }
       else live.insertAdjacentHTML('beforebegin', '<p><br></p>');
       live.remove();
-      if (!isTyping(document.activeElement)) ed.focus();  // Not while the user is in the subject or the recipients.
+      if (!C.closing && !isTyping(document.activeElement)) ed.focus();  // Not while the user is in the subject or the recipients.
     }
   }
 }

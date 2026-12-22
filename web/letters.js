@@ -84,12 +84,17 @@ async function enterLetter() {
   let draft = job.draft;
   if (job.again) draft = await lastSaved(draft);  // The page was loaded again after a crash: go on from what was saved.
   openComposer(draft, job.title);
-  C.dirty = !!job.dirty;
+  C.dirty = !!job.dirty; entered = true;
+  if (job.close) { closeLetter(true); return; }  // Quitting, or another account, was asked for while this page was loading.
   if (job.then && !job.again) writeInto(job.then);
 }
 async function lastSaved(draft) {
   try { return await api('restoreDraft', { local_id: draft.localId }); } catch (e) { /* never saved here, or kept on the server */ }
-  if (draft.serverDraftId) try { return await api('editServerDraft', { mid: draft.serverDraftId }); } catch (e) { /* the first version, then */ }
+  if (draft.serverDraftId) try {
+    const again = await api('editServerDraft', { mid: draft.serverDraftId });
+    await api('letterIds', { token: LETTER, local: again.localId, server: again.serverDraftId || draft.serverDraftId });  // It has a new id here.
+    return again;
+  } catch (e) { /* the first version, then */ }
   return draft;
 }
 // The AI draft a letter was opened for. An encrypted original is sent along only when the user agrees, this once.
@@ -105,9 +110,10 @@ async function writeInto({ method, params }) {
 function letterTitle() { if (LETTER) document.title = ($('#cmp-subject').value.trim() || T('（无主题）')) + ' · ' + $('#cmp-title').textContent; }
 // ✕, Escape, Ctrl+W, and quitting (all: true): kept as a draft first. A send on its way is waited for; one that
 // still asks something is dropped, the letter stays a draft.
+let entered = false;  // The letter is on the screen (or was, and went out).
 async function closeLetter(all) {
-  if (C.closing) return;
-  if (C.posting && !all) { toast(T('正在发送这封邮件，请稍等'), { error: true }); return; }
+  if (C.closing || !entered) return;  // Still loading: the shell gives the wish along with the letter, or the user asks again.
+  if (C.posting && !all) { api('keepLetter').catch(() => {}); toast(T('正在发送这封邮件，请稍等'), { error: true }); return; }
   C.closing = true; clearInterval(C.timer);
   while (C.posting) await C.posting;
   if (!C.draft) { api('closeWindow'); return; }  // Sent meanwhile.
@@ -124,7 +130,7 @@ async function closeLetter(all) {
 }
 async function unsavedLetter() {  // Quitting stops here too: the window stays until the user decides.
   api('keepLetter').catch(() => {});
-  if (!$('#prompt').classList.contains('hidden')) return;
+  if (!$('#prompt').classList.contains('hidden')) { toast(T('草稿没有保存成功'), { error: true }); return; }
   if (await confirmDialog(T('草稿没有保存成功'), T('现在关闭，没有保存的内容会丢失。可以留在这里再试一次，或者先把内容复制出来。'), T('不保存，直接关闭'), true)) api('closeWindow');
 }
 async function discardLetter() {

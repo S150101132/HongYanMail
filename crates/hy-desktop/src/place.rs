@@ -54,9 +54,9 @@ impl Screen {
     }
 }
 
-/// 窗口在哪个屏幕上：看标题栏的中间，再看两头。
+/// 窗口在哪个屏幕上：看标题栏的中间，再看两头（最大化时外框会超出屏幕，放大 300% 时超出二十几个像素）。
 fn screen_of<'a>(p: &Place, screens: &'a [Screen]) -> Option<&'a Screen> {
-    [p.w / 2, 60, p.w - 60].iter().find_map(|dx| screens.iter().find(|s| s.holds(p.x + dx, p.y.saturating_add(12))))
+    [p.w / 2, 60, p.w - 60].iter().find_map(|dx| screens.iter().find(|s| s.holds(p.x + dx, p.y.saturating_add(30))))
 }
 
 /// 新开的写信窗口放哪里。`main`：主窗口在哪个屏幕；`others`：已经开着的写信窗口的左上角，不叠在它们正上面。

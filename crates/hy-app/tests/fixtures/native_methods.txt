@@ -39,5 +39,5 @@ discardLetter
 frontLetter
 keepLetter
 letterJob
-letterServerId
+letterIds
 openLetter

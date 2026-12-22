@@ -480,7 +480,7 @@ fn main() -> wry::Result<()> {
         let mut settle = |after: After, readers: &[Reader], settling: &mut Option<(After, u64)>| {
             settles += 1;
             for r in readers.iter().filter(|r| r.letter.is_some()) {
-                r.tell("letterClose", &json!({"all": true}));
+                r.ask_close();
             }
             *settling = Some((after, settles));
             let (proxy, turn) = (shared.proxy.clone(), settles);
@@ -615,7 +615,8 @@ fn main() -> wry::Result<()> {
                 // 读信窗口：关的是它自己；查找在它自己的页面里。
                 natives::Window::Close => close(&mut readers, &mut places, target, |r| r.key == win),
                 natives::Window::KeepLetter => {
-                    if let Some(r) = readers.iter().find(|r| r.key == win) {
+                    if let Some(r) = readers.iter_mut().find(|r| r.key == win) {
+                        r.asked = None;
                         r.front();
                     }
                     if let Some((After::Tell, _)) = settling.take() {
@@ -633,6 +634,7 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 natives::Window::Unread(_) => {} // 未读数归主窗口。
+                natives::Window::Quit => settle(After::Quit, &readers, &mut settling),
                 natives::Window::MailTo(address) => to_page("mailto", json!(address)),
                 natives::Window::Notify(name, value) if name == "openSettings" => {
                     front();
@@ -640,6 +642,9 @@ fn main() -> wry::Result<()> {
                 }
                 natives::Window::OpenLetter(token) => {
                     open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
+                    if settling.is_some() {
+                        letters::letters().set_closing(token, true); // 正在退出：一开就存好关掉。
+                    }
                 }
                 other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
@@ -678,13 +683,23 @@ fn main() -> wry::Result<()> {
                 }
                 natives::Window::OpenLetter(token) => {
                     open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
+                    if settling.is_some() {
+                        letters::letters().set_closing(token, true); // 正在退出：一开就存好关掉。
+                    }
                 }
                 other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } if window_id != window.id() => {
-                match readers.iter().find(|r| r.window.id() == window_id && r.letter.is_some()) {
+                match readers.iter_mut().find(|r| r.window.id() == window_id && r.letter.is_some()) {
+                    // 上次点 ✕ 很久了页面还没回应（卡死了）：再点一次就关。
+                    Some(r) if r.asked.is_some_and(|t| t.elapsed() > SETTLE_WAIT) => {
+                        close(&mut readers, &mut places, target, |r| r.window.id() == window_id);
+                    }
                     // 写信窗口：页面先存好草稿，再自己来关。页面还没起来时不关（信还在它手里），一直起不来才关。
-                    Some(r) if r.ready() => r.tell("letterClose", &json!({"all": false})),
+                    Some(r) if r.ready() => {
+                        r.asked.get_or_insert_with(Instant::now);
+                        r.tell("letterClose", &json!({"all": false}));
+                    }
                     Some(r) if r.since.elapsed() < STUCK => {}
                     _ => close(&mut readers, &mut places, target, |r| r.window.id() == window_id),
                 }
@@ -865,6 +880,8 @@ struct Reader {
     mid: String,
     letter: Option<letters::Ticket>,
     since: Instant,
+    /// 点过 ✕，页面还没回应。
+    asked: Option<Instant>,
     webview: wry::WebView,
     window: tao::window::Window,
 }
@@ -878,6 +895,15 @@ impl Reader {
     fn tell(&self, name: &str, value: &Value) {
         let script = format!("window.__hyEvent({},{})", json!(name), Value::String(value.to_string()));
         let _ = self.webview.evaluate_script(&script);
+    }
+
+    /// 要这封信存好就关；页面还没起来时，随信一起告诉它。
+    fn ask_close(&self) {
+        if let Some(t) = &self.letter {
+            let ready = self.ready(); // 先问完再锁登记，不能锁两次。
+            letters::letters().set_closing(t.0, !ready);
+        }
+        self.tell("letterClose", &json!({"all": true}));
     }
 
     /// 写信窗口的页面已经拿到它的信。
@@ -958,6 +984,7 @@ fn open_letter(
         mid: String::new(),
         letter: Some(ticket),
         since: Instant::now(),
+        asked: None,
         webview,
         window,
     });
@@ -1067,7 +1094,7 @@ fn main_window(
             *next += 1;
             let url = format!("{APP_URL}#reader={}", encode(&mid));
             let Ok(webview) = page(shared, *next, &url, &window) else { return };
-            readers.push(Reader { key: *next, mid, letter: None, since: Instant::now(), webview, window });
+            readers.push(Reader { key: *next, mid, letter: None, since: Instant::now(), asked: None, webview, window });
         }
         natives::Window::CloseReaders => readers.retain(|r| r.letter.is_some()),
         natives::Window::FrontLetter(token) => {
