@@ -1,0 +1,54 @@
+// 用演示模式打开真程序，逐页点一遍；页面有未处理的错误就失败。不联网、不碰真实数据。
+//   node scripts/demo-walk.mjs [hongyan.exe]      截图写到 target/demo-walk/
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const exe = resolve(process.argv[2] ?? join(root, 'target/debug/hongyan.exe'));
+const [data, shots, port] = [join(root, `target/demo-walk-${process.pid}`), join(root, 'target/demo-walk'), 9377];
+mkdirSync(data, { recursive: true }); mkdirSync(shots, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const app = spawn(exe, ['--demo'], { env: { ...process.env, HONGYAN_DATA_DIR: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
+const gone = new Promise((r) => app.on('exit', r));
+const errors = [];
+try {
+  let page;
+  for (let i = 0; i < 40 && !page; i++) {
+    await sleep(500);
+    page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => null);
+  }
+  if (!page) throw new Error('程序的页面没有打开（调试端口连不上）');
+  const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
+  const waiting = new Map(); let n = 0;
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) { waiting.get(m.id)(m.result); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  };
+  const cmd = (method, params = {}) => new Promise((r) => { waiting.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+  const step = async (name, js, wait = 900) => {
+    const out = await cmd('Runtime.evaluate', { expression: js, returnByValue: true });
+    if (out.exceptionDetails || out.result.value === 'missing') errors.push(`${name}：找不到要点的东西`);
+    await sleep(wait);
+    writeFileSync(join(shots, `${name}.png`), Buffer.from((await cmd('Page.captureScreenshot')).data, 'base64'));
+  };
+  const click = (sel) => `(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return 'missing'; e.click(); return 'ok'})()`;
+  await cmd('Runtime.enable'); await cmd('Page.enable');
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(1500);
+  // 快速连着切换：迟到的计时器不能碰已经移走的正文。
+  for (const i of [1, 2, 3, 4, 5, 6]) await step(`mail-${i}`, click(`#mail-list .row[data-id="demo${i}"]`), 300);
+  await sleep(3000);
+  for (const id of ['nav-scheduled', 'nav-tasks', 'nav-outbox', 'nav-drafts', 'nav-contacts']) await step(id, click(`#${id}`));
+  await step('settings', click('#btn-account'));
+  for (const tab of ['compose', 'security', 'account', 'ai', 'me', 'archive', 'tasks', 'general']) await step(`settings-${tab}`, click(`#settings [data-tab="${tab}"]`));
+  await step('compose', click('#btn-compose'), 1500);
+  ws.close();
+} catch (e) { errors.push(e.message); }
+if (app.exitCode === null) { try { execFileSync('taskkill', ['/PID', String(app.pid)]); } catch { /* 已经退出 */ } } // 相当于点 ✕
+if (await Promise.race([gone.then(() => false), sleep(25000).then(() => true)])) { app.kill(); errors.push('关窗后没有退出'); }
+await sleep(1500); rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+for (const e of new Set(errors)) console.error(' -', e);
+console.log(errors.length ? 'demo-walk: failed' : 'demo-walk: ok'); process.exit(errors.length ? 1 : 0);

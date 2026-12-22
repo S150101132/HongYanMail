@@ -1347,6 +1347,7 @@ function writeFrame(html, opts = {}) {
 // and give what is still too wide its own horizontal scroller right at the table instead
 // of one scrollbar at the very bottom of a long mail. Redone when the pane resizes.
 function fitWideTables(doc) {
+  if (!doc.defaultView) return;  // 换了邮件：迟到的计时器量的是已经移走的正文。
   const body = doc.body, cs = doc.defaultView.getComputedStyle(body);
   const avail = body.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
   doc.querySelectorAll('table').forEach((t) => {
@@ -1375,6 +1376,7 @@ $('#r-frame').addEventListener('load', () => {
   // so body never resizes while its content still grows (fallback fonts for Arabic/CJK
   // load late). So watch body's children too.
   const fit = () => {
+    if (!doc.defaultView) return;
     const body = doc.body, range = doc.createRange(); range.selectNodeContents(body);
     const kids = [...body.children].map((k) => k.getBoundingClientRect().bottom);
     const pad = parseFloat(doc.defaultView.getComputedStyle(body).paddingBottom) || 0;

@@ -258,13 +258,18 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
 
 fn main() -> wry::Result<()> {
     let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
-    let data = hy_app::data_root(&beside);
+    let mut data = hy_app::data_root(&beside);
+    // 演示：合成数据、不联网；数据目录用一个单独的子文件夹，每次从头开始，退出时删掉。
+    let demo = std::env::args_os().skip(1).any(|a| a == "--demo");
+    if demo {
+        data.push("demo");
+    }
     let program = std::env::current_exe().unwrap_or_default();
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     // 资源管理器里双击的 .eml：登录收信后在读信窗口里只读打开。
     let mut waiting: Vec<PathBuf> = args.iter().filter_map(|a| single::eml_path(a)).take(1).collect();
     com::app_id();
-    let trial = std::env::var_os("HONGYAN_DATA_DIR").is_some();
+    let trial = demo || std::env::var_os("HONGYAN_DATA_DIR").is_some();
     let owner = match single::start(&data, trial, waiting.first().map(PathBuf::as_path)) {
         single::Start::Owner(owner) => owner,
         single::Start::HandedOver => return Ok(()),
@@ -279,7 +284,11 @@ fn main() -> wry::Result<()> {
             return Ok(());
         }
     };
-    let app = match App::new(&data, Arc::new(hy_vault::Dpapi), hy_app::online::coremail()) {
+    if demo {
+        let _ = std::fs::remove_dir_all(&data); // 上次没删掉的；没有别的演示在用（上面已经是主人）。
+    }
+    let connect = if demo { hy_app::demo::connector() } else { hy_app::online::coremail() };
+    let app = match App::new(&data, Arc::new(hy_vault::Dpapi), connect) {
         Ok(app) => Arc::new(app),
         Err(_) => {
             let folder = data.display();
@@ -293,11 +302,18 @@ fn main() -> wry::Result<()> {
             return Ok(());
         }
     };
-    let autostart = startup::Autostart::new(&program);
-    autostart.refresh();
-    app.set_autostart(Box::new(autostart));
+    if !demo {
+        let autostart = startup::Autostart::new(&program);
+        autostart.refresh();
+        app.set_autostart(Box::new(autostart));
+    }
     #[cfg(windows)]
     app.start_language(Lang::from_langid(com::ui_langid()));
+    if demo {
+        app.go_offline();
+        // 页面打开时已经登录。
+        let _ = app.login(hy_app::demo::SERVER, hy_app::demo::ACCOUNT, "demo", false);
+    }
     let web = web_dir(&beside);
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -396,7 +412,9 @@ fn main() -> wry::Result<()> {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(3));
             loop {
-                app.refresh_daily();
+                if !demo {
+                    app.refresh_daily();
+                }
                 if proxy.send_event(UserEvent::Title).is_err() {
                     break;
                 }
@@ -597,7 +615,7 @@ fn main() -> wry::Result<()> {
                     if interval.swap(seconds, Ordering::SeqCst) == 0 {
                         keep_polling(shared.app.clone(), interval.clone(), pushed.clone(), loop_serial.clone());
                     }
-                    if !pushed.load(Ordering::SeqCst) {
+                    if !demo && !pushed.load(Ordering::SeqCst) {
                         push.start();
                     }
                     ask_poll(&loop_serial);
@@ -608,8 +626,8 @@ fn main() -> wry::Result<()> {
                 readers.retain(|r| r.window.id() != window_id);
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                // 没登录时后台没有事做，直接退出。
-                let choice = shared.app.account().is_ok().then(|| shared.app.prefs()["closeAction"].clone());
+                // 没登录或演示时后台没有事做，直接退出。
+                let choice = (!demo && shared.app.account().is_ok()).then(|| shared.app.prefs()["closeAction"].clone());
                 match choice.as_ref().map(|c| c.as_str().unwrap_or_default()) {
                     None | Some("quit") => *control_flow = ControlFlow::Exit,
                     Some("") => to_page("askClose", json!({"tray": tray_shown(&tray)})),
@@ -628,6 +646,10 @@ fn main() -> wry::Result<()> {
                     let _ = finished.recv_timeout(EXIT_WAIT);
                 }
                 shared.app.leave();
+                if demo {
+                    let _ = shared.app.logout(false); // 放开缓存文件才删得掉；WebView2 占着的下次启动再删。
+                    let _ = std::fs::remove_dir_all(&shared.app.data_dir);
+                }
             }
             _ => {}
         }

@@ -13,6 +13,7 @@ mod autosave;
 pub mod certificates;
 mod compose;
 mod daily;
+pub mod demo;
 mod facts;
 mod lang;
 mod mcp;
@@ -86,6 +87,8 @@ pub struct App {
     ai: Mutex<ai::AiState>,
     /// 读改写 ai.bin 时一次一个。
     ai_lock: Mutex<()>,
+    /// 网络检查用的探测。
+    probe: Mutex<Arc<dyn hy_protocol::netcheck::Probe>>,
     /// cancelAi：停下正在流式输出的回答。
     ai_cancel: std::sync::atomic::AtomicBool,
     /// 改资料时一次一个。
@@ -208,6 +211,7 @@ impl App {
             tasks: Mutex::new(None),
             ai: Mutex::new(ai::AiState::new(Arc::new(hy_llm::UreqHttp::new(std::time::Duration::from_secs(60))))),
             ai_lock: Mutex::new(()),
+            probe: Mutex::new(Arc::new(hy_protocol::netcheck::SystemProbe::default())),
             ai_cancel: std::sync::atomic::AtomicBool::new(false),
             notes_lock: Mutex::new(()),
             events: Mutex::new(None),
@@ -252,7 +256,8 @@ impl App {
             "savedLogin" => self.saved_login(),
             "networkCheck" => {
                 let server = self.saved_login()["server"].as_str().unwrap_or(DEFAULT_SERVER).to_owned();
-                hy_protocol::netcheck::check(&server, &hy_protocol::netcheck::SystemProbe::default())
+                let probe = guard(&self.probe).clone();
+                hy_protocol::netcheck::check(&server, probe.as_ref())
             }
             "login" => self.login(
                 &a.str_or("server", "")?,
@@ -306,6 +311,12 @@ impl App {
         if let Some(events) = guard(&self.events).as_ref() {
             events(name, value);
         }
+    }
+
+    /// 演示：AI 服务和网络检查都不碰网络。
+    pub fn go_offline(&self) {
+        self.set_ai_http(Arc::new(demo::NoNetwork));
+        *guard(&self.probe) = Arc::new(demo::NoNetwork);
     }
 
     /// 换掉调用 AI 服务的 HTTP（测试用假的）。

@@ -74,6 +74,7 @@ allowed = [
     "crates/hy-app/src/ai.rs", # 测试连接的提示词
     "crates/hy-app/src/ask.rs", # 给模型的对话记录、写进任务的进展
     "crates/hy-app/src/assist.rs", # 给模型的材料
+    "crates/hy-app/src/demo.rs", # 演示邮箱里的邮件内容
     "crates/hy-app/src/facts.rs", # 识别用的写法
     "crates/hy-app/src/mcp.rs", # 给外部 AI 工具
     "crates/hy-app/src/notes.rs", # 资料里的文字

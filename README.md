@@ -12,6 +12,8 @@ pwsh -File scripts/check.ps1   # 一键：fmt、clippy、测试、架构检查�
 cargo test                 # 全部测试
 cargo clippy --all-targets # lint（工作区统一规则，警告即失败）
 cargo xtask check          # 架构约束：crate 分层与依赖方向
+cargo run -p hy-desktop -- --demo   # 演示：合成邮箱，不联网
+node scripts/demo-walk.mjs         # 用演示模式把真程序逐页点一遍
 ```
 
 工具链：Rust stable（x86_64-pc-windows-gnu）+ WinLibs MinGW（`dlltool`、`gcc`）。
