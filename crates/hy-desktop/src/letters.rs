@@ -11,7 +11,7 @@ struct Letter {
     server_id: String,
     job: Value,
     taken: bool,
-    /// 要它存好就关；页面还没起来时听不到，随信一起告诉它。
+    /// 要它存好就关（见 `ask_close`）。
     closing: bool,
 }
 
@@ -64,11 +64,16 @@ impl Letters {
         }
     }
 
-    /// `closing`：要这个窗口存好就关；不关了是 false。
-    pub fn set_closing(&mut self, token: u64, closing: bool) {
+    /// 要这个窗口存好就关。页面这时可能没起来或正在重载，听不到，所以总是记着，它来取信时一起给。
+    pub fn ask_close(&mut self, token: u64) {
         if let Some(letter) = self.open.get_mut(&token) {
-            letter.closing = closing;
+            letter.closing = true;
         }
+    }
+
+    /// 不关了：记着的都作罢。
+    pub fn keep(&mut self) {
+        self.open.values_mut().for_each(|l| l.closing = false);
     }
 
     pub fn close(&mut self, token: u64) {
@@ -117,11 +122,14 @@ mod tests {
         assert!(!l.taken(token));
         assert_eq!(l.take(token).map(|j| j["again"].clone()), Some(json!(false)));
         l.set_ids(token, "a2", "s");
-        l.set_closing(token, true);
+        l.ask_close(token);
         let again = l.take(token).unwrap_or_default();
         assert_eq!((&again["again"], &again["draft"]["serverDraftId"]), (&json!(true), &json!("s")));
         assert_eq!((&again["close"], &again["draft"]["localId"]), (&json!(true), &json!("a2")));
         assert_eq!((l.find("a"), l.find("a2")), (None, Some(token)));
+        assert_eq!(l.take(token).map(|j| j["close"].clone()), Some(json!(false)));
+        l.ask_close(token);
+        l.keep();
         assert_eq!(l.take(token).map(|j| j["close"].clone()), Some(json!(false)));
         assert!(l.take(99).is_none());
     }

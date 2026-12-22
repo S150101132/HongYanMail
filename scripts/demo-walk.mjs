@@ -164,10 +164,15 @@ try {
   // 换服务器也是换账号：先关写信窗口。
   await main.js(`openLocalDraft(${JSON.stringify(idE)})`); const sv = await letter('换服务器前');
   await main.js(`$('#login-server').value='https://other.example.invalid/'; $('#login-user').value=S.profile.account; $('#login-pass').value='x';
-    window.keep=api; window.asked=[]; api=(m,...x)=>{ asked.push(m); return m==='login'?Promise.reject({message:'x'}):keep(m,...x) }; $('#login-form').requestSubmit(); 1`);
+    window.keep=api; window.asked=[]; api=(m,...x)=>{ asked.push(m); if(m==='login') window.sentTo=x[0].server; if(m==='closeLetters') showLogin('x'); return m==='login'?Promise.reject({message:'x'}):keep(m,...x) }; $('#login-form').requestSubmit(); 1`);
   await closed('换服务器登录前', sv);
   await until('换服务器时关完窗口再登录', () => main.js(`asked.includes('login') && asked.indexOf('closeLetters') < asked.indexOf('login')`));
-  await main.js(`api=keep; 1`);
+  await check('登录信息发给了别的服务器', `sentTo === 'https://other.example.invalid/'`);
+  await main.js(`api=keep; $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); 1`);
+  // 信已经取走、还没显示出来时要关：等显示出来就存好关掉。
+  await main.js(`openLocalDraft(${JSON.stringify(idE)})`); const slow = await letter('载入中关窗');
+  await slow.js(`entered=false; type('载入时的'); closeLetter(true).then(()=>{ entered=true; if (closeAsked) closeLetter(closeAsked.all); }); 1`);
+  await closed('载入中关窗', slow);
   await main.js(`openLocalDraft(${JSON.stringify(idE)})`); const h2 = await letter('再开草稿');
   // 页面崩溃：从最后一次保存接着写。
   await h2.js(`saveDraft(true)`); h2.cmd('Page.crash'); await sleep(3500); h2.close();

@@ -500,7 +500,10 @@ fn main() -> wry::Result<()> {
                 if settling.as_ref().is_some_and(|(_, t)| *t == turn) {
                     match settling.take() {
                         Some((After::Quit, _)) => *control_flow = ControlFlow::Exit,
-                        _ => to_page("lettersClosed", json!(false)),
+                        _ => {
+                            letters::letters().keep();
+                            to_page("lettersClosed", json!(false));
+                        }
                     }
                 }
             }
@@ -619,6 +622,7 @@ fn main() -> wry::Result<()> {
                         r.asked = None;
                         r.front();
                     }
+                    letters::letters().keep();
                     if let Some((After::Tell, _)) = settling.take() {
                         to_page("lettersClosed", json!(false));
                     }
@@ -641,10 +645,10 @@ fn main() -> wry::Result<()> {
                     to_page("openSettings", serde_json::from_str(&value).unwrap_or_default());
                 }
                 natives::Window::OpenLetter(token) => {
-                    open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                     if settling.is_some() {
-                        letters::letters().set_closing(token, true); // 正在退出：一开就存好关掉。
+                        letters::letters().ask_close(token); // 正在退出：一开就存好关掉。
                     }
+                    open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                 }
                 other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
@@ -682,10 +686,10 @@ fn main() -> wry::Result<()> {
                     ask_poll(&loop_serial);
                 }
                 natives::Window::OpenLetter(token) => {
-                    open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                     if settling.is_some() {
-                        letters::letters().set_closing(token, true); // 正在退出：一开就存好关掉。
+                        letters::letters().ask_close(token); // 正在退出：一开就存好关掉。
                     }
+                    open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                 }
                 other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
@@ -900,8 +904,7 @@ impl Reader {
     /// 要这封信存好就关；页面还没起来时，随信一起告诉它。
     fn ask_close(&self) {
         if let Some(t) = &self.letter {
-            let ready = self.ready(); // 先问完再锁登记，不能锁两次。
-            letters::letters().set_closing(t.0, !ready);
+            letters::letters().ask_close(t.0);
         }
         self.tell("letterClose", &json!({"all": true}));
     }

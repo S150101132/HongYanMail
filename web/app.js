@@ -380,18 +380,19 @@ bindClearInvalid($('#login-form'), $('#login-error'));
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = $('#login-form'), errEl = $('#login-error');
-  const user = $('#login-user').value.trim(), pass = $('#login-pass').value;
+  const user = $('#login-user').value.trim(), pass = $('#login-pass').value, server = $('#login-server').value.trim();
   if (!user) { showFormError(form, errEl, T('请填写邮箱账号（必填）。'), '#login-user'); return; }
   if (!pass) { showFormError(form, errEl, T('请填写密码（必填）。'), '#login-pass'); return; }
   // Another account: letters still open belong to the one before, and are kept there first.
   const was = S.profile && S.profile.account.toLowerCase(), now = user.toLowerCase();
   const before = was ? await api('savedLogin').catch(() => ({})) : null;
-  const same = before && before.server === $('#login-server').value.trim() && (was === now || was.split('@')[0] === now);
+  const same = before && before.server === server && (was === now || was.split('@')[0] === now);
   if (was && !same && !(await closeLetters())) { errEl.textContent = T('有一封正在写的邮件没能保存，请先处理它的写信窗口'); return; }
+  $('#login-server').value = server;  // Closing them can bring this page up anew, with the earlier server filled in.
   const btn = $('#login-submit');
   btn.disabled = true; btn.textContent = T('正在登录…'); clearFormError(form, errEl);
   try {
-    const profile = await signIn('login', { server: $('#login-server').value, username: user,
+    const profile = await signIn('login', { server, username: user,
       password: pass, remember: $('#login-remember').checked });
     $('#login-pass').value = '';
     await enterApp(profile);

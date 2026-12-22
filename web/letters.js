@@ -85,7 +85,7 @@ async function enterLetter() {
   if (job.again) draft = await lastSaved(draft);  // The page was loaded again after a crash: go on from what was saved.
   openComposer(draft, job.title);
   C.dirty = !!job.dirty; entered = true;
-  if (job.close) { closeLetter(true); return; }  // Quitting, or another account, was asked for while this page was loading.
+  if (job.close || closeAsked) { closeLetter(!!job.close || closeAsked.all); return; }  // Quitting, or another account, was asked for while this page was loading.
   if (job.then && !job.again) writeInto(job.then);
 }
 async function lastSaved(draft) {
@@ -110,9 +110,10 @@ async function writeInto({ method, params }) {
 function letterTitle() { if (LETTER) document.title = ($('#cmp-subject').value.trim() || T('（无主题）')) + ' · ' + $('#cmp-title').textContent; }
 // ✕, Escape, Ctrl+W, and quitting (all: true): kept as a draft first. A send on its way is waited for; one that
 // still asks something is dropped, the letter stays a draft.
-let entered = false;  // The letter is on the screen (or was, and went out).
+let entered = false, closeAsked = null;  // The letter is on the screen (or was, and went out); closing asked for before that.
 async function closeLetter(all) {
-  if (C.closing || !entered) return;  // Still loading: the shell gives the wish along with the letter, or the user asks again.
+  if (!entered) { closeAsked = { all: all || !!(closeAsked && closeAsked.all) }; return; }  // Still loading: enterLetter does it.
+  if (C.closing) return;
   if (C.posting && !all) { api('keepLetter').catch(() => {}); toast(T('正在发送这封邮件，请稍等'), { error: true }); return; }
   C.closing = true; clearInterval(C.timer);
   while (C.posting) await C.posting;
