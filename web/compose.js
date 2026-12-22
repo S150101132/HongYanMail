@@ -34,7 +34,7 @@ async function undoSend(localId) {
   try {
     const draft = await api('cancelSend', { local_id: localId });
     dropHold(localId);
-    if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
+    if (!(await keepOpenLetter())) return;
     openComposer(draft);
     toast(T('已撤销发送，邮件已回到写信窗口'));
   } catch (err) { fail(err); }
@@ -50,10 +50,10 @@ function sendOutcome(res, meta = {}) {
     const f = folderById(S.folderId);
     if (!S.local && !S.search && f && (f.role === 'sent' || ((res.serverDraft || res.scheduledAt) && f.role === 'drafts'))) loadList(true);
   } else if (res.state === 'Queued') {
-    toast(T('网络不可用：邮件已放入发件箱，恢复连接后自动发送。'), { ms: 7000, action: { label: T('查看发件箱'), run: () => $('#nav-outbox').click() } });
+    toast(T('网络不可用：邮件已放入「待发送」，恢复连接后自动发送。'), { ms: 7000, action: { label: T('查看待发送'), run: () => showPending() } });
   } else if (res.state === 'Unknown') {
     toast(T('发送结果不确定：请先在“已发送”中核对，本应用不会自动重发。草稿已保留。'), { error: true, ms: 9000,
-      action: { label: T('查看发件箱'), run: () => $('#nav-outbox').click() } });
+      action: { label: T('查看待发送'), run: () => showPending() } });
   } else if (res.state === 'Cancelled') {
     return;
   } else {
@@ -85,48 +85,25 @@ on('afterSend', showAfter);
 async function refreshOutbox() {
   if (READER_MID) return;
   try { S.outbox = await api('outbox'); } catch (e) { return; }
-  const n = S.outbox.queued.length + S.outbox.review.length;
-  $('#outbox-count').textContent = n || '';
+  renderFolders();
   if (S.outbox.abandoned.length) {
     const n2 = S.outbox.abandoned.length;
-    toast(T`上次退出时有 ${n2} 封邮件还在撤销等待中，没有发出，已保留在本机草稿。`, { ms: 10000, action: { label: T('查看草稿'), run: () => $('#nav-drafts').click() } });
+    toast(T`上次退出时有 ${n2} 封邮件还在撤销等待中，没有发出，已保留在本机草稿。`, { ms: 10000, action: { label: T('查看草稿'), run: showDrafts } });
   }
-  if (S.local === 'outbox') renderOutbox();
+  if (S.local === 'scheduled' && S.total != null) renderList();
 }
-function renderOutbox() {
-  const o = S.outbox || { queued: [], review: [] };
-  const list = $('#mail-list');
-  const rows = o.queued.map((q) => `<div class="row" data-id="q:${esc(q.localId)}">
-      <span class="avatar xs" style="background:#2563eb"><i data-icon="clock"></i></span>
-      <div class="main"><div class="line1"><span class="who">${esc(q.subject || T('（无主题）'))}</span><span class="when">${esc(q.queuedAt)}</span></div>
-      <div class="prev">${T('等待联网后自动发送 · 点击编辑，右键更多')}</div></div></div>`).concat(o.review.map((r) => `<div class="row" data-id="r:${esc(r.id)}">
-      <span class="avatar xs" style="background:#b54708"><i data-icon="alert"></i></span>
-      <div class="main"><div class="line1"><span class="who">${esc(r.subject || T('（无主题）'))}</span><span class="when">${esc(r.at)}</span></div>
-      <div class="prev">${T('发送结果待确认：可能已经发出。请先到“已发送”核对，本应用不会自动重发')}</div></div></div>`));
-  list.innerHTML = rows.length ? rows.join('') + (o.queued.length ? `<div class="list-foot"><button class="btn ghost" id="outbox-retry">${T('立即重试发送')}</button></div>` : '')
-    : `<div class="list-foot">${T('发件箱是空的')}</div>`;
-  $('#list-sub').textContent = o.queued.length ? T`${o.queued.length} 封等待联网发送` : o.review.length ? T`${o.review.length} 封待核对` : T('离线时发送的邮件会在这里等待');
-  const retry = $('#outbox-retry'); if (retry) retry.onclick = flushOutboxNow;
-  renderIcons(list);
-}
-$('#nav-outbox').onclick = async () => {
-  S.local = 'outbox'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
-  renderFolders();
-  $('#list-title').textContent = T('发件箱'); $('#list-sub').textContent = '';
-  renderOutbox(); refreshOutbox();
-};
 async function flushOutboxNow() {
   try {
     const res = await api('flushOutbox');
-    if (!res.results.length) toast(T('发件箱里没有等待发送的邮件'));
+    if (!res.results.length) toast(T('没有等待联网发送的邮件'));
     else outboxFlushed(res);
   } catch (err) { fail(err); }
 }
 function outboxFlushed(v) {
   const sent = v.results.filter((r) => r.state === 'Accepted').length;
   const still = v.results.some((r) => r.state === 'Queued');
-  if (sent) toast(T`发件箱：${sent} 封邮件已发出`);
-  if (still && !sent) toast(T('网络仍不可用，发件箱中的邮件稍后自动重试'));
+  if (sent) toast(T`联网后已发出 ${sent} 封邮件`);
+  if (still && !sent) toast(T('网络仍不可用，等待联网的邮件稍后自动重试'));
   v.results.filter((r) => !['Accepted', 'Queued'].includes(r.state)).forEach((r) => sendOutcome(r));
   if (!READER_MID) v.results.forEach((r) => showAfter(r.after));
   refreshOutbox(); refreshDraftCount();
@@ -136,7 +113,7 @@ async function outboxOpen(id) {
   const kind = id.slice(0, 2), key = id.slice(2);
   if (kind === 'q:') {
     await api('outboxRemove', { local_id: key }).catch(() => {});
-    toast(T('已移出发件箱：修改后重新发送即可')); refreshOutbox();
+    toast(T('已取消自动发送：修改后重新发送即可')); refreshOutbox();
     openLocalDraft(key);
   } else {
     const r = (S.outbox.review || []).find((x) => x.id === key);
@@ -149,7 +126,7 @@ function outboxMenu(e, id) {
   showMenu(e.clientX, e.clientY, kind === 'q:' ? [
     { label: T('立即重试发送'), icon: 'send', run: flushOutboxNow },
     { label: T('编辑'), icon: 'pen', run: () => outboxOpen(id) },
-    { label: T('移出发件箱（保留为本机草稿）'), icon: 'draft', run: async () => { S.outbox = await api('outboxRemove', { local_id: key }).catch(fail) || S.outbox; refreshOutbox(); } },
+    { label: T('不再自动发送（保留为草稿）'), icon: 'draft', run: async () => { S.outbox = await api('outboxRemove', { local_id: key }).catch(fail) || S.outbox; refreshOutbox(); } },
   ] : [
     { label: T('查看“已发送”'), icon: 'sent', run: sent },
     { label: T('打开草稿'), icon: 'pen', run: () => outboxOpen(id) },
@@ -162,7 +139,7 @@ function inDraftsFolder() { const f = folderById(S.folderId); return !S.local &&
 async function editServerDraft(mid) {
   try {
     const draft = await api('editServerDraft', { mid });
-    if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
+    if (!(await keepOpenLetter())) return;
     openComposer(draft);
   } catch (err) { fail(err); }
 }

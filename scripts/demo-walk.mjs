@@ -41,10 +41,29 @@ try {
   // 快速连着切换：迟到的计时器不能碰已经移走的正文。
   for (const i of [1, 2, 3, 4, 5, 6]) await step(`mail-${i}`, click(`#mail-list .row[data-id="demo${i}"]`), 300);
   await sleep(3000);
-  for (const id of ['nav-scheduled', 'nav-tasks', 'nav-outbox', 'nav-drafts', 'nav-contacts']) await step(id, click(`#${id}`));
+  for (const id of ['nav-scheduled', 'nav-tasks', 'nav-contacts']) await step(id, click(`#${id}`));
   await step('settings', click('#btn-account'));
   for (const tab of ['compose', 'security', 'account', 'ai', 'me', 'archive', 'tasks', 'general']) await step(`settings-${tab}`, click(`#settings [data-tab="${tab}"]`));
   await step('compose', click('#btn-compose'), 1500);
+  // 1080p 屏幕放大到 150% 时只有这么宽：写信、问鸿雁时列表和正文都要看得见，写了一半的话不能丢。
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, deviceScaleFactor: 1, mobile: false });
+  const check = async (name, js) => { const out = await cmd('Runtime.evaluate', { expression: js, returnByValue: true }); if (out.result.value !== true) errors.push(`${name}：${out.exceptionDetails?.exception?.description ?? out.result.value}`); };
+  const clear = (sel) => `(()=>{const r=document.querySelector('${sel}').getBoundingClientRect(); return r.width > 200 && [0.1,0.5,0.9].every((x)=>{const e=document.elementFromPoint(r.left+r.width*x, r.top+r.height/2); return e && !!e.closest('${sel}')})})()`;
+  await step('beside-close', `(()=>{document.querySelector('#settings [data-close]').click(); document.querySelector('#cmp-close').click(); document.querySelector('#folder-list .folder').click()})()`, 1500);
+  await step('beside-open', click('#mail-list .row[data-id="demo1"]'), 1200);
+  await step('beside-reply', click('#reader-body [data-act="reply"]'), 1500);
+  await step('beside-type', `document.querySelector('#cmp-editor').focus(); document.execCommand('insertText', false, '写到一半的话')`, 300);
+  await step('beside-other', click('#mail-list .row[data-id="demo3"]'), 1200);
+  await check('写信时列表被挡住', clear('.list-pane')); await check('写信时正文被挡住', clear('#reader'));
+  await check('换一封看以后，写了一半的话丢了', `document.querySelector('#cmp-editor').innerText.includes('写到一半的话')`);
+  await step('beside-save', click('#cmp-save'));
+  await step('drafts', `document.querySelectorAll('#folder-list .folder')[1].click()`, 1500);
+  await check('本机草稿没有出现在草稿箱里', `!!document.querySelector('#mail-list .row[data-local="draft"]')`);
+  await step('beside-fold', click('#cmp-min')); await check('收起后正文被挡住', clear('#reader'));
+  await step('beside-unfold', click('#composer .cmp-head'));
+  await check('展开后，写了一半的话丢了', `document.querySelector('#cmp-editor').innerText.includes('写到一半的话') && document.activeElement.id === 'cmp-editor'`);
+  await step('beside-ask', click('#btn-ask'));
+  await check('问鸿雁时列表被挡住', clear('.list-pane')); await check('问鸿雁时正文被挡住', clear('#reader'));
   ws.close();
 } catch (e) { errors.push(e.message); }
 if (app.exitCode === null) { try { execFileSync('taskkill', ['/PID', String(app.pid)]); } catch { /* 已经退出 */ } } // 相当于点 ✕

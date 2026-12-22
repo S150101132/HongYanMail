@@ -418,6 +418,17 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .composer { position: fixed; right: 24px; bottom: 0; width: min(760px, calc(100vw - 48px)); height: min(640px, calc(100vh - 40px));
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px 12px 0 0; box-shadow: var(--shadow);
   display: flex; flex-direction: column; z-index: 20; }
+.composer.dock { right: 0; top: 0; width: var(--letter-col); height: auto; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+.composer.dock .cmp-head { border-radius: 0; cursor: default; }
+.composer.min { width: 340px; height: auto; }
+.composer.min .cmp-head { cursor: pointer; border-bottom: 0; }
+.composer.min > :not(.cmp-head), .composer.min :is(.enc-toggle, #cmp-enc-hint, #cmp-min) { display: none; }
+.composer:not(.min) #cmp-mini { display: none; }
+#cmp-mini { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cmp-title { flex: none; }
+#cmp-status, #cmp-enc-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app:has(~ .composer.min:not(.hidden)) .reader-scroll { padding-bottom: 76px; }  /* The bar never hides the end of a mail. */
+@media (min-width: 1200px) { .app.chatting ~ .composer.min { right: calc(var(--chat-col) + 16px); } }
 .composer.max { inset: 24px 40px; width: auto; height: auto; border-radius: 12px; }
 .cmp-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 16px; background: var(--panel-2); border-bottom: 1px solid var(--line); border-radius: 12px 12px 0 0; cursor: move; user-select: none; }
 .cmp-head button { cursor: pointer; }
@@ -425,6 +436,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 body.moving, body.moving * { cursor: move !important; user-select: none; }
 .cmp-fields { padding: 2px 16px; }
 .enc-toggle { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; font-size: var(--fs-sm); }
+.enc-toggle { flex: none; white-space: nowrap; }
 .enc-toggle i[data-icon] { width: 14px; height: 14px; }
 .enc-toggle.on { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); font-weight: 600; }
 .row-gap { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -555,7 +567,7 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 .reader-toolbar .tb span { white-space: nowrap; }
 @container (max-width: 860px) { .reader-toolbar .tb.sent-only span, .reader-toolbar .tb.sched-only span { display: none; } }
 @container (max-width: 800px) { html:not(.tb-lean) .reader-toolbar .tb span { display: none; } }  /* 完整 toolbar: icons only rather than a second row. */
-@container (max-width: 1100px) { .app.chatting .reader-toolbar .tb span { display: none; } }  /* One row beside the conversation. */
+@container (max-width: 1100px) { .app:is(.chatting, .composing) .reader-toolbar .tb span { display: none; } }  /* One row beside the conversation. */
 @container (max-width: 640px) { .reader-toolbar .tb span { display: none; } .reader-toolbar { padding: 8px 8px; } .reader-toolbar .tb { padding: 0 7px; } .reader-toolbar .tb-sep { margin: 0 3px; } .reader-scroll { padding: 18px 18px 32px; } }
 .sched-chip button { border: 0; background: transparent; cursor: pointer; color: var(--muted); width: 20px; height: 20px; border-radius: 50%; }
 .sched-chip button:hover { background: rgba(0,0,0,.08); }
@@ -765,7 +777,7 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 /* Pop-out reader window (index.html#reader=…): the reading pane only */
 .reader-only .app { grid-template-columns: minmax(0, 1fr); }
 .reader-only .sidebar, .reader-only .list-pane, .reader-only .contacts-view, .reader-only .main-only { display: none !important; }
-.reader-only .composer { inset: 10px; width: auto; height: auto; border-radius: 12px; }
+.reader-only .composer:not(.min) { inset: 10px; width: auto; height: auto; border-radius: 12px; }
 .reader-only .composer .cmp-head { border-radius: 12px 12px 0 0; }
 .reader-only #cmp-max { display: none; }
 
@@ -927,6 +939,7 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cmp-ai-panel > .ai-error, .cmp-ai-panel > .muted, .cmp-ai-panel > .row-gap, .cmp-ai-panel > .ai-wait { margin: 6px 14px; }
 .cmp-ai-text { white-space: pre-wrap; padding: 8px 14px; line-height: 1.7; }
 .cmp-ai-panel > .ai-reply-row { margin: 6px 14px; }
+#cmp-ai-panel > #ai-note { display: block; width: calc(100% - 28px); margin: 6px 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; resize: vertical; }
 .cmp-ai-panel > .cmp-ai-text { max-height: 200px; overflow-y: auto; }  /* 修改意见 and 替换 stay in view. */
 .cmp-ai-panel > .ai-reply-row input { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: var(--panel); outline: none; }
 .cmp-ai-panel > .ai-reply-row input:focus { border-color: var(--accent); }
@@ -937,24 +950,41 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .precheck-quote { background: var(--accent-soft); border-radius: 4px; padding: 0 4px; }
 
 /* 问邮箱 (ai.js): a conversation in the right column; answers are cards, questions bubbles.
-   While it is open the mail list folds away and the sidebar shows icons only, so the reader
-   (where sources open) and the conversation sit side by side; closing brings the list back. */
-.app.chatting { --chat-col: clamp(380px, 42vw, 640px); grid-template-columns: 64px 0 minmax(0, 1fr) var(--chat-col); }
-.app.chatting.side-hidden { grid-template-columns: 0 0 minmax(0, 1fr) var(--chat-col); }
-.app.chatting .list-pane { display: none; }
-.app.chatting .reader-pane { grid-column: 3; }
-.app.chatting .tasks-view { grid-template-columns: minmax(280px, 40%) minmax(0, 1fr); }  /* 任务 keeps room for the detail. */
-.chat-only, .app.chatting .list-only { display: none; }
-.app.chatting .chat-only { display: block; }
-.app.chatting .sidebar .brand-name, .app.chatting .sidebar .fname, .app.chatting .sidebar .count, .app.chatting .side-section, .app.chatting .account-text, .app.chatting .compose-btn span, .app.chatting .account-btn > i, .app.chatting #split-side { display: none; }
-.app.chatting .compose-row { margin: 0 auto 12px; }
-.app.chatting .compose-btn { padding: 0; width: 44px; flex: none; border-radius: 10px; }
-.app.chatting .folder, .app.chatting .folder.sub { justify-content: center; padding: 0; }
-.app.chatting .folder.box .chev { display: none; }
-.app.chatting .side-head { justify-content: center; padding: 2px 0 14px; }
-.app.chatting .side-head .logo, .app.chatting .side-head .spacer { display: none; }
-.app.chatting .side-toggle { margin: 0; }
-.app.chatting #folder-list .folder { padding: 0; }
+   It and a letter being written (dockComposer) share that column: list, reader and column side by
+   side. The sidebar shows icons only until there is room; in a narrow window the list folds away. */
+:root { --chat-col: clamp(380px, 34vw, 600px); --letter-col: clamp(480px, 38vw, 720px); }
+.app.chatting { --right-col: var(--chat-col); }
+.app.composing { --right-col: var(--letter-col); }
+.app:is(.chatting, .composing) { grid-template-columns: 64px 0 minmax(0, 1fr) var(--right-col); }
+.app.side-hidden:is(.chatting, .composing) { grid-template-columns: 0 0 minmax(0, 1fr) var(--right-col); }
+.app:is(.chatting, .composing) .reader-pane { grid-column: 3; }
+.app:is(.chatting, .composing) .tasks-view { grid-template-columns: minmax(280px, 40%) minmax(0, 1fr); }  /* 任务 keeps room for the detail. */
+.app:is(.chatting, .composing) #split-list, .chat-only { display: none; }
+.app:is(.chatting, .composing) .tasks-view .seg button { padding: 3px 4px; white-space: nowrap; font-size: var(--fs-xs); }
+.list-pane { container: list / inline-size; }
+@container list (max-width: 340px) { #list-sub { display: none; } .list-title-row { column-gap: 4px; } }  /* One row of buttons beside the title. */
+@media (max-width: 1199px) {  /* No room for four columns: the list folds away beside the conversation (a letter floats instead). */
+  .app.chatting .list-pane, .app.chatting .list-only { display: none; }
+  .app.chatting .chat-only { display: block; }
+}
+@media (min-width: 1200px) {
+  .app:is(.chatting, .composing) { grid-template-columns: 64px clamp(240px, 22vw, var(--list-w, 400px)) minmax(0, 1fr) var(--right-col); }
+  .app.side-hidden:is(.chatting, .composing) { grid-template-columns: 0 clamp(240px, 22vw, var(--list-w, 400px)) minmax(0, 1fr) var(--right-col); }
+}
+@media (min-width: 1640px) { .app:is(.chatting, .composing):not(.side-hidden) { grid-template-columns: var(--side-w, 232px) clamp(240px, 22vw, var(--list-w, 400px)) minmax(0, 1fr) var(--right-col); } }
+@media (max-width: 1639px) {
+  .app:is(.chatting, .composing) :is(.brand-name, .fname, .side-section, .account-text, .compose-btn span, .account-btn > i, #split-side) { display: none; }
+  .app:is(.chatting, .composing) .compose-row { margin: 0 auto 12px; }
+  .app:is(.chatting, .composing) .compose-btn { padding: 0; width: 44px; flex: none; border-radius: 10px; }
+  .app:is(.chatting, .composing) .sidebar .folder { justify-content: center; padding: 0; }
+  .app:is(.chatting, .composing) .folder.box .chev { display: none; }
+  .app:is(.chatting, .composing) .side-head { justify-content: center; padding: 2px 0 14px; }
+  .app:is(.chatting, .composing) .side-head :is(.logo, .spacer) { display: none; }
+  .app:is(.chatting, .composing) .side-toggle { margin: 0; }
+  .app:is(.chatting, .composing) .sidebar .folder { position: relative; }
+  .app:is(.chatting, .composing) .sidebar .folder .count { display: none; }
+  .app:is(.chatting, .composing) .sidebar .folder .count:not(:empty) { display: block; position: absolute; top: 7px; left: calc(50% + 6px); width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; overflow: hidden; }
+}
 .chat-pane { display: none; grid-column: 4; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--line); background: var(--panel); }
 .app.chatting .chat-pane { display: flex; }
 .chat-head { flex: none; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line-2); }
@@ -1392,6 +1422,7 @@ html:not(.tb-lean) .lean-only { display: none !important; }
 @starting-style { .search-panel, .find-bar { transform: translateY(calc(var(--lift) * -1)); } }
 /* The composer rises from the bottom edge it is docked to, and sinks back there. */
 .composer.hidden { transform: translateY(calc(var(--lift) * 4)); }
+.composer.dock.hidden { transform: translateX(calc(var(--lift) * 4)); }
 @starting-style { .composer { transform: translateY(calc(var(--lift) * 4)); } }
 /* Dragging the composer follows the pointer exactly: position is never transitioned (maximize is a view transition). */
 .person-pop.leaving { opacity: 0; transform: scale(var(--pop)); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in); }
@@ -1434,8 +1465,6 @@ html:not(.tb-lean) .lean-only { display: none !important; }
   .sidebar .folder { position: relative; }
   .sidebar .folder .count:not(:empty) { display: block; position: absolute; top: 7px; left: calc(50% + 6px); width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; overflow: hidden; }
 }
-.app.chatting .sidebar .folder { position: relative; }
-.app.chatting .sidebar .folder .count:not(:empty) { display: block; position: absolute; top: 7px; left: calc(50% + 6px); width: 7px; height: 7px; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; overflow: hidden; }
 /* A dialog's refusal (a name taken, a field missing) sits pinned above its buttons; the dialog stays open. */
 #prompt-error { margin: 0; padding: 8px 20px; min-height: 0; flex: none; background: var(--danger-bg); border-top: 1px solid var(--danger-line); color: var(--danger); font-size: var(--fs-sm); line-height: 1.45; }
 #prompt-error:empty { display: none; }
@@ -1710,7 +1739,6 @@ html.feat-hide-mail-threads #btn-threads { display: none !important; }
 html.feat-hide-mail-adv_search #btn-search-filters,
 html.feat-hide-mail-adv_search #search-panel { display: none !important; }
 html.feat-hide-mail-shared #shared-section { display: none !important; }
-html.feat-hide-mail-scheduled #nav-scheduled,
 html.feat-hide-mail-scheduled #cmp-schedule,
 html.feat-hide-mail-scheduled #cmp-send-more,
 html.feat-hide-mail-scheduled .sched-only { display: none !important; }

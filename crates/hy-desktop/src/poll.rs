@@ -93,8 +93,8 @@ pub fn sent_notice(results: &[Value]) -> Option<(String, String)> {
     let state = |r: &Value| r["state"].as_str().unwrap_or_default().to_owned();
     if results.iter().any(|r| !["Accepted", "Cancelled", "Queued"].contains(&state(r).as_str())) {
         let text = pick(
-            "有邮件发送失败或结果待确认，草稿已保留。打开鸿雁查看发件箱。",
-            "A message failed to send or its result is unknown. The draft is kept; open Hongyan and check the outbox.",
+            "有邮件发送失败或结果待确认，草稿已保留。打开鸿雁查看「待发送」。",
+            "A message failed to send or its result is unknown. The draft is kept; open Hongyan and check To send.",
         );
         return Some((pick("邮件未发出", "Message not sent").to_owned(), text.to_owned()));
     }

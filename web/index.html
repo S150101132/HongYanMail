@@ -39,13 +39,11 @@
       <button id="btn-compose" class="btn primary compose-btn" title="写邮件 (Ctrl+N)"><i data-icon="pen"></i><span>写邮件</span></button>    </div>
     <div id="side-scroll" class="side-scroll">
     <nav id="folder-list" class="folders" aria-label="文件夹"></nav>
-    <nav class="folders"><a id="nav-scheduled" class="folder" data-local="scheduled" title="服务器上等待发出的定时邮件"><i data-icon="clock"></i><span class="fname">定时发送</span><span id="scheduled-count" class="count"></span></a></nav>
+    <nav class="folders"><a id="nav-scheduled" class="folder hidden" data-local="scheduled" title="还没发出的邮件：定时发送的、没联网时发的、结果待确认的"><i data-icon="clock"></i><span class="fname">待发送</span><span id="scheduled-count" class="count"></span></a></nav>
     <div id="shared-section" class="hidden"><div class="side-section">共享邮箱</div><nav id="shared-list" class="folders" aria-label="共享邮箱"></nav></div>
     <div class="side-section">本机</div>
     <nav class="folders">
       <a id="nav-tasks" class="folder" data-local="tasks" title="任务中心：Saudi-NG 任务清单"><i data-icon="tasks"></i><span class="fname">任务</span><span id="tasks-count" class="count"></span></a>
-      <a id="nav-outbox" class="folder" data-local="outbox" title="网络不通时发送的邮件在这里等待，恢复连接后自动发出；发送结果待确认的邮件也在这里"><i data-icon="send"></i><span class="fname">发件箱</span><span id="outbox-count" class="count"></span></a>
-      <a id="nav-drafts" class="folder" data-local="drafts"><i data-icon="draft"></i><span class="fname">本机草稿</span><span id="draft-count" class="count"></span></a>
       <a id="nav-archive" class="folder hidden" data-local="archive" title="官方客户端移到这台电脑上的邮件（只读）"><i data-icon="archive"></i><span class="fname">本地存档</span><span id="archive-count" class="count"></span></a>
       <a id="nav-contacts" class="folder" data-local="contacts" title="公司通讯录和个人通讯录（只读）"><i data-icon="contacts"></i><span class="fname">通讯录</span></a>
     </nav>
@@ -238,12 +236,13 @@
 <!-- Composer -->
 <div id="composer" class="composer hidden" role="dialog" aria-label="写邮件">
   <div class="cmp-head">
-    <b id="cmp-title">写邮件</b>
+    <b id="cmp-title">写邮件</b><span id="cmp-mini"></span>
     <button id="cmp-encrypt" class="enc-toggle" title="点击切换加密"><i data-icon="lock"></i><span>加密</span></button>
     <button id="cmp-sign" class="enc-toggle" title="点击切换数字签名（使用个人证书）"><i data-icon="seal"></i><span>签名</span></button>
     <span id="cmp-enc-hint" class="muted small"></span>
     <span id="cmp-status" class="muted small"></span>
     <span class="spacer"></span>
+    <button class="icon-btn" id="cmp-min" title="收起到右下角（内容不变，点一下展开）"><i data-icon="minus"></i></button>
     <button class="icon-btn" id="cmp-max" title="最大化"><i data-icon="max"></i></button>
     <button class="icon-btn" id="cmp-close" title="关闭（自动保存草稿）"><i data-icon="close"></i></button>
   </div>

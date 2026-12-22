@@ -106,6 +106,7 @@ const MOTION = (() => {
     try {
       const t = running = document.startViewTransition(change);
       t.finished.finally(() => { if (running === t) { running = null; root.classList.remove('vt'); } });
+      t.ready.catch(() => {});  // Skipped by the next change: the layout is still applied, only its animation is not shown.
       return t.updateCallbackDone.catch(() => {});
     } catch { root.classList.remove('vt'); change(); return Promise.resolve(); }
   }

@@ -71,6 +71,7 @@ function renderAiPanel(m) {
   $$('[data-idea]', box).forEach((b) => (b.onclick = () => writeReply(m, state.ideas[+b.dataset.idea], b.dataset.way)));
   $$('.ai-steps [data-mid]', box).forEach((li) => (li.onclick = () => openSource(li.dataset.mid)));
   const note = $('#ai-reply-note', box);
+  if (note) { note.value = state.typed || ''; note.oninput = () => { state.typed = note.value; }; }
   if (note) note.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); writeReply(m, null); } };
 }
 
@@ -201,7 +202,7 @@ async function streamIntoComposer(method, params) {
       if (text.trim()) { live.insertAdjacentHTML('beforebegin', textHtml(text)); C.dirty = true; }
       else live.insertAdjacentHTML('beforebegin', '<p><br></p>');
       live.remove();
-      ed.focus();
+      if (writingNow()) ed.focus();
     }
   }
 }
@@ -246,8 +247,27 @@ function rangeHasMedia(range) {
 // and the quoted original) become the whole mail and replace them; with an empty body a
 // dialog asks for them. Replies and forwards bring the original as context. 修改意见 in
 // the panel goes on from the last version, as many rounds as wanted; the user sends.
+// Asked inside the letter, not in a dialog: other mail can be opened and copied from meanwhile. -> the points, '' when closed.
+function askPoints(source) {
+  return new Promise((done) => {
+    C.ai = { ask: done, source, label: T('AI 写信'), part: T('邮件要点') };
+    renderComposeAi(); $('#ai-note').focus();
+  });
+}
+function pointsForm(box, a) {
+  box.innerHTML = `<div class="ai-head"><i data-icon="spark"></i><b>${esc(a.label)}</b><span class="muted small">${esc(a.part)}</span><span class="spacer"></span>` +
+    `<button class="icon-btn sm" data-cai="close" title="${T('放弃')}"><i data-icon="close"></i></button></div>` +
+    `<textarea id="ai-note" rows="5" maxlength="8000" placeholder="${T('写下大概要说什么，可以分条、很口语，例如：&#10;1. 同意周四上线&#10;2. 测试报告明天发&#10;3. 有问题找我')}"></textarea>` +
+    `<p class="muted small">${T`AI 会整理成正式的邮件正文${a.source ? T('，并参考原邮件') : ''}；中文还是英文按收件人和原邮件判断，也可以在话里说明。也可以直接写在正文里再点这里。`}</p>` +
+    `<div class="row-gap"><button class="btn primary sm" data-cai="write">${T('写成邮件')}</button></div>`;
+  renderIcons(box);
+  const end = (value) => { C.ai = null; renderComposeAi(); a.ask(value); };
+  $('[data-cai="close"]', box).onclick = () => end('');
+  $('[data-cai="write"]', box).onclick = () => { const v = $('#ai-note').value.trim(); if (v) end(v); else { toast(T('请填写要写成邮件的要点（必填）。'), { error: true }); $('#ai-note').focus(); } };
+}
 async function writeFromNote() {
   if (C.ai && C.ai.loading) return;
+  if (C.ai && C.ai.ask) { $('#ai-note').focus(); return; }
   const tables = ownTables(bodyRange());
   if (tables.length) {
     // Tables first; a body that is only tables stops there.
@@ -256,16 +276,7 @@ async function writeFromNote() {
   const body = bodyRange(), media = rangeHasMedia(body), source = !!(C.draft.sourceMid || C.draft.replySourceId);
   let note = media ? '' : rangeText(body);
   if (!note) {
-    note = await promptDialog({ title: T('AI 写信'),
-      body: `<label class="field-label" for="ai-note">${T`邮件要点${reqMark()}`}</label>` +
-        `<textarea id="ai-note" rows="6" maxlength="8000" placeholder="${T('写下大概要说什么，可以分条、很口语，例如：&#10;1. 同意周四上线&#10;2. 测试报告明天发&#10;3. 有问题找我')}"></textarea>` +
-        `<p class="muted small">${T`AI 会整理成正式的邮件正文${source ? T('，并参考原邮件') : ''}；中文还是英文按收件人和原邮件判断，也可以在话里说明。也可以直接写在正文里再点这里。`}</p>`,
-      okText: T('写成邮件'), onOpen: () => $('#ai-note').focus(), collect: () => $('#ai-note').value.trim(),
-      submit: (v) => {
-        if (!v) throw { message: T('请填写要写成邮件的要点（必填）。'), field: '#ai-note' };
-        if (v.length > 8000) throw { message: T('文字太长（最多 8000 字）。'), field: '#ai-note' };
-        return v;
-      } });
+    note = await askPoints(source);
     if (!note) return;
   }
   if (note.length > 8000) { toast(T('文字太长（最多 8000 字）'), { error: true }); return; }
@@ -339,6 +350,7 @@ function renderComposeAi(onlyText) {
   const box = $('#cmp-ai-panel'), a = C.ai;
   box.classList.toggle('hidden', !a);
   if (!a) { box.innerHTML = ''; return; }
+  if (a.ask) { pointsForm(box, a); return; }
   if (onlyText && $('.cmp-ai-text', box)) { $('.cmp-ai-text', box).textContent = a.text; return; }
   const cancelled = a.error && a.error.code === 'AI_CANCELLED';
   box.innerHTML = `<div class="ai-head"><i data-icon="spark"></i><b>${esc(a.label)}</b><span class="muted small">${esc(a.part)}</span><span class="spacer"></span>` +
@@ -553,6 +565,7 @@ S.chat = { id: '', turns: [], attach: '' };  // turn: {question, allow, here, lo
 let chatWanted = null;  // Set at once; the column itself changes inside a view transition.
 function chatOpen() { return chatWanted ?? $('#app').classList.contains('chatting'); }
 function showAsk(question) {
+  if ($('#composer').classList.contains('dock')) foldComposer();  // Both use the right column: the letter folds to its bar.
   const shown = chatOpen() ? Promise.resolve() : MOTION.layout(() => $('#app').classList.add('chatting'));
   chatWanted = true;
   renderAsk();
@@ -560,7 +573,7 @@ function showAsk(question) {
   else shown.then(() => $('#ask-input').focus());
 }
 function hideAsk() { if (chatOpen()) { chatWanted = false; MOTION.layout(() => $('#app').classList.remove('chatting')); } }
-function toggleChat() { if (chatOpen()) hideAsk(); else showAsk(); }
+function toggleChat() { if (chatOpen() && !$('#composer').classList.contains('dock')) hideAsk(); else showAsk(); }
 function newChat() {
   if (S.chat.turns.some((t) => t.loading)) api('cancelAsk').catch(() => {});
   S.chat = { id: '', turns: [], attach: '' };
@@ -910,7 +923,7 @@ async function draftFromPlan(p) {
     if (err.code === 'AI_PLAN_EXPIRED') { p.state = 'off'; p.note = err.message; renderAsk(); }
     return;
   }
-  if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
+  if (!(await keepOpenLetter())) return;
   openComposer(draft);
   $('#cmp-title').textContent += T(' · 助理起草');
   p.state = 'drafted'; renderAsk();
@@ -1030,8 +1043,8 @@ $('#btn-ask').onclick = () => {  // The words go to the conversation; the list g
   if (q.trim()) { $('#search').value = ''; clearSearch(); }
   showAsk(q);
 };
-// The mail list is folded away while chatting: going to a folder or view brings it back.
-$('#app .sidebar').addEventListener('click', (e) => { if (chatOpen() && e.target.closest('a.folder')) hideAsk(); }, true);
+// In a narrow window the mail list is folded away while chatting: going to a folder or view brings it back.
+$('#app .sidebar').addEventListener('click', (e) => { if (chatOpen() && !WIDE.matches && e.target.closest('a.folder')) hideAsk(); }, true);
 $('#chat-here').onclick = () => { const here = chatHere(); if (here) { S.chat.attach = S.chat.attach === here.key ? '' : here.key; renderHere(); } };
 $('#ask-close').onclick = hideAsk;
 $('#chat-new').onclick = newChat;

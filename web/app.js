@@ -417,7 +417,7 @@ async function enterReader(mid) {
   [S.folders, S.shared] = await Promise.all([api('folders', { refresh: false }).catch(() => []), api('sharedMailboxes', { refresh: false }).catch(() => [])]);
   selectMessage(mid);
 }
-function popOut(id) { if (id && S.local !== 'drafts' && S.local !== 'outbox') api('openReader', { mid: id }).catch(fail); }
+function popOut(id) { if (id) api('openReader', { mid: id }).catch(fail); }
 // Changes made in a pop-out reach the main window's list (read state, star, deletion).
 function notifyMain(value) { if (READER_MID) api('notifyMain', { name: 'mailChanged', value }).catch(() => {}); }
 async function readerAct(act, m) {
@@ -522,7 +522,7 @@ for (const [key, sp] of Object.entries(SPLITS)) {
 
 const ROLE_ICON = { inbox: 'inbox', drafts: 'drafts', sent: 'sent', trash: 'trash', spam: 'spam', virus: 'virus' };
 // 设置 › 左侧栏显示: hidden folders (and their subfolders) stay out of the sidebar unless open.
-const LOCAL_NAV = [['scheduled', T('定时发送'), '#nav-scheduled'], ['outbox', T('发件箱'), '#nav-outbox'], ['drafts', T('本机草稿'), '#nav-drafts'],
+const LOCAL_NAV = [
   ['archive', T('本地存档'), '#nav-archive'], ['tasks', T('任务'), '#nav-tasks'],
   ['contacts', T('通讯录'), '#nav-contacts']];
 function folderShown(f) {
@@ -534,9 +534,10 @@ function folderShown(f) {
 function renderFolders() {
   const nav = $('#folder-list');
   for (const [key, , sel] of LOCAL_NAV) { const el = $(sel); if (el) el.classList.toggle('user-hidden', (S.prefs.hiddenFolders || []).includes('local:' + key) && S.local !== key); }
-  nav.innerHTML = S.folders.filter(folderShown).map((f) => `<a class="folder${f.id === S.folderId && (!S.local || S.local.startsWith('u-')) ? ' on' : ''}" data-id="${esc(f.id)}" title="${esc(f.name)}">
+  const drafts = localDrafts().length, count = (f) => f.role === 'drafts' ? drafts || '' : f.unread && f.role !== 'sent' && f.role !== 'trash' ? f.unread : '';
+  nav.innerHTML = S.folders.filter(folderShown).map((f) => `<a class="folder${f.id === S.folderId && (!S.local || S.local.startsWith('u-')) ? ' on' : ''}" data-id="${esc(f.id)}" title="${esc(f.name)}${f.role === 'drafts' && drafts ? T`：${drafts} 封只在这台电脑上` : ''}">
       <i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i><span class="fname">${esc(f.name)}</span>
-      <span class="count">${f.unread && f.role !== 'sent' && f.role !== 'trash' ? f.unread : ''}</span></a>`).join('');
+      <span class="count">${count(f)}</span></a>`).join('');
   renderIcons(nav);
   MOTION.bumpChanged('folder', $$('.folder', nav).map((a) => [a.dataset.id, $('.count', a)]));
   $$('.folder', nav).forEach((a) => {
@@ -549,9 +550,7 @@ function renderFolders() {
       if (many) batchMove(a.dataset.id, { ids: JSON.parse(many) }); else moveMessage(e.dataTransfer.getData('text/x-hongyan-mid'), a.dataset.id);
     };
   });
-  $('#nav-drafts').classList.toggle('on', S.local === 'drafts');
-  $('#nav-scheduled').classList.toggle('on', S.local === 'scheduled');
-  $('#nav-outbox').classList.toggle('on', S.local === 'outbox');
+  renderPending();
   $('#nav-contacts').classList.toggle('on', S.local === 'contacts');
   $('#app').classList.toggle('contacts-mode', S.local === 'contacts');
   SF.renderChips();
@@ -616,7 +615,7 @@ async function loadList(reset) {
     const cached = await api('cachedView', { folder_id: fid, limit: 50 }).catch(() => null);
     if (token !== S.listToken) return;
     if (cached && cached.rows.length) { S.rows = cached.rows; renderList(); }
-    else { $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(6); }
+    else { $('#mail-list').innerHTML = localRows() + '<div class="skeleton"></div>'.repeat(6); }
   }
   S.loading = true; S.moreFailed = false;
   if (!reset && $('#load-more')) $('#load-more').textContent = T('正在加载更多…');
@@ -638,7 +637,7 @@ async function loadList(reset) {
     const offline = err && (err.code === 'NETWORK_ERROR' || err.code === 'TLS_ERROR');
     if (S.rows.length && offline) showOffline(T('无法连接服务器，正在显示本机缓存。'));
     else if (S.rows.length) showListError(T`${err.message || T('收信失败')} 正在显示本机缓存。`);
-    else $('#mail-list').innerHTML = `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" onclick="loadList(true)">${T('重试')}</button></div>`;
+    else $('#mail-list').innerHTML = localRows() + `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" onclick="loadList(true)">${T('重试')}</button></div>`;
   } finally { if (token === S.listToken) S.loading = false; }
   // Still at the bottom (a short page, or the scroll ended while this page loaded): keep going.
   if (token === S.listToken) requestAnimationFrame(loadMoreIfNear);
@@ -832,8 +831,9 @@ function renderList() {
         (S.threadLoading.has(it.key) ? `<div class="kids-note">${T('正在查找往来邮件…')}</div>` : '') + '</div>';
     }
   }
-  if (!rows.length) {
-    html = `<div class="list-foot">${S.local === 'scheduled' ? T('没有等待发出的定时邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`;
+  const mine = localRows();
+  if (!rows.length && !mine) {
+    html = `<div class="list-foot">${S.local === 'scheduled' ? T('没有等待发出的邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`;
   } else if (S.more && !S.search) {
     // A button, not just a note: a page that failed or was skipped can always be asked for again.
     const shown = T`已显示 ${S.rows.length} 封` + (S.total != null ? T` / 共 ${S.total} 封` : '');
@@ -842,7 +842,7 @@ function renderList() {
     html += `<div class="list-foot">${S.search && S.searchMore ? `${T`已显示 ${rows.length} 封 ·`} <button class="btn ghost sm" id="search-more">${T('加载更多结果')}</button>` : S.search ? T`共 ${rows.length} 封` : T('已全部加载')}</div>`;
   }
   const top = list.scrollTop, snap = MOTION.snapshot(list);
-  list.innerHTML = html;
+  list.innerHTML = mine + html;
   list.scrollTop = top;
   renderIcons(list);
   MOTION.flip(snap);
@@ -860,12 +860,12 @@ function loadMoreIfNear() {
 $('#mail-list').addEventListener('scroll', loadMoreIfNear);
 $('#mail-list').addEventListener('click', (e) => {
   if (e.target.closest('#search-more')) { moreSearch(); return; }
+  if (e.target.closest('#outbox-retry')) { flushOutboxNow(); return; }
   if (e.target.closest('#list-more')) { S.moreFailed = false; loadList(false); return; }
   const twisty = e.target.closest('[data-twisty]');
   if (twisty) { toggleThread(twisty.dataset.twisty); return; }
   const row = e.target.closest('.row'); if (!row) return;
-  if (S.local === 'drafts') { openLocalDraft(row.dataset.id); return; }
-  if (S.local === 'outbox') { outboxOpen(row.dataset.id); return; }
+  if (row.dataset.local) { if (row.dataset.local === 'draft') openLocalDraft(row.dataset.id); else outboxOpen(row.dataset.id); return; }
   if (e.detail > 1) return;  // The second click of a double-click pops the message out instead.
   const child = !!row.dataset.child;
   if (e.ctrlKey || e.metaKey) { toggleItem(row.dataset.id, child); return; }
@@ -877,13 +877,13 @@ $('#mail-list').addEventListener('click', (e) => {
 $('#mail-list').addEventListener('dblclick', (e) => {
   if (e.target.closest('[data-twisty]')) return;
   const row = e.target.closest('.row');
-  if (!row || S.local === 'drafts' || S.local === 'outbox') return;
+  if (!row || row.dataset.local) return;
   const r = rowOf(row.dataset.id);
   if (r && r.flags && schedPending(r)) { editScheduled(r.id); return; }
   if (!S.local) (inDraftsFolder() ? editServerDraft(S.selected) : popOut(S.selected));
 });
 $('#mail-list').addEventListener('dragstart', (e) => {
-  const row = e.target.closest('.row'); if (!row || S.local) return;
+  const row = e.target.closest('.row'); if (!row || S.local || row.dataset.local) return;
   const own = row.dataset.child ? [row.dataset.id] : itemOf(row.dataset.id).ids;
   const ids = S.multi.size > 1 && own.every((id) => S.multi.has(id)) ? [...S.multi] : own;
   e.dataTransfer.setData('text/x-hongyan-mid', row.dataset.id); e.dataTransfer.effectAllowed = 'move';
@@ -892,8 +892,8 @@ $('#mail-list').addEventListener('dragstart', (e) => {
 $('#mail-list').addEventListener('contextmenu', (e) => {
   const row = e.target.closest('.row'); if (!row) return;
   e.preventDefault();
-  if (S.local === 'outbox') { outboxMenu(e, row.dataset.id); return; }
-  if (S.local === 'drafts') {
+  if (row.dataset.local === 'out') { outboxMenu(e, row.dataset.id); return; }
+  if (row.dataset.local === 'draft') {
     showMenu(e.clientX, e.clientY, [{ label: T('打开草稿'), icon: 'pen', run: () => openLocalDraft(row.dataset.id) },
       { label: T('删除草稿'), icon: 'trash', run: () => deleteLocalDraft(row.dataset.id) }]);
     return;
@@ -1270,7 +1270,7 @@ async function editScheduled(mid) {
     refreshScheduled();
     if (!S.local && !S.search) loadList(true);
     notifyMain({ kind: 'scheduled' });
-    if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true);
+    if (!(await keepOpenLetter())) return;
     openComposer(draft);
     toast(T('已取消原定时，请在修改后重新点击「定时发送」'));
   } catch (err) { fail(err); }
@@ -1711,20 +1711,33 @@ $('#find-close').onclick = closeFind;
 
 // ---------------------------------------------------------------- local drafts
 async function refreshDraftCount() {
-  try { S.drafts = await api('listDrafts'); $('#draft-count').textContent = S.drafts.length || ''; } catch (e) { /* local storage optional */ }
-}
-$('#nav-drafts').onclick = async () => {
-  S.local = 'drafts'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
+  if (READER_MID) return;
+  const before = JSON.stringify(S.drafts);
+  try { S.drafts = await api('listDrafts'); } catch (e) { return; /* local storage optional */ }
   renderFolders();
-  $('#list-title').textContent = T('本机草稿'); $('#list-sub').textContent = T('仅保存在这台电脑，已加密');
-  await refreshDraftCount();
-  const list = $('#mail-list');
-  list.innerHTML = S.drafts.length ? S.drafts.map((d) => `<div class="row" data-id="${esc(d.local_id)}">
-      <span class="avatar xs" style="background:#64748b"><i data-icon="draft"></i></span>
-      <div class="main"><div class="line1"><span class="who">${esc(d.subject || T('（无主题）'))}</span><span class="when">${esc(d.modified)}</span></div>
-      <div class="prev">${T('点击继续编辑 · 右键删除')}</div></div></div>`).join('') : `<div class="list-foot">${T('没有本机草稿')}</div>`;
-  renderIcons(list);
-};
+  if (inDraftsFolder() && !S.loading && JSON.stringify(S.drafts) !== before) renderList();
+}
+// A letter waiting in 待发送 keeps its local copy: it is shown there, not as a draft too.
+function localDrafts() {
+  const o = S.outbox || { queued: [], review: [] }, waiting = new Set([...o.queued, ...o.review].map((x) => x.localId));
+  return (S.drafts || []).filter((d) => !waiting.has(d.local_id) && !PENDING_DELETE.has(d.local_id));
+}
+function showDrafts() { const f = S.folders.find((x) => x.role === 'drafts'); if (f) selectFolder(f.id); }
+// Letters only this computer has stand first in the list they belong to: local drafts in 草稿箱,
+// mail sent while offline or with an unclear outcome in 待发送 (after them, the scheduled mail on the server).
+function localRows() {
+  const row = (kind, id, icon, color, subject, when, note) => `<div class="row" data-local="${kind}" data-id="${esc(id)}">
+      <span class="avatar xs" style="background:${color}">${iconHtml(icon)}</span>
+      <div class="main"><div class="line1"><span class="who">${esc(subject || T('（无主题）'))}</span><span class="when">${esc(when)}</span></div>
+      <div class="prev">${note}</div></div></div>`;
+  const group = (name, rows) => rows.length ? `<div class="group-head" data-flip="g:${name}">${name}</div>` + rows.join('') : '';
+  if (inDraftsFolder()) return group(T('只在这台电脑上'), localDrafts().map((d) => row('draft', d.local_id, 'draft', '#64748b', d.subject, d.modified, T('点击继续编辑 · 右键删除'))));
+  if (S.local !== 'scheduled' || !S.outbox) return '';
+  const { queued, review } = S.outbox;
+  return group(T('结果待确认'), review.map((r) => row('out', 'r:' + r.id, 'alert', '#b54708', r.subject, r.at, T('可能已经发出。请先到“已发送”核对，本应用不会自动重发'))))
+    + group(T('等待联网'), queued.map((q) => row('out', 'q:' + q.localId, 'clock', '#2563eb', q.subject, q.queuedAt, T('联网后自动发送 · 点击编辑，右键更多'))))
+    + (queued.length ? `<div class="list-foot"><button class="btn ghost" id="outbox-retry">${T('立即重试发送')}</button></div>` : '');
+}
 // ---------------------------------------------------------------- scheduled mail (server drafts with a send time)
 // The server keeps scheduleDelivery on mail it has sent; only mail still in 草稿箱 waits to go out.
 function schedPending(r) {
@@ -1749,20 +1762,29 @@ async function refreshScheduled() {
   try {
     const res = await api('scheduled');
     armScheduled(res.rows); scheduledGone(res.rows);
-    $('#scheduled-count').textContent = res.rows.length || '';
-    if (S.local === 'scheduled') { S.rows = res.rows; S.total = res.rows.length; S.more = false; renderList(); $('#list-sub').textContent = res.rows.length ? T`${res.rows.length} 封等待发出` : ''; }
-  } catch (e) { if (S.local === 'scheduled') $('#mail-list').innerHTML = `<div class="list-foot">${esc(e.message)}</div>`; }
+    S.scheduled = res.rows.length;
+    if (S.local === 'scheduled') { S.rows = res.rows; S.total = res.rows.length; S.more = false; renderList(); }
+    renderPending();
+  } catch (e) { if (S.local === 'scheduled') $('#mail-list').innerHTML = localRows() + `<div class="list-foot">${esc(e.message)}</div>`; }
 }
-$('#nav-scheduled').onclick = () => {
+// 待发送 stands in the sidebar only while something waits (or it is open).
+function renderPending() {
+  const o = S.outbox || { queued: [], review: [] }, n = (S.scheduled || 0) + o.queued.length + o.review.length, here = S.local === 'scheduled';
+  $('#nav-scheduled').classList.toggle('hidden', !n && !here); $('#nav-scheduled').classList.toggle('on', here);
+  $('#scheduled-count').textContent = n || '';
+  if (here) $('#list-sub').textContent = n ? T`${n} 封等待发出` : '';
+}
+function showPending() {
   S.local = 'scheduled'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
-  S.rows = []; renderFolders();
-  $('#list-title').textContent = T('定时发送'); $('#list-sub').textContent = T('正在读取服务器草稿箱…');
-  $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(3);
-  refreshScheduled();
-};
+  S.rows = []; S.total = null; renderFolders();
+  $('#list-title').textContent = T('待发送');
+  $('#mail-list').innerHTML = localRows() + '<div class="skeleton"></div>'.repeat(3);
+  refreshOutbox().then(refreshScheduled);
+}
+$('#nav-scheduled').onclick = showPending;
 async function openLocalDraft(id) {
   PENDING_DELETE.delete(id);  // Opened again during its 撤销 window: it stays.
-  if (C.draft && C.draft.localId === id && !$('#composer').classList.contains('hidden')) { $('#cmp-editor').focus(); return; }  // Already open: keep the live copy.
+  if (C.draft && C.draft.localId === id && !$('#composer').classList.contains('hidden')) { unfoldComposer(); return; }  // Already open: keep the live copy.
   try { const draft = await api('restoreDraft', { local_id: id }); await reopenDraft(() => openComposer(draft)); } catch (err) { fail(err); }
 }
 async function deleteLocalDraft(id) {
@@ -1770,16 +1792,15 @@ async function deleteLocalDraft(id) {
   if (row) MOTION.list($('#mail-list'), () => row.remove());
   const mine = pendingDelete(id);
   afterUndo(T('已删除草稿'), () => {
-    if (mine()) api('deleteDraft', { local_id: id }).then(() => { refreshDraftCount(); if (S.local === 'drafts') $('#nav-drafts').click(); }).catch(fail);
-  }, () => { PENDING_DELETE.delete(id); if (S.local === 'drafts') $('#nav-drafts').click(); });
+    if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(fail);
+  }, () => { PENDING_DELETE.delete(id); renderFolders(); if (inDraftsFolder()) renderList(); });
+  renderFolders();
 }
 
 // ---------------------------------------------------------------- composer
 const C = { draft: null, dirty: false, timer: null, fields: {} };
 async function startCompose(mode, mid, extra = {}, mids = null) {
-  if (C.draft && !$('#composer').classList.contains('hidden')) {
-    if (C.dirty) await saveDraft(true);
-  }
+  if (!(await keepOpenLetter())) return;
   try {
     const box = mode === 'new' && !mid && !mids ? currentBox() : null;
     const draft = await api('compose', box ? { mode, mid, mailbox: box.id } : mids ? { mode, mids } : { mode, mid });
@@ -1789,12 +1810,55 @@ async function startCompose(mode, mid, extra = {}, mids = null) {
   } catch (err) { fail(err); }
 }
 
+// Another letter is about to take the window: the open one is kept as a draft first, one click away. false: it could not be saved, nothing changes.
+async function keepOpenLetter() {
+  if (!C.draft || $('#composer').classList.contains('hidden') || !C.dirty) return true;
+  const { localId, serverDraftId } = C.draft;
+  if (!(await saveDraft(true))) { toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false; }
+  toast(T('正在写的那封已存为草稿'), { action: localId && !serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(localId) } : null });
+  return true;
+}
+
+// 边写边看: in a wide window the letter is a column beside the mail, so the list, search and other mail stay
+// usable (and copyable) while it is written; in a narrow one it floats. 收起 folds it to a bar; nothing in it changes.
+const WIDE = matchMedia('(min-width: 1200px)');  // style.css uses the same width.
+function dockComposer() {
+  const box = $('#composer'), app = $('#app');
+  const beside = () => WIDE.matches && !READER_MID && !box.classList.contains('hidden') && !box.classList.contains('min');
+  if (!box.classList.contains('hidden')) {
+    box.classList.toggle('dock', beside() && !box.classList.contains('max'));
+    if (box.classList.contains('dock')) placeComposer(null);
+  }
+  if (app.classList.contains('composing') !== beside()) MOTION.layout(() => app.classList.toggle('composing', beside()));
+}
+WIDE.addEventListener('change', dockComposer);
+function foldComposer() {
+  const box = $('#composer');
+  if (box.classList.contains('hidden') || box.classList.contains('min')) return;
+  if (box.contains(document.activeElement)) document.activeElement.blur();
+  hideSuggest(); placeComposer(null); box.classList.remove('max'); box.classList.add('min');
+  $('#cmp-mini').textContent = $('#cmp-subject').value.trim() || T('（无主题）');
+  C.inside = false; dockComposer();
+}
+function unfoldComposer() {
+  $('#composer').classList.remove('min'); C.inside = true; dockComposer();
+  const el = C.last && C.last.isConnected ? C.last : $('#cmp-editor');
+  el.focus({ preventScroll: true });
+  if (el === $('#cmp-editor') && C.caret && el.contains(C.caret.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(C.caret); }
+}
+// Where the user was in the letter, for coming back to it; and whether they are in it now (a finished AI draft must not pull them back).
+document.addEventListener('selectionchange', () => { const s = getSelection(); if (s.rangeCount && $('#cmp-editor').contains(s.anchorNode)) C.caret = s.getRangeAt(0).cloneRange(); });
+document.addEventListener('pointerdown', (e) => { C.inside = $('#composer').contains(e.target); }, true);
+$('#composer').addEventListener('focusin', (e) => { if (e.target.matches('input, textarea, [contenteditable="true"]')) C.last = e.target; });
+function writingNow() { return C.inside && document.activeElement !== $('#r-frame'); }
+
 function openComposer(draft) {
   draft.fromScheduledEncrypt = !!(draft.fromScheduled && draft.encrypt === false);
   C.draft = draft; C.dirty = false; C.encrypt = draft.encrypt === true ? true : draft.encrypt === false ? false : null;
   C.sign = draft.sign === true ? true : draft.sign === false ? false : null;
   const box = $('#composer');
-  box.classList.remove('hidden');
+  box.classList.remove('hidden', 'min'); C.last = C.caret = null; C.inside = true;
+  dockComposer();
   $('#cmp-title').textContent = { new: T('写邮件'), reply: T('回复'), reply_all: T('全部回复'), forward: T('转发'), forward_attach: T('作为附件转发') }[draft.title || draft.mode] || T('写邮件');
   $('#cmp-status').textContent = '';
   const ids = draft.fromChoices || S.profile.identities || [S.profile.account];
@@ -2253,7 +2317,7 @@ async function sendMail() {
 function closeComposer(sent) {
   clearInterval(C.timer);
   if ($('#composer').contains(document.activeElement)) document.activeElement.blur();
-  $('#composer').classList.add('hidden'); $('#composer').classList.remove('max'); placeComposer(null); hideSuggest();
+  $('#composer').classList.add('hidden'); $('#composer').classList.remove('max', 'min'); placeComposer(null); hideSuggest(); dockComposer();
   if (!sent && C.dirty) {
     const id = C.draft && C.draft.localId;
     saveDraft(true).then((res) => res && !res.serverError && toast(res.serverDraftId ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'),
@@ -2264,7 +2328,10 @@ function closeComposer(sent) {
 $('#cmp-send').onclick = sendMail;
 $('#cmp-save').onclick = () => saveDraft(false);
 $('#cmp-close').onclick = () => closeComposer(false);
-$('#cmp-max').onclick = () => MOTION.layout(() => { placeComposer(null); $('#composer').classList.toggle('max'); });
+$('#cmp-max').onclick = () => MOTION.layout(() => { placeComposer(null); $('#composer').classList.remove('min'); $('#composer').classList.toggle('max'); dockComposer(); });
+$('#cmp-min').onclick = foldComposer;
+let unfoldedAt = 0;  // The second click of a double click on the bar must not also maximize.
+$('#composer .cmp-head').addEventListener('click', (e) => { if ($('#composer').classList.contains('min') && !e.target.closest('#cmp-close, #cmp-min')) { unfoldedAt = performance.now(); unfoldComposer(); } });
 // Drag the title bar to move the floating composer; it stays fully on screen. Closing or maximizing resets it.
 function placeComposer(x, y) {
   const box = $('#composer');
@@ -2276,7 +2343,7 @@ function placeComposer(x, y) {
 }
 $('#composer .cmp-head').addEventListener('pointerdown', (e) => {
   const box = $('#composer'), head = e.currentTarget;
-  if (e.button !== 0 || e.target.closest('button, input, a') || box.classList.contains('max') || document.documentElement.classList.contains('reader-only')) return;
+  if (e.button !== 0 || e.target.closest('button, input, a') || ['max', 'min', 'dock'].some((c) => box.classList.contains(c)) || document.documentElement.classList.contains('reader-only')) return;
   e.preventDefault();
   const r = box.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
   head.setPointerCapture(e.pointerId); document.body.classList.add('moving');
@@ -2287,19 +2354,13 @@ $('#composer .cmp-head').addEventListener('pointerdown', (e) => {
   };
   head.addEventListener('pointermove', move); head.addEventListener('pointerup', up); head.addEventListener('pointercancel', up);
 });
-$('#composer .cmp-head').addEventListener('dblclick', (e) => { if (!e.target.closest('button') && !document.documentElement.classList.contains('reader-only')) $('#cmp-max').click(); });
+$('#composer .cmp-head').addEventListener('dblclick', (e) => { if (!e.target.closest('button') && !document.documentElement.classList.contains('reader-only') && performance.now() - unfoldedAt > 600) $('#cmp-max').click(); });
 addEventListener('resize', () => { const box = $('#composer'); if (box.style.left) placeComposer(parseFloat(box.style.left), parseFloat(box.style.top)); });
 // 丢弃: gone at once, no question. 撤销 brings the letter back exactly as it was on screen; its local
 // copy is deleted only when the toast has gone, and not at all if it was opened again meanwhile.
 const PENDING_DELETE = new Map();  // localId -> the token of the discard that may delete it
 function pendingDelete(id) { const token = {}; PENDING_DELETE.set(id, token); return () => PENDING_DELETE.get(id) === token && PENDING_DELETE.delete(id); }
-// Whatever is open and unsaved is saved before another letter takes the window; if that save fails, nothing is switched.
-async function reopenDraft(open) {
-  if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty && !(await saveDraft(true))) {
-    toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false;
-  }
-  open(); return true;
-}
+async function reopenDraft(open) { if (!(await keepOpenLetter())) return false; open(); return true; }
 $('#cmp-discard').onclick = () => {
   if (!C.draft) return;
   const snap = { ...collectDraft(), html: $('#cmp-editor').innerHTML, attachments: [...(C.draft.attachments || [])],
@@ -2556,7 +2617,7 @@ function handleKey(e) {
   if (isTyping(t) || e.ctrlKey || e.altKey || $('#app').classList.contains('hidden') || S.local === 'tasks') return;
   const m = S.message;
   // J/K walk the lines as shown: list rows, and the messages of expanded conversations.
-  const lines = $$('#mail-list .row').filter((el) => !el.classList.contains('open'));
+  const lines = $$('#mail-list .row:not([data-local])').filter((el) => !el.classList.contains('open'));
   let i = lines.findIndex((el) => el.dataset.id === S.selected);
   if (i < 0) i = lines.findIndex((el) => !el.dataset.child && itemOf(S.selected).ids.includes(el.dataset.id));
   const go = (el) => el && selectMessage(el.dataset.id, { child: !!el.dataset.child });

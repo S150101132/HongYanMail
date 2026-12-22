@@ -184,6 +184,7 @@ if (typeof document !== 'undefined') {
     add(T('命令'), 'settings', T('设置'), () => openSettings(), [T('选项'), T('偏好')]);
     for (const b of $$('#st-nav [data-tab]')) add(T('设置'), 'settings', T('设置：') + b.textContent.trim(), () => openSettings(b.dataset.tab), [b.textContent.trim()]);
     for (const f of S.folders) add(T('前往'), ROLE_ICON[f.role] || 'folder', folderTitle(f), () => selectFolder(f.id), [f.name, T('打开') + f.name]);
+    add(T('前往'), 'clock', T('待发送'), showPending, [T('发件箱'), T('定时发送')]);
     for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el) add(T('前往'), el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), [T('打开') + name, key]); }
     add(T('命令'), 'close', T('退出鸿雁'), () => quitApp(), [T('退出'), T('关闭程序')], 'Ctrl+Q');
     add(T('命令'), 'user', T('退出登录'), () => $('#btn-logout').click(), [T('注销'), T('切换账号')]);
@@ -195,7 +196,7 @@ if (typeof document !== 'undefined') {
         [T('高级搜索')]: 'mail.adv_search', [T('按会话分组（开 / 关）')]: 'mail.threads',
         [T('周报')]: 'weekly.plan', [T('新建任务')]: 'tasks.core',
         [T('设置：关于我')]: 'ai.about', [T('设置：本地存档')]: 'tools.archive', [T('设置：任务中心')]: 'tasks.core',
-        [T('本地存档')]: 'tools.archive', [T('通讯录')]: 'tools.contacts', [T('任务')]: 'tasks.core', [T('定时发送')]: 'mail.scheduled',
+        [T('本地存档')]: 'tools.archive', [T('通讯录')]: 'tools.contacts', [T('任务')]: 'tasks.core',
       };
       if (c.title in map) return HY_USAGE.isHidden(map[c.title]);
       if (c.group === T('外观')) return HY_USAGE.isHidden('tools.appearance');
