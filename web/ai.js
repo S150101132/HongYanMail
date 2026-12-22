@@ -202,14 +202,14 @@ async function streamIntoComposer(method, params) {
   aiBusy(T('AI 正在起草…'));
   let text = '';
   try {
-    text = (await streamCall(method, params, (d) => { text += d; live.textContent = text; if (C.draft === letter && text.trim()) { live.dataset.text = '1'; C.dirty = true; } })).text;
+    text = (await streamCall(method, params, (d) => { text += d; live.textContent = text; if (C.draft === letter && text.trim() && !live.dataset.text) { live.dataset.text = '1'; C.dirty = true; } })).text;
   } finally {
     if (C.draft === letter) aiBusy('');  // Another letter may have been opened meanwhile.
     if (live.isConnected) {
-      if (text.trim()) { live.insertAdjacentHTML('beforebegin', textHtml(text)); C.dirty = true; }
+      if (text.trim()) { live.insertAdjacentHTML('beforebegin', textHtml(text)); if (C.draft === letter) C.dirty = true; }
       else live.insertAdjacentHTML('beforebegin', '<p><br></p>');
       live.remove();
-      if (writingNow()) ed.focus();
+      if (C.draft === letter && writingNow()) ed.focus();
     }
   }
 }

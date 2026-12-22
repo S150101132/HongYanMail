@@ -1803,6 +1803,7 @@ $('#nav-scheduled').onclick = showPending;
 async function openLocalDraft(id) {
   PENDING_DELETE.delete(id);  // Opened again during its 撤销 window: it stays.
   if (C.draft && C.draft.localId === id && !$('#composer').classList.contains('hidden')) { unfoldComposer(); return; }  // Already open: keep the live copy.
+  if (!(await keepOpenLetter())) return;  // First: it may be this very draft, still being saved.
   try { const draft = await api('restoreDraft', { local_id: id }); await reopenDraft(() => openComposer(draft)); } catch (err) { fail(err); }
 }
 async function deleteLocalDraft(id) {
@@ -1832,13 +1833,19 @@ async function startCompose(mode, mid, extra = {}, mids = null) {
 function letterUnsaved() { if (!C.draft) return false; keepPoints(); return C.dirty || !!C.saving; }
 // Another letter is about to take the window: the open one is kept as a draft first, one click away. false: it could not be saved, nothing changes.
 async function keepOpenLetter() {
-  if (C.sending) { toast(T('正在发送这封邮件，请稍等'), { error: true }); return false; }
-  if (!letterUnsaved()) return true;
-  const { localId, serverDraftId } = C.draft;
-  while (letterUnsaved()) if (!(await saveDraft(true))) { toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false; }
-  toast(T('正在写的那封已存为草稿'), { action: localId && !serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(localId) } : null });
+  let kept = null;
+  for (;;) {  // Looked at afresh after every wait: a send may have begun, or another switch have saved it already.
+    if (C.sending) { toast(T('正在发送这封邮件，请稍等'), { error: true }); return false; }
+    if (C.saving) { await C.saving; continue; }
+    if (!letterUnsaved()) break;
+    kept = C.draft;
+    if (!(await saveDraft(true)) && C.draft === kept) { showLetter(); toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false; }
+  }
+  if (kept) toast(T('正在写的那封已存为草稿'), { action: !kept.serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(kept.localId) } : null });
   return true;
 }
+// A letter whose closing could not be saved comes back.
+function showLetter() { if ($('#composer').classList.contains('hidden')) { $('#composer').classList.remove('hidden'); dockComposer(); startAutosave(); } }
 // Files read or picked for a letter go into that letter only.
 function sameLetter(letter) { if (C.draft === letter) return true; toast(T('写信窗口换了一封，文件没有添加'), { error: true }); return false; }
 
@@ -2140,7 +2147,7 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
   e.preventDefault();
   const images = files.filter(isBodyImage), others = files.filter((f) => !isBodyImage(f));
   if (images.length) await insertImageFiles(images);
-  if (others.length) { addAttachments(await Promise.all(others.map(readFile))); toast(T('粘贴的文件已作为附件添加')); }
+  if (others.length) { { const letter = C.draft, read = await Promise.all(others.map(readFile)); if (sameLetter(letter)) addAttachments(read); } toast(T('粘贴的文件已作为附件添加')); }
 });
 $('#cmp-editor').addEventListener('keydown', (e) => { C.plainPaste = e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v'; });
 $('#cmp-editor').addEventListener('input', () => { C.dirty = true; });
@@ -2267,8 +2274,9 @@ $('#cmp-receipt').onchange = () => { C.dirty = true; };
 // One save at a time, each for the letter it began with: C.dirty is cleared as the copy is taken, so what is
 // typed meanwhile counts as unsaved, and the answer never lands on a letter opened since.
 async function saveDraft(quiet, server) {
-  while (C.saving) await C.saving;
   const letter = C.draft; if (!letter) return null;
+  while (C.saving) await C.saving;
+  if (C.draft !== letter) return null;
   let done; C.saving = new Promise((r) => { done = r; });
   const say = (text) => { if (C.draft === letter) $('#cmp-status').textContent = text; };
   PENDING_DELETE.delete(letter.localId);  // Saved again: a deletion still waiting out its 撤销 must not take it.
@@ -2289,7 +2297,7 @@ bindClearInvalid($('#composer'));
 async function sendMail() {
   if (C.sending || !C.draft) return;
   const letter = C.draft; C.sending = true;
-  try { while (C.saving) await C.saving; await sendLetter(letter); } finally { C.sending = false; }
+  try { while (C.saving) await C.saving; if (C.draft === letter) await sendLetter(letter); } finally { C.sending = false; }
 }
 async function sendLetter(letter) {
   clearFieldInvalid($('#composer'));
@@ -2353,19 +2361,23 @@ async function sendLetter(letter) {
   finally { btn.disabled = false; renderSchedule(); }
 }
 function closeComposer(sent) {
+  if (!sent && C.sending) { toast(T('正在发送这封邮件，请稍等'), { error: true }); return; }
   clearInterval(C.timer);
   if ($('#composer').contains(document.activeElement)) document.activeElement.blur();
   $('#composer').classList.add('hidden'); $('#composer').classList.remove('max', 'min', 'dock'); placeComposer(null); hideSuggest(); dockComposer();
-  if (!sent && letterUnsaved()) {
-    const letter = C.draft, id = letter.localId;
-    saveDraft(true).then((res) => {
-      if (res) { if (!res.serverError) toast(res.serverDraftId ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'), { action: id && !res.serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(id) } : null }); return; }
-      if (C.draft !== letter) return;
-      $('#composer').classList.remove('hidden'); dockComposer(); startAutosave();  // Not saved: the letter comes back.
-      toast(T('草稿保存失败，邮件还在写信窗口里'), { error: true });
-    });
-  }
-  if (sent) { C.draft = null; C.dirty = false; if (C.ai) { C.ai = null; renderComposeAi(); } }
+  const forget = () => { C.draft = null; C.dirty = false; if (C.ai) { C.ai = null; renderComposeAi(); } };  // What still arrives for it (AI, files) has nowhere to go.
+  if (sent || !letterUnsaved()) { forget(); return; }
+  const letter = C.draft;
+  (async () => {
+    let res = null;
+    while (C.draft === letter && (C.dirty || C.saving)) {
+      if (C.saving) { await C.saving; continue; }
+      res = await saveDraft(true);
+      if (!res && C.draft === letter) { showLetter(); toast(T('草稿保存失败，邮件还在写信窗口里'), { error: true }); return; }
+    }
+    if (C.draft === letter && $('#composer').classList.contains('hidden')) forget();
+    if (res && !res.serverError) toast(res.serverDraftId ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'), { action: !res.serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(letter.localId) } : null });
+  })();
 }
 $('#cmp-send').onclick = sendMail;
 $('#cmp-save').onclick = () => saveDraft(false);

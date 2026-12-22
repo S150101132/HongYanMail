@@ -86,6 +86,14 @@ try {
   await letters('AI 起草到一半换信，已写的没有留下，或写进了新的信', `await startCompose('new'); const id=C.draft.localId; api=(m,p)=>{ if(m==='slow'){ S.streams.get(p.req)('写了一半'); return wait(700).then(()=>({text:'写了一半，写完了'})) } return real(m,p)};
     const run=streamIntoComposer('slow',{}); await wait(100); await startCompose('new'); await run; const kept=await real('restoreDraft',{local_id:id});
     return kept.html.includes('写了一半') && !kept.html.includes('ai-draft') && !ed.innerText.includes('写了一半')`);
+  await letters('连点两次写邮件卡住，或没存下正在写的', `await startCompose('new'); type('戊'); const id=C.draft.localId; let n=0; api=async(m,...a)=>{ if(m==='saveDraft'){ n++; await wait(150) } return real(m,...a)};
+    const both=await Promise.race([Promise.all([startCompose('new'),startCompose('new')]),wait(4000)]); const kept=await real('restoreDraft',{local_id:id}); return !!both && n===1 && !C.saving && kept.html.includes('戊')`);
+  await letters('存着的时候点发送，信被换掉了', `type('己'); const mine=C.draft; api=async(m,...a)=>{ if(m==='saveDraft') await wait(200); if(m==='precheck'||m==='send'){ await wait(400); return Promise.reject({message:'x'}) } return real(m,...a)};
+    setChips('to',['demo@example.invalid']); $('#cmp-subject').value='x'; const other=startCompose('new'); await wait(50); const sent=sendMail(); const got=await other; const same=C.draft===mine; await sent; return got===null && same`);
+  await letters('关窗后马上重开同一封，拿到了旧内容', `type('庚'); const id=C.draft.localId; await saveDraft(true); type('辛'); api=async(m,...a)=>{ if(m==='saveDraft') await wait(300); return real(m,...a)};
+    closeComposer(false); await openLocalDraft(id); return ed.innerText.includes('辛') && C.draft.localId===id`);
+  await letters('关窗后 AI 的字还写进关掉的信', `await startCompose('new'); api=(m,p)=>m==='slow'?wait(300).then(()=>({text:'迟到'})):real(m,p); const run=streamIntoComposer('slow',{}); closeComposer(false); await run; return C.draft===null && !C.dirty`);
+  await letters('打开写信窗口失败', `return !!(await startCompose('new'))`);
   await letters('发送途中能换成另一封信', `C.sending=true; const mine=C.draft; const got=await startCompose('new'); C.sending=false; return got===null && C.draft===mine`);
   await letters('删掉正开着的草稿以后，信还开着', `type('丁'); await saveDraft(true); await deleteLocalDraft(C.draft.localId); await wait(100); return $('#composer').classList.contains('hidden') && C.draft===null`);
   // Ctrl+K 找得到具体的设置，点了就跳到那一项。

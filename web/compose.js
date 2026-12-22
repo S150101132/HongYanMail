@@ -139,6 +139,7 @@ function outboxMenu(e, id) {
 // ---------------------------------------------------------------- 服务器草稿箱
 function inDraftsFolder() { const f = folderById(S.folderId); return !S.local && !S.search && !!f && f.role === 'drafts' && !f.mailbox; }
 async function editServerDraft(mid) {
+  if (!(await keepOpenLetter())) return;
   try {
     const draft = await api('editServerDraft', { mid });
     if (!(await keepOpenLetter())) return;
