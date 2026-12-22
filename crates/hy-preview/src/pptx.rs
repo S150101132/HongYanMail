@@ -4,6 +4,7 @@ use crate::package::{
     CidImages, MAX_HTML_CHARS, MAX_IMAGE_BYTES, OfficeError, Package, RelMap, RenderedDocument, attr, escape_html,
     format_g, is_ascii_digits, kid, kids, parse_xml, rid,
 };
+use hy_core::i18n::pick;
 use roxmltree::Node;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -162,7 +163,7 @@ pub fn pptx_html(data: &[u8]) -> Result<RenderedDocument, OfficeError> {
         let content = if !body.is_empty() {
             body
         } else if heading.is_empty() {
-            r#"<p class="empty">（这一页没有文字）</p>"#.to_owned()
+            format!(r#"<p class="empty">{}</p>"#, pick("（这一页没有文字）", "(No text on this page)"))
         } else {
             String::new()
         };

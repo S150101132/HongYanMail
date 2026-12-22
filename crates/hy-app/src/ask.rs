@@ -9,6 +9,8 @@ use chrono::NaiveDateTime;
 use hy_ai::agent::{Ask, Call, Message};
 use hy_ai::tools::{AssistantTools, Backend, Conversation, Features, MAIL_PLAN_LIMIT};
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::i18n::pick;
+use hy_core::say;
 use hy_mime::MessageDocument;
 use hy_tasks::center::TaskCenter;
 use serde_json::{Map, Value, json};
@@ -768,7 +770,7 @@ impl App {
             ]
             .into_iter()
             .find(|n| !n.is_empty())
-            .unwrap_or_else(|| "对方".into());
+            .unwrap_or_else(|| pick("对方", "the other side").into());
             let mut people: Vec<String> = rows
                 .iter()
                 .flat_map(|r| r["people"].as_array().cloned().unwrap_or_default())
@@ -780,12 +782,13 @@ impl App {
             let points: Vec<String> =
                 told[2].as_array().into_iter().flatten().take(8).map(|p| text(p).chars().take(120).collect()).collect();
             let subject = text(&last["subject"]);
-            let shown_subject = if subject.is_empty() { "（无主题）".to_owned() } else { subject.clone() };
+            let shown_subject =
+                if subject.is_empty() { pick("（无主题）", "(No subject)").to_owned() } else { subject.clone() };
             let date = text(&last["date"]);
             let plan = json!({"ref": format!("{}·回信", text(&entry.plan["ref"])), "kind": "draft",
-                "summary": format!("回复《{shown_subject}》"), "actions": [], "reply": true, "mid": last["id"], "mode": "reply",
+                "summary": say!("回复《{shown_subject}》", "Reply to “{shown_subject}”"), "actions": [], "reply": true, "mid": last["id"], "mode": "reply",
                 "group": "", "task": task_id, "people": people, "nudge": true, "subject": subject,
-                "purpose": format!("告知{what}"), "points": points,
+                "purpose": say!("告知{what}", "Tell them: {what}"), "points": points,
                 "mail": {"ref": mref, "subject": shown_subject, "fromName": name, "domain": sender.rsplit('@').next().unwrap_or_default(),
                     "date": date.chars().take(16).collect::<String>()}});
             self.chat_note(
@@ -794,8 +797,10 @@ impl App {
             );
             let day: String = date.chars().skip(5).take(5).collect();
             let view = self.keep_plan(&plan, &entry.chat, &entry.basis, entry.turn);
-            return Ok(json!({"text": format!("最后一封是{name} {day} 发的，你还没回。要回一封告诉对方{what}吗？"),
-                "task": task_id, "plan": view}));
+            return Ok(
+                json!({"text": say!("最后一封是{name} {day} 发的，你还没回。要回一封告诉对方{what}吗？", "The last message is from {name} on {day} and you haven't replied. Reply to tell them: {what}?"),
+                "task": task_id, "plan": view}),
+            );
         }
         Ok(Value::Null)
     }
@@ -1145,7 +1150,7 @@ impl App {
         };
         let actions = hy_tasks::actions::check_actions(&json!([{"op": "progress", "id": task, "text": line}]))?;
         let preview = center.preview(&actions)?;
-        let plan = json!({"ref": format!("{}′", text(&entry.plan["ref"])), "summary": "记一条进展",
+        let plan = json!({"ref": format!("{}′", text(&entry.plan["ref"])), "summary": pick("记一条进展", "Record progress"),
             "actions": to_value(&actions)?, "preview": preview});
         Ok(self.keep_plan(&plan, &entry.chat, &entry.basis, 0))
     }
@@ -1178,16 +1183,20 @@ impl App {
 fn nudge_what(action: &Value) -> Option<(String, Vec<String>)> {
     let fields = &action["fields"];
     let status = text(&fields["status"]);
-    let status = if status.is_empty() { String::new() } else { format!("状态已改为「{status}」") };
+    let status = if status.is_empty() {
+        String::new()
+    } else {
+        say!("状态已改为「{status}」", "status is now “{status}”")
+    };
     let one = |k: &Value| if text(k).is_empty() { Vec::new() } else { vec![text(k)] };
     match action["op"].as_str()? {
-        "complete" => Some(("已完成".into(), one(&action["note"]))),
-        "cancel" => Some(("已取消".into(), one(&action["reason"]))),
-        "reopen" => Some(("已重新打开".into(), one(&action["reason"]))),
+        "complete" => Some((pick("已完成", "it is done").into(), one(&action["note"]))),
+        "cancel" => Some((pick("已取消", "it is cancelled").into(), one(&action["reason"]))),
+        "reopen" => Some((pick("已重新打开", "it is open again").into(), one(&action["reason"]))),
         "progress" => {
             let points =
                 [text(&action["text"]), text(&fields["blockers"])].into_iter().filter(|p| !p.is_empty()).collect();
-            Some((if status.is_empty() { "最新进展".into() } else { status }, points))
+            Some((if status.is_empty() { pick("最新进展", "the latest progress").into() } else { status }, points))
         }
         "update" if !status.is_empty() => Some((status, one(&fields["blockers"]))),
         _ => None,

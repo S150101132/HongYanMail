@@ -3,6 +3,7 @@
 
 use crate::memory::About;
 use crate::{App, Args, stored, to_value};
+use hy_ai::language::{for_reader, saved_in_current, stamp};
 use hy_core::consent::{Access, EncryptionState, access};
 use hy_core::error::{AppError, AppResult, ErrorCode};
 use hy_mail::attachments::{AI_TOTAL_CHARS, attachment_texts};
@@ -80,7 +81,10 @@ impl App {
         // 一次同意全部的加密邮件，摘要和解密后的正文一样留在本机缓存；临时同意的不留。
         let keep = self.ai_access(mid, doc.encryption_state, false) == Access::Ok;
         let version = hy_ai::summary::SUMMARY_VERSION;
-        if keep && !refresh && saved.get(mid).and_then(|s| s["v"].as_u64()) == Some(u64::from(version)) {
+        if keep
+            && !refresh
+            && saved.get(mid).is_some_and(|s| s["v"].as_u64() == Some(u64::from(version)) && saved_in_current(s))
+        {
             let mut kept = saved[mid].clone();
             kept["cached"] = json!(true);
             return Ok(kept);
@@ -97,12 +101,14 @@ impl App {
         let seen = self.seen(&[doc], &[], "");
         let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
         let messages = self.with_about(messages, &about);
+        let messages = for_reader(messages, "conclusion、points、actions、who ");
         let content = self.ai_call(&messages, hy_ai::summary::SUMMARY_TOKENS, true)?;
         let mut result = to_value(hy_ai::summary::parse_summary(&content)?)?;
         result["model"] = json!(client.model());
         result["at"] = json!(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
         result["encrypted"] = json!(encrypted);
         result["v"] = json!(version);
+        stamp(&mut result);
         if keep {
             saved.remove(mid);
             saved.insert(mid.to_owned(), result.clone());
@@ -122,6 +128,7 @@ impl App {
         let seen = self.seen(&[doc], &[], "");
         let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
         let messages = self.with_about(hy_ai::writing::idea_messages(doc, &date), &about);
+        let messages = for_reader(messages, "label 和 hint ");
         let content = self.ai_call(&messages, hy_ai::writing::IDEA_TOKENS, true)?;
         // 方向可以写给邮件里给出的地址（不是发件人，也不是我）。
         let from = doc.headers.get("from").map(|v| v.join(", ")).unwrap_or_default();
@@ -198,7 +205,7 @@ impl App {
         }
         let key = rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(":");
         let mut saved: Map<String, Value> = account.cache.get("aiThreads").unwrap_or_default();
-        if !refresh && let Some(found) = saved.get(&key) {
+        if !refresh && let Some(found) = saved.get(&key).filter(|s| saved_in_current(s)) {
             let mut found = found.clone();
             found["cached"] = json!(true);
             return Ok(found);
@@ -221,6 +228,7 @@ impl App {
         let seen = self.seen(&shown, &[], "");
         let about = About { projects: true, seen: Some(seen), attach_bodies: true, ..About::default() };
         let messages = self.with_about(hy_ai::thread::build_messages(&mails, left_out), &about);
+        let messages = for_reader(messages, "结论、经过、未解决和要做的事");
         let content = self.ai_call(&messages, hy_ai::thread::THREAD_TOKENS, true)?;
         let summary = hy_ai::thread::parse(&content, mails.len())?;
         let timeline: Vec<Value> = summary
@@ -234,9 +242,10 @@ impl App {
             })
             .collect();
         let encrypted = docs.iter().flatten().any(|(_, e)| *e);
-        let result = json!({"conclusion": summary.conclusion, "timeline": timeline, "open": summary.open,
+        let mut result = json!({"conclusion": summary.conclusion, "timeline": timeline, "open": summary.open,
             "actions": summary.actions, "count": mails.len(), "leftOut": left_out, "skipped": skipped,
             "encrypted": encrypted, "model": client.model(), "at": chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()});
+        stamp(&mut result);
         if !encrypted {
             saved.remove(&key);
             saved.insert(key, result.clone());

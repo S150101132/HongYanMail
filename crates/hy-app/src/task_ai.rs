@@ -4,6 +4,7 @@ use crate::App;
 use crate::memory::About;
 use hy_ai::planner::{self, History, Plan, Target, Tasks};
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::say;
 use hy_tasks::actions::{self, Action};
 use hy_tasks::center::TaskCenter;
 use hy_tasks::rules::{CANCELED, DONE, OPEN_STATUSES};
@@ -394,7 +395,7 @@ impl App {
             Some(p) if p["fit"] == "no" => skipped = "unrelated".into(),
             Some(p) => {
                 let subject = p["mails"][0]["subject"].as_str().unwrap_or_default();
-                let basis = format!("自动更新：新邮件「{subject}」");
+                let basis = say!("自动更新：新邮件「{subject}」", "Automatic update: new mail “{subject}”");
                 let listed: Vec<Action> = serde_json::from_value(p["actions"].clone()).unwrap_or_default();
                 let preview = p["preview"].as_array().cloned().unwrap_or_default();
                 let ready: Vec<(Action, Value)> = listed
@@ -427,7 +428,10 @@ impl App {
                 let note = if sure {
                     reply.to_owned()
                 } else {
-                    format!("拿不准这封邮件是否属于这条任务，请确认。{reply}")
+                    say!(
+                        "拿不准这封邮件是否属于这条任务，请确认。{reply}",
+                        "Not sure this message belongs to this task; please check. {reply}"
+                    )
                 };
                 for (action, item) in &ready {
                     if !auto.contains(action) {
@@ -472,7 +476,10 @@ impl App {
         let task = center.store.task(real).ok_or_else(|| AppError::new(ErrorCode::TaskNotFound))?;
         for batch in steps.chunks(hy_ai::story::BATCH).take(3) {
             let content = self.ai_call(
-                &hy_ai::story::title_messages((&task.content, &task.system, &task.status), batch),
+                &hy_ai::language::for_reader(
+                    hy_ai::story::title_messages((&task.content, &task.system, &task.status), batch),
+                    "title 和 summary ",
+                ),
                 hy_ai::story::TITLE_TOKENS,
                 true,
             )?;

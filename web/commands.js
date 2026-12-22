@@ -4,13 +4,20 @@
    问邮箱 (ai.js), and in 任务 to the task assistant (tasks.js). Loaded last.
    The first half is plain functions without the page (tests run them in node). */
 
+const CMD_EN = LANG === 'en';
 const CMD_SPACE = /[\s·、，,。.；;：:！!？?“”"'（）()【】\[\]]/g;
+// English words: the query has to begin at a word ("port" does not find "Export").
+function cmdWordStart(name, q) {
+  const words = name.toLowerCase().split(/[^a-z0-9]+/);
+  return words.some((w, i) => words.slice(i).join('').startsWith(q));
+}
 function cmdNorm(text) { return String(text || '').toLowerCase().replace(CMD_SPACE, ''); }
 
 // -> 0 (no match) … 100 (the whole name). A name inside the query counts too ("打开设置").
 function cmdScore(names, query) {
   const q = cmdNorm(query);
   if (!q) return 0;
+  const latin = CMD_EN && /^[a-z0-9]+$/.test(q);
   let best = 0;
   for (const name of names) {
     const n = cmdNorm(name);
@@ -18,9 +25,9 @@ function cmdScore(names, query) {
     let s = 0;
     if (n === q) s = 100;
     else if (n.startsWith(q)) s = 85 - Math.min(10, n.length - q.length);
-    else if (n.includes(q)) s = 70 - Math.min(10, n.length - q.length);
+    else if (n.includes(q)) s = latin && !cmdWordStart(name, q) ? 0 : 70 - Math.min(10, n.length - q.length);
     else if (n.length >= 2 && q.includes(n) && q.length - n.length <= 4) s = 60 - (q.length - n.length);
-    else {  // Every character in order: "写邮" → 写邮件.
+    else if (!latin) {  // Every character in order: "写邮" → 写邮件.
       let i = 0;
       for (const ch of n) if (ch === q[i]) i++;
       if (i === q.length && q.length >= 2) s = 30;
@@ -32,9 +39,11 @@ function cmdScore(names, query) {
 
 // Questions go to the AI first; anything else to the commands and the search.
 const CMD_QUESTION = /[?？]|吗$|吗[，,]|什么|怎么|为什么|谁|哪|多少|是否|有没有|是不是|几时|何时|总结|帮我/;
-function cmdIsQuestion(text) { return CMD_QUESTION.test(text); }
+const CMD_QUESTION_EN = /^\s*(?:what|who|whom|whose|which|when|where|why|how|is|are|was|were|do|does|did|can|could|should|has|have|any|summari[sz]e|help me)\b/i;
+function cmdIsQuestion(text) { return CMD_QUESTION.test(text) || (CMD_EN && CMD_QUESTION_EN.test(text)); }
 
 const CMD_NUM = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 半: 0.5 };
+const CMD_NUM_EN = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 function cmdDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function cmdShift(today, days) { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate()); d.setDate(d.getDate() - days); return d; }
 
@@ -66,6 +75,30 @@ function cmdParse(text, today = new Date()) {
   take(/(?:来自|发件人[是为]?)\s*([^\s的，,]{1,20}?)(?=\s|的|发|$)(?:的)?/, (m) => { filters.from = m[1]; labels.push(T('发件人：') + m[1]); });
   if (!filters.from) {
     take(/(?:^|\s)([^\s，,的]{1,20}?)(?:发来的|发给我的|发的|寄来的)/, (m) => { filters.from = m[1]; labels.push(T('发件人：') + m[1]); });
+  }
+  if (CMD_EN) {  // The same conditions in English: "unread from Ahmed Ali last week about the budget".
+    take(/\bunread\b/i, () => { filters.unread = true; labels.push(T('未读')); });
+    take(/\b(?:starred|flagged)\b/i, () => { filters.flagged = true; labels.push(T('星标')); });
+    take(/\b(?:with|has|have|having|including)\s+(?:an?\s+|any\s+)?(?:attachments?|files?)\b/i, () => { filters.attachment = true; labels.push(T('有附件')); });
+    take(/\b(?:in\s+(?:the\s+)?subject(?:\s+only)?|subject\s+only)\b/i, () => { filters.scope = 'subject'; labels.push(T('仅主题')); });
+    const of = '(?:\\b(?:from|in|since|during)\\s+)?(?:\\bthe\\s+)?\\b';  // "from last week" is a time, not a sender.
+    const time = (re, fn) => take(new RegExp(of + re + '\\b', 'i'), fn);
+    time('today', () => range(today, null, T('今天')));
+    time('yesterday', () => { const y = cmdShift(today, 1); range(y, y, T('昨天')); });
+    time('last\\s+week', () => range(cmdShift(monday, 7), cmdShift(monday, 1), T('上周')));
+    time('this\\s+week', () => range(monday, null, T('本周')));
+    time('last\\s+month', () => range(new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0), T('上个月')));
+    time('this\\s+month', () => range(new Date(today.getFullYear(), today.getMonth(), 1), null, T('本月')));
+    time('this\\s+year', () => range(new Date(today.getFullYear(), 0, 1), null, T('今年')));
+    time('(?:last|past)\\s+(\\d{1,3}|a|one|two|three|four|five|six|seven|eight|nine|ten)\\s+(day|week|month|year)s?', (m) => {
+      const count = /\d/.test(m[1]) ? +m[1] : CMD_NUM_EN[m[1].toLowerCase()];
+      const [days, name] = ({ day: [1, T('天')], week: [7, T('周')], month: [30, T('个月')], year: [365, T('年')] })[m[2].toLowerCase()];
+      range(cmdShift(today, count * days), null, T`近 ${count} ${name}`);
+    });
+    // One word, plus the capitalised words right after it: "from Ahmed Ali budget".
+    if (!filters.from) take(/\b[Ff]rom\s+(?:"([^"]{1,40})"|([^\s,"]{1,40}(?: [A-Z][\w'-]*){0,3}))/, (m) => { filters.from = m[1] || m[2]; labels.push(T('发件人：') + filters.from); });
+    rest = rest.replace(/^\s*(?:please\s+)?(?:find|search(?:\s+for)?|look\s+for|show(?:\s+me)?|list|open)\b/i, ' ')
+      .replace(/\b(?:e-?mails?|mails?|messages?|all|about|regarding)\b/gi, ' ').replace(/(?:^|\s)(?:the|and|that|which|with|in|from)(?=\s*$)/gi, ' ').replace(/^\s*(?:the|and)\s/i, ' ');
   }
   const words = rest.replace(/(?:帮我)?(?:搜索?一下|搜索|查找|查一下|找一下|找找|找出|找|看看|显示|列出)/g, ' ')
     .replace(/(?:所有|全部|有关|关于)(?:的)?/g, ' ').replace(/(?:的)?邮件/g, ' ').replace(/(?:^|\s)的(?=\s|$)/g, ' ')

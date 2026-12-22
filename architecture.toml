@@ -56,6 +56,33 @@ allowed = [
     "crates/hy-desktop/src/com.rs", # WebView2 打印、导出 PDF，WinRT 套间初始化（COM）
 ]
 
+# 允许出现只有中文的字符串的文件（目录以 / 结尾）。给人看的文字一律用 pick / say! 写两种语言；这里只登记
+# 提示词、识别用的写法、存进数据的文字，和由别处翻译的文字表。
+[chinese_text]
+allowed = [
+    "crates/hy-core/src/error.rs", # 错误码文字表：中英各一列
+    "crates/hy-core/src/conversation.rs", # 识别主题前缀
+    "crates/hy-protocol/src/settings.rs", # 服务器标签的识别数据
+    "crates/hy-ai/src/", # 提示词、识别用的写法、给模型看的工具结果
+    "crates/hy-memory/src/", # 工作记忆、资料：存下来的文字和识别用的写法
+    "crates/hy-tasks/src/", # 任务清单的字段、取值、历史行，和 Excel、Git 记录一致
+    "crates/hy-mail/src/compose.rs", # 中文邮件的引用头
+    "crates/hy-mail/src/contacts.rs", # 个人邮箱：分组键，页面词典翻译
+    "crates/hy-app/src/usage.rs", # 功能名：页面词典翻译
+    "crates/hy-app/src/about_draft.rs", # 给模型的材料
+    "crates/hy-app/src/ai.rs", # 测试连接的提示词
+    "crates/hy-app/src/ask.rs", # 给模型的对话记录、写进任务的进展
+    "crates/hy-app/src/assist.rs", # 给模型的材料
+    "crates/hy-app/src/facts.rs", # 识别用的写法
+    "crates/hy-app/src/mcp.rs", # 给外部 AI 工具
+    "crates/hy-app/src/notes.rs", # 资料里的文字
+    "crates/hy-app/src/task_ai.rs", # 提示词
+    "crates/hy-app/src/tasks.rs", # 任务状态、Git 记录
+    "crates/hy-app/src/understand_ai.rs", # 提示词
+    "crates/hy-mcp/src/", # 给外部 AI 工具；转接程序两种语言都写
+    "crates/hy-desktop/src/natives.rs", # 文件夹名
+]
+
 [crates.hy-memory]
 layer = 2
 role = "工作记忆：「关于我」、工作事实、资料库与它们的加密库。纯规则与存储，不调 AI、不读邮箱。"

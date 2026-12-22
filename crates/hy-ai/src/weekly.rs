@@ -3,6 +3,7 @@
 //! 事实是模型从邮件里提取的，同样不可信：放在随机边界之间。所有项目一次调用；应用层把模型写的项目名映射回自己的。
 
 use crate::json::object;
+use crate::language::room;
 use crate::material::Marks;
 use hy_core::{AppResult, ErrorCode};
 use serde::Serialize;
@@ -112,9 +113,9 @@ pub fn parse(content: &str, projects: &[String]) -> AppResult<BTreeMap<String, B
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
             _ => Vec::new(),
         };
-        let brief = clip(row.get("brief").and_then(Value::as_str).unwrap_or_default(), BRIEF_CHARS);
+        let brief = clip(row.get("brief").and_then(Value::as_str).unwrap_or_default(), room(BRIEF_CHARS));
         let points: Vec<String> =
-            points.iter().map(|p| clip(p, POINT_CHARS)).filter(|p| !p.is_empty()).take(POINTS).collect();
+            points.iter().map(|p| clip(p, room(POINT_CHARS))).filter(|p| !p.is_empty()).take(POINTS).collect();
         if !brief.is_empty() || !points.is_empty() {
             result.insert(name.clone(), Brief { brief, points });
         }

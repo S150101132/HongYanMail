@@ -4,8 +4,10 @@
 //! 工具本身由应用层实现（ADR-0007）；这里只有循环、规则拼装、引用核对和一次校正。
 
 use crate::guard::{normalize_answer, repair_messages};
+use crate::language::for_reader;
 use crate::material::with_profile;
 use crate::prompts::ask as p;
+use hy_core::i18n::pick;
 use hy_core::{AppError, AppResult, ErrorCode};
 use regex::Regex;
 use serde::Serialize;
@@ -229,7 +231,8 @@ pub fn ask(
         system.push('\n');
         system.push_str(&p::ME_NOTE.replace("{me}", a.me));
     }
-    let mut messages = with_profile(vec![json!({"role": "system", "content": system})], a.about);
+    let messages = with_profile(vec![json!({"role": "system", "content": system})], a.about);
+    let mut messages = for_reader(messages, "回答、计划的 summary、起草的 purpose 和 points ");
     let is_known =
         |r: &str, s: &ToolState| s.mails.contains_key(r) || s.tasks.as_ref().is_some_and(|t| t.contains_key(r));
     let known: Vec<&String> = a
@@ -333,6 +336,7 @@ pub fn ask(
         let has_reads = !state.read_refs.is_empty() || task_read;
         let plans = !state.plans.is_empty();
         if let Some(fix) = repair_messages(&answer, &all, plans, has_reads && !plans, !refs.is_empty()) {
+            let fix = for_reader(fix, "修正后的回答");
             let fixed = call(&fix, None)?.content.trim().to_owned();
             if !fixed.is_empty() {
                 (answer, refs) = finish(&fixed);
@@ -355,7 +359,11 @@ pub fn ask(
             Some(Source {
                 reference: r.clone(),
                 mid: m.mid.clone(),
-                subject: if m.subject.is_empty() { "（无主题）".into() } else { m.subject.clone() },
+                subject: if m.subject.is_empty() {
+                    pick("（无主题）", "(No subject)").into()
+                } else {
+                    m.subject.clone()
+                },
                 from_name: m.from_name.clone(),
                 date: m.date.clone(),
                 snippet: snippet(&m.preview),

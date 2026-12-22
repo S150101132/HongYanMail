@@ -1224,6 +1224,7 @@ impl TaskCenter {
                 crate::story::fallback(step)
             });
             step.name(&name);
+            crate::story::show(step);
         }
         let last = events.iter().rev().find(|(_, r, e)| {
             r == "confirmed" && e.get("changes").and_then(Value::as_object).is_some_and(|c| !c.is_empty())

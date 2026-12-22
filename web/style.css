@@ -1325,7 +1325,7 @@ html:not(.tb-lean) .lean-only { display: none !important; }
 .tk-rel { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 10px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel-2); font-size: var(--fs-sm); position: relative; padding-right: 80px; }
 .tk-rel #tk-rel-edit { position: absolute; right: 10px; top: 8px; }
 .tk-rel-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.tk-rel-label { width: 48px; flex: none; color: var(--muted); font-size: var(--fs-xs); }
+.tk-rel-label { min-width: 48px; flex: none; color: var(--muted); font-size: var(--fs-xs); }
 .tk-rel-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 4px 0 8px; border-radius: 11px; border: 1px solid var(--line); cursor: pointer; font-weight: 600; font-size: var(--fs-xs); }
 .tk-rel-chip:hover { border-color: var(--accent); }
 .tk-rel-status { font-weight: 400; font-size: var(--fs-xs); padding: 0 6px; border-radius: 9px; background: rgba(100, 116, 139, .14); color: var(--text-2); }

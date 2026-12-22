@@ -83,10 +83,7 @@ pub fn delivery_state(result: Option<i64>, recall: Option<i64>) -> State {
     };
     match delivery_table(code).or_else(|| delivery_table(code.rem_euclid(100))) {
         Some((text, kind)) => state(text, kind),
-        None => match hy_core::i18n::current() {
-            hy_core::i18n::Lang::Zh => state(&format!("投递状态未知（代码 {code}）"), "wait"),
-            hy_core::i18n::Lang::En => state(&format!("Delivery status unknown (code {code})"), "wait"),
-        },
+        None => state(&hy_core::say!("投递状态未知（代码 {code}）", "Delivery status unknown (code {code})"), "wait"),
     }
 }
 

@@ -3,8 +3,8 @@
 const Weekly = (() => {
   const modal = $('#weekly'), fields = $('#weekly-fields'), paste = $('#weekly-pasted'), plan = $('#weekly-plan');
   const weekButtons = $$('#weekly-week button[data-offset]');
-  const days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  const slots = [['morning', '上午'], ['afternoon', '下午'], ['evening', '晚上']];
+  const days = [T('周一'), T('周二'), T('周三'), T('周四'), T('周五'), T('周六'), T('周日')];
+  const slots = [['morning', T('上午')], ['afternoon', T('下午')], ['evening', T('晚上')]];
   let record, trigger, timer, loading = false, closing = false, dirty = false, generating = '', undoable = null;
   let saving = Promise.resolve(true);
 
@@ -13,7 +13,7 @@ const Weekly = (() => {
     $('#weekly-gen-summary').disabled = $('#weekly-gen-plan').disabled = fields.disabled;
     weekButtons.forEach((b) => { b.disabled = loading || !!generating || closing; });
     $('#weekly-close').disabled = loading || closing;
-    $('#weekly-status').textContent = loading ? '正在打开…' : generating ? `正在生成${generating === 'summary' ? '总结' : '计划'}…` : '';
+    $('#weekly-status').textContent = loading ? T('正在打开…') : generating ? generating === 'summary' ? T('正在生成总结…') : T('正在生成计划…') : '';
   }
 
   function save() {
@@ -45,7 +45,7 @@ const Weekly = (() => {
     function copied(ok) {
       copy.classList.toggle('copied', ok);
       copy.innerHTML = iconSvg(ok ? 'check' : 'copy');
-      copy.title = (ok ? '已复制' : '复制') + label;
+      copy.title = ok ? T`已复制${label}` : T`复制${label}`;
       copy.setAttribute('aria-label', copy.title);
       copy.disabled = !input.value.trim();
     }
@@ -63,7 +63,7 @@ const Weekly = (() => {
     $('#weekly-days').replaceChildren(...days.map((label, index) => {
       const row = document.createElement('div'); row.className = 'weekly-day';
       const title = document.createElement('b'); title.textContent = label;
-      row.append(title, editor(record.days, index, label + '总结', 2, '日总结'));
+      row.append(title, editor(record.days, index, T`${label}总结`, 2, T('日总结')));
       return row;
     }));
   }
@@ -72,7 +72,7 @@ const Weekly = (() => {
     const carried = items.filter((text) => text.trim());
     container.classList.toggle('hidden', !carried.length);
     if (!carried.length) { container.replaceChildren(); return; }
-    const label = document.createElement('span'); label.textContent = '系统自动带入';
+    const label = document.createElement('span'); label.textContent = T('系统自动带入');
     const list = document.createElement('ul');
     list.append(...carried.map((text) => {
       const item = document.createElement('li'); item.textContent = text;
@@ -91,12 +91,12 @@ const Weekly = (() => {
       const next = $(`[data-carry="${day + 1}-${key}"]`, plan);
       if (next) renderCarried(next, items);
     }
-    const label = days[day] + name;
-    const makeEditor = (i) => editor(items, i, `${label}新增第 ${i + 1} 条`, 2, '计划条目', updateNext);
+    const label = T`${days[day]}${name}`;
+    const makeEditor = (i) => editor(items, i, T`${label}新增第 ${i + 1} 条`, 2, T('计划条目'), updateNext);
     const editors = Array.from({ length: Math.max(1, items.length) }, (_, i) => makeEditor(i));
     const add = document.createElement('button'); add.className = 'btn ghost sm weekly-add';
-    add.textContent = '+ 添加条目';
-    add.setAttribute('aria-label', `${label}添加条目`);
+    add.textContent = T('+ 添加条目');
+    add.setAttribute('aria-label', T`${label}添加条目`);
     add.classList.toggle('hidden', editors.length >= 3);
     add.onclick = () => {
       const index = editors.length;
@@ -130,17 +130,17 @@ const Weekly = (() => {
     undoable = null;
     const last = record.offset === 1;
     const short = (d) => d.slice(5).split('-').map(Number).join('.');
-    $('#weekly-title').textContent = `第 ${record.week} 周 · ${short(record.from)}–${short(record.to)}`;
+    $('#weekly-title').textContent = T`第 ${record.week} 周 · ${short(record.from)}–${short(record.to)}`;
     weekButtons.forEach((b) => {
       const active = Number(b.dataset.offset) === record.offset;
       b.classList.toggle('on', active);
       b.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
-    const pasteLabel = last ? '上周已填的计划（可粘贴）' : '本周已填的计划（可粘贴）';
+    const pasteLabel = last ? T('上周已填的计划（可粘贴）') : T('本周已填的计划（可粘贴）');
     $('#weekly-paste-summary').textContent = pasteLabel;
     paste.setAttribute('aria-label', pasteLabel);
-    $('#weekly-days-title').textContent = `${last ? '上周总结' : '本周总结'}（第 ${record.week} 周）`;
-    $('#weekly-plan-title').textContent = `${last ? '本周计划' : '下周计划'}（第 ${record.nextWeek} 周）`;
+    $('#weekly-days-title').textContent = T`${last ? T('上周总结') : T('本周总结')}（第 ${record.week} 周）`;
+    $('#weekly-plan-title').textContent = T`${last ? T('本周计划') : T('下周计划')}（第 ${record.nextWeek} 周）`;
     $('#weekly-paste').classList.toggle('hidden', record.hasCurrentPlan);
     $('#weekly-paste').open = false; paste.value = record.pastedPlan;
     renderDays(); renderPlan();
@@ -152,7 +152,7 @@ const Weekly = (() => {
     trigger = document.activeElement;
     $('#app').inert = true;
     modal.classList.remove('hidden'); fields.classList.add('hidden');
-    $('#weekly-title').textContent = '周报';
+    $('#weekly-title').textContent = T('周报');
     loading = true; controls();
     try {
       renderRecord(await api('weeklyOpen', { offset }));
@@ -165,7 +165,7 @@ const Weekly = (() => {
     loading = true; controls();
     try {
       if (!(await save())) {
-        if (!(await confirmDialog('切换周报', '当前周报修改未保存。切换周次会丢失这些修改。', '切换', true))) return;
+        if (!(await confirmDialog(T('切换周报'), T('当前周报修改未保存。切换周次会丢失这些修改。'), T('切换'), true))) return;
         dirty = false;
       }
       renderRecord(await api('weeklyOpen', { offset }));
@@ -177,7 +177,7 @@ const Weekly = (() => {
     if (loading || closing) return;
     closing = true; controls();
     try {
-      if (await save() || await confirmDialog('关闭周报', '周报修改未保存。关闭窗口会丢失这些修改。', '关闭', true)) hide();
+      if (await save() || await confirmDialog(T('关闭周报'), T('周报修改未保存。关闭窗口会丢失这些修改。'), T('关闭'), true)) hide();
     } finally { closing = false; controls(); }
   }
 
@@ -193,8 +193,8 @@ const Weekly = (() => {
       if (part === 'summary') { record.days = result.days; renderDays(); $('#weekly-body').scrollTop = 0; }
       else { record.plan = result.plan; renderPlan(); $('#weekly-plan-title').scrollIntoView({ block: 'start' }); }
       const mine = undoable = {};
-      toast(`已重新生成${part === 'summary' ? '总结' : '计划'}`, { action: { label: '撤销', run: () => {
-        if (record?.key !== key || undoable !== mine) { toast('之后又改过，没有撤销'); return; }
+      toast(part === 'summary' ? T('已重新生成总结') : T('已重新生成计划'), { action: { label: T('撤销'), run: () => {
+        if (record?.key !== key || undoable !== mine) { toast(T('之后又改过，没有撤销')); return; }
         if (part === 'summary') { record.days = before; renderDays(); } else { record.plan = before; renderPlan(); }
         changed();
       } } });

@@ -4,6 +4,7 @@
 //! 正文里不是收件人的外部地址。问题与 AI 检查同形。
 
 use chrono::{Datelike, NaiveDate};
+use hy_core::say;
 use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
@@ -91,7 +92,12 @@ pub fn past_dates(text: &str, today: NaiveDate) -> Vec<Issue> {
             continue;
         }
         if SOON.is_match(around(text, start, end)) {
-            let advice = format!("{quote} 已经过去（今天是 {}月{}日），请确认日期。", today.month(), today.day());
+            let advice = say!(
+                "{quote} 已经过去（今天是 {}月{}日），请确认日期。",
+                "{quote} is in the past (today is {}/{}, month/day). Check the date.",
+                today.month(),
+                today.day()
+            );
             issues.push(Issue { kind: "date".into(), quote, advice });
         }
     }
@@ -149,7 +155,10 @@ pub fn greeting(text: &str, to: &[(String, String)]) -> Vec<Issue> {
         }
     }
     let line = first_line(text).to_owned();
-    let advice = format!("称呼「{line}」中的「{name}」不在主送人中，请确认收件人或称呼。");
+    let advice = say!(
+        "称呼「{line}」中的「{name}」不在主送人中，请确认收件人或称呼。",
+        "“{name}” in the greeting “{line}” is not in To. Check the recipients or the greeting."
+    );
     vec![Issue { kind: "greeting".into(), quote: line, advice }]
 }
 
@@ -163,7 +172,10 @@ pub fn outside_addresses(text: &str, recipients: &[String], own_domains: &[Strin
         if known.contains(&address) || own.iter().any(|d| d == domain) || issues.iter().any(|i| i.quote == address) {
             continue;
         }
-        let advice = format!("正文中的外部邮箱 {address} 不在收件人中，请确认是否应该出现在这里。");
+        let advice = say!(
+            "正文中的外部邮箱 {address} 不在收件人中，请确认是否应该出现在这里。",
+            "The external address {address} in the text is not a recipient. Check that it belongs here."
+        );
         issues.push(Issue { kind: "address".into(), quote: address, advice });
     }
     issues.truncate(3);

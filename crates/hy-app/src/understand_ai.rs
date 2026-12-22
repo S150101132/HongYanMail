@@ -301,6 +301,8 @@ impl App {
             };
             let messages =
                 hy_ai::material::with_profile(understand::build_messages(&document.doc, &context), &profile_text);
+            // facts、me、notes 是工作记忆里的数据，和已有的记录保持中文。
+            let messages = hy_ai::language::for_reader(messages, "gist、tag、ask 和 task 的 why ");
             let task_ids: Vec<i64> = brief.iter().map(|(i, _)| *i).collect();
             let fact_refs: Vec<String> = refs.keys().cloned().collect();
             let about_refs: Vec<String> = me_refs.keys().cloned().collect();

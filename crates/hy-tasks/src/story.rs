@@ -5,6 +5,7 @@
 //! 设置了 AI 时由 AI 起（加密保存，每个环节只起一次，见 hy-ai `story`），否则从文字本身取。
 
 use crate::rules::Task;
+use hy_core::i18n::{self, Lang};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -154,6 +155,9 @@ pub fn visible_lines(history: &str, events: &[Event]) -> Vec<(usize, (String, St
 pub struct Step {
     pub day: String,
     pub text: String,
+    /// 英文界面里和 text 不同时才有：鸿雁自己写的开头换成英文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
     /// history / event / mail
     pub source: String,
     pub kind: String,
@@ -322,19 +326,81 @@ pub fn build(task: &Task, events: &[Event], links: &[Value]) -> Vec<Step> {
     steps
 }
 
+/// 事件和字段的英文名（中文是存进键里的原文，不能跟着界面语言变）。
+fn english(zh: &str) -> &str {
+    match zh {
+        "新建任务" => "New task",
+        "修改任务信息" => "Task details changed",
+        "撤销修改" => "Change undone",
+        "采纳 Excel 修改" => "Excel change accepted",
+        "完成" => "Done",
+        "取消" => "Cancelled",
+        "重新打开" => "Reopened",
+        "记录进展" => "Progress recorded",
+        "系统" => "system",
+        "任务内容" => "task",
+        "优先级" => "priority",
+        "状态" => "status",
+        "最新进展" => "latest progress",
+        "负责人" => "owner",
+        "开始日期" => "start date",
+        "计划完成日期" => "due date",
+        "结束日期" => "end date",
+        "阻塞与依赖" => "blockers",
+        "下一步" => "next step",
+        "最近更新日期" => "last updated",
+        "历史记录" => "history",
+        "验收标准" => "acceptance criteria",
+        other => other,
+    }
+}
+
+/// 环节文字按界面语言显示：鸿雁自己写的那几种开头换成英文，用户和邮件的原文不动。`Step::text` 本身不变，它决定 AI 标题的键。
+fn shown_text(step: &Step, lang: Lang) -> String {
+    if lang == Lang::Zh {
+        return step.text.clone();
+    }
+    match step.source.as_str() {
+        "mail" => step.text.strip_prefix("关联邮件：").map(|s| format!("Linked mail: {s}")),
+        "event" => step
+            .text
+            .strip_prefix("新建任务：")
+            .map(|s| format!("New task: {s}"))
+            .or_else(|| {
+                let names = step.text.strip_prefix("修改了")?;
+                Some(format!("Changed {}", names.split('、').map(english).collect::<Vec<_>>().join(", ")))
+            })
+            .or_else(|| Some(english(&step.text).to_owned())),
+        _ => None,
+    }
+    .unwrap_or_else(|| step.text.clone())
+}
+
 /// 没有保存的 AI 标题时，从文字本身取。
 pub fn fallback(step: &Step) -> Title {
+    fallback_in(step, i18n::current())
+}
+
+/// 填上 `Step::shown`。
+pub fn show(step: &mut Step) {
+    step.shown = Some(shown_text(step, i18n::current())).filter(|t| *t != step.text);
+}
+
+fn fallback_in(step: &Step, lang: Lang) -> Title {
+    let own = |zh: &'static str, en: &'static str| if lang == Lang::En { en } else { zh }.to_owned();
+    let shown = shown_text(step, lang);
     let title = match (step.source.as_str(), step.event.as_deref().and_then(event_title)) {
+        ("event", Some(t)) if lang == Lang::En => english(t).to_owned(),
         ("event", Some(t)) => t.to_owned(),
-        ("mail", _) => "关联邮件".to_owned(),
+        ("mail", _) => own("关联邮件", "Linked mail"),
         _ => {
             let text = PREFIX.replace(&step.text, "");
             let first = CUT.split(&text).next().unwrap_or_default().trim().to_owned();
-            let first = if first.is_empty() { "进展".to_owned() } else { first };
-            clip(&first, 14)
+            let first = if first.is_empty() { own("进展", "Progress") } else { first };
+            clip(&first, if lang == Lang::En && first.is_ascii() { 40 } else { 14 })
         }
     };
-    Title { title, summary: clip(&step.text.replace('\n', " "), 60), kind: step.kind.clone(), ai: false, v: 1 }
+    Title { title, summary: clip(&shown.replace('\n', " "), 60), kind: step.kind.clone(), ai: false, v: 1 }
 }
 
 fn clip(text: &str, limit: usize) -> String {
@@ -342,5 +408,31 @@ fn clip(text: &str, limit: usize) -> String {
         text.to_owned()
     } else {
         format!("{}…", text.chars().take(limit).collect::<String>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_steps_translate_only_our_own_words() {
+        let step = |source: &str, event: Option<&str>, text: &str| Step {
+            source: source.into(),
+            event: event.map(str::to_owned),
+            text: text.into(),
+            ..Step::default()
+        };
+        let en = |s: &Step| (fallback_in(s, Lang::En).title, shown_text(s, Lang::En));
+        let own = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(en(&step("event", Some("created"), "新建任务：割接")), own("New task", "New task: 割接"));
+        assert_eq!(
+            en(&step("event", Some("edited"), "修改了状态、下一步")),
+            own("Task details changed", "Changed status, next step")
+        );
+        assert_eq!(en(&step("mail", None, "关联邮件：Outage")), own("Linked mail", "Linked mail: Outage"));
+        let progress = step("history", None, "Customer accepted the plan, next week we start");
+        assert_eq!(en(&progress).0, "Customer accepted the plan");
+        assert_eq!(fallback_in(&step("event", Some("edited"), "修改了状态"), Lang::Zh).summary, "修改了状态");
     }
 }

@@ -3,6 +3,7 @@
 //! 用户的话和原邮件都放在随机边界里（可能是粘贴的邮件）。模型从不挑收件人；草稿是用户再改的纯文本。
 
 use crate::json::{line, object};
+use crate::language::room;
 use crate::material::{Marks, mail_material, mail_text};
 use crate::thread::own_text;
 use hy_core::{AppError, AppResult, ErrorCode};
@@ -290,7 +291,11 @@ pub fn parse_ideas(content: &str, addresses: &BTreeSet<String>) -> AppResult<Vec
     for i in items.iter().filter(|i| i.is_object()) {
         let to = line(i.get("to"), 200).to_lowercase();
         let keep = addresses.contains(&to) && !ideas.iter().any(|x| x.to.is_some());
-        ideas.push(Idea { label: line(i.get("label"), 20), hint: line(i.get("hint"), 80), to: keep.then_some(to) });
+        ideas.push(Idea {
+            label: line(i.get("label"), room(20)),
+            hint: line(i.get("hint"), room(80)),
+            to: keep.then_some(to),
+        });
     }
     ideas.retain(|i| !i.label.is_empty());
     if !ideas.iter().any(|i| i.to.is_some()) {

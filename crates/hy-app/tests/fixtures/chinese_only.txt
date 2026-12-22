@@ -32,3 +32,42 @@ table/structure.js: const words =
 understand.js: function ucShort(gist)
 understand.js: const word = (/(周报|
 understand.js: saveUcEncrypted({ senders:
+# 任务数据的存储值（和 Excel、原系统一致，显示时用 tkWord）：“文件 = 词”放行这个字符串
+tasks.js = 未开始
+tasks.js = 待处理
+tasks.js = 进行中
+tasks.js = 受阻
+tasks.js = 待验收
+tasks.js = 已完成
+tasks.js = 已取消
+tasks.js = 高
+tasks.js = 中
+tasks.js = 低
+tasks.js = 用户本人
+tasks.js = 前置任务已完成
+tasks.js = 设置任务关系
+tasks.js = （无主题）
+tasks.js = 未完成任务
+tasks.js = 已完成任务
+tasks.js = 已取消任务
+tasks.js = ：
+tasks.js = 。
+tasks.js = 、
+tasks.js = ；
+tasks.js: const TK_WORDS =
+tasks.js: const tkStatusClass =
+tasks.js: const REL_
+tasks.js: const rest = tkText(
+tasks.js: const blockers = [rest,
+# 写进任务历史的行
+tasks.js: const on = v.date || tkToday(), line =
+tasks.js: const line = `${
+# 给 AI 的话；认“这封 / 这个任务”
+ai.js: await streamIntoComposer('draftReply'
+ai.js: await streamIntoComposer('writeFromNote'
+ai.js: const CHAT_THIS
+memory.js: await streamIntoComposer('draftReply'
+memory.js: collect: () => $('#mem-aliases')
+memory.js: `<textarea id="me-text"
+notes.js: const list = (id) =>
+notes.js: const words = $('#nt-words')

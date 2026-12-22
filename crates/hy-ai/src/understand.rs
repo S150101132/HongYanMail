@@ -5,6 +5,7 @@
 //! 在 AI 之前（ignore 直接不调用）和之后套用。
 
 use crate::json::{line, object};
+use crate::language::room;
 use crate::material::{CARD_BUDGET, Marks, budget_material, position};
 use hy_core::{AppResult, ErrorCode};
 use hy_mime::MessageDocument;
@@ -291,7 +292,7 @@ pub fn parse(content: &str, tasks: &[i64], refs: &[String], me_refs: &[String], 
     // 只认真正的整数（原版 `type(id) is int`）。
     let task = task.and_then(|t| {
         let id = t.get("id").filter(|v| v.is_i64() || v.is_u64()).and_then(Value::as_i64)?;
-        (id != 0 && tasks.contains(&id)).then(|| TaskLink { id, why: line(t.get("why"), WHY) })
+        (id != 0 && tasks.contains(&id)).then(|| TaskLink { id, why: line(t.get("why"), room(WHY)) })
     });
     let me: Vec<MeIdea> = value
         .get("me")
@@ -313,9 +314,9 @@ pub fn parse(content: &str, tasks: &[i64], refs: &[String], me_refs: &[String], 
     Ok(Card {
         kind: kind.to_owned(),
         sure: value.get("sure") == Some(&Value::Bool(true)),
-        gist: line(value.get("gist"), GIST),
-        tag: line(value.get("tag"), TAG),
-        ask: if act { line(value.get("ask"), ASK) } else { String::new() },
+        gist: line(value.get("gist"), room(GIST)),
+        tag: line(value.get("tag"), room(TAG)),
+        ask: if act { line(value.get("ask"), room(ASK)) } else { String::new() },
         due: if act { due.to_owned() } else { String::new() },
         project: line(value.get("project"), PROJECT),
         facts,

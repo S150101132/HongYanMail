@@ -8,6 +8,7 @@ use crate::read::{Mail, OFFLINE, lock, stored};
 use crate::view::people;
 use base64::Engine;
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::i18n::pick;
 use hy_core::model::FolderRole;
 use hy_protocol::client::Coremail;
 use hy_protocol::directory::{Candidate, Department, Person, PersonDetails};
@@ -509,7 +510,7 @@ impl Contacts {
                     if public {
                         PUBLIC_GROUP.to_owned()
                     } else if domain.is_empty() {
-                        "其他".to_owned()
+                        pick("其他", "Other").to_owned()
                     } else {
                         domain.clone()
                     }

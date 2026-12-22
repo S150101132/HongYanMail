@@ -8,9 +8,11 @@ use std::fs::File;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-const OFF: &str = "鸿雁没有运行，或没有在「设置 → AI 助手」里打开「允许本机 AI 工具读取邮箱」。请打开后重试。";
-const DENIED: &str =
-    "鸿雁在运行，但这个程序没有权限连接它（可能被终端安全软件拦截）。请用「设置 → AI 助手」里给出的命令重新添加。";
+/// 转接程序不知道界面语言，两种都写。
+const OFF: &str = "鸿雁没有运行，或没有在「设置 → AI 助手」里打开「允许本机 AI 工具读取邮箱」。请打开后重试。 \
+    Hongyan is not running, or “Allow AI tools on this computer to read the mailbox” is off in Settings. Turn it on and try again.";
+const DENIED: &str = "鸿雁在运行，但这个程序没有权限连接它（可能被终端安全软件拦截）。请用「设置 → AI 助手」里给出的命令重新添加。 \
+     Hongyan is running but this program is not allowed to connect; endpoint security may be blocking it. Add it again with the command shown in Settings.";
 
 /// 鸿雁放数据的地方里的 mcp.key：HONGYAN_DATA_DIR 指定的，否则几个可能位置里最新的一份。
 fn key_file() -> Option<PathBuf> {

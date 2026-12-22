@@ -187,3 +187,12 @@
   - 和原系统不同的小处：设置 → 常规 第一项是语言；重新载入页面时会话还在就直接进收件箱（原来只在“保持登录”时）；系统文件夹名在界面按语言显示。
   - 回信、转发的引用抬头按界面语言写（用户 2026-12-21 同意）：英文界面用 Original message / From / Sent / To / Cc / Subject，中文界面与原系统逐字相同。
   - 验证：tests/i18n.rs、tests/language.rs；用原系统的演示后端（合成数据）在浏览器里看过登录、收件箱、读信、写信、设置、规则、通讯录、Ctrl+K，中英来回切换。未验证：真机 WebView2 窗口里的切换和首次启动语言。
+
+## 英文界面补齐（2026-12-22）
+
+- B16a 后一半：ai.js、today.js、tasks.js、weekly.js、memory.js、notes.js 全部接上字典（英文共约 2330 条），tests/i18n.rs 的 LATER 删掉。任务的状态、优先级存的仍是中文，只在显示时翻译（tasks.js `tkWord`）。
+- Ctrl+K：英文界面认 “unread from Li last week”、“with attachments”、“last 7 days” 这类说法，中文说法照样能用。tests/commands.rs 用 node 核对（没装 node 就跳过）。
+- B16b：问鸿雁的查找步骤和计划卡片、发送前检查、提醒回信、演进图环节、投递状态等用 `pick` / `say!`；演进图环节的原文（AI 标题的键由它算出）不变，另给 `shown`。AI 按界面语言回答见 ADR-0006 第 6 条。
+- 修正一个真实缺陷：意图护栏只认中文，英文提问“mark these as read”“reply to …”读过邮件后会被拒绝；现在中英都认，否定说法（don't / only read …）仍然拦住。
+- B16c：xtask 中文字面量检查。
+- 验证：各 crate 测试；用原系统演示后端加合成数据在浏览器里看过六个页面的英文。未验证：真实 AI 服务在英文界面下的回答、真机窗口。

@@ -264,7 +264,7 @@
     <label class="color-btn hl lean-hide" title="高亮">H<input type="color" id="fmt-hilite" value="#fde68a"></label>
     <span class="tb-sep"></span>
     <button data-cmd="insertUnorderedList" title="项目符号"><i data-icon="ul"></i></button>
-    <button data-cmd="insertOrderedList" title="编号"><i data-icon="ol"></i></button>
+    <button data-cmd="insertOrderedList" title="编号列表"><i data-icon="ol"></i></button>
     <button data-cmd="outdent" class="lean-hide" title="减少缩进"><i data-icon="outdent"></i></button>
     <button data-cmd="indent" class="lean-hide" title="增加缩进"><i data-icon="indent"></i></button>
     <button data-cmd="link" title="插入链接"><i data-icon="link"></i></button>
@@ -383,7 +383,7 @@
         <div class="modal-body st-pane st-page hidden" data-pane="compose">
           <h3>撤销发送</h3>
           <label class="pref-row">发送前等待
-            <select id="pref-undo"><option value="0">关闭</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="30">30 秒</option></select></label>
+            <select id="pref-undo"><option value="0">不等待</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="30">30 秒</option></select></label>
           <p class="muted small">点击发送后先在本机等待几秒，期间可以撤销（服务器不支持撤回已发出的邮件）。关到托盘时照常发出；等待期间退出鸿雁则不发送，邮件保留在本机草稿。</p>
           <h3>发送前检查</h3>
           <label class="check"><input type="checkbox" id="pref-precheck"> 发送时检查已经过去的日期、与主送人对不上的称呼、正文中的外部邮箱</label>

@@ -7,6 +7,7 @@ pub mod agent;
 pub mod companies;
 pub mod guard;
 pub mod json;
+pub mod language;
 pub mod material;
 pub mod planner;
 pub mod precheck;

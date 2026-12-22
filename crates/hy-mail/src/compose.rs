@@ -11,7 +11,8 @@ use hy_core::address::parse_list;
 use hy_core::attachment::{DraftAttachment, validate};
 use hy_core::consent::EncryptionState;
 use hy_core::error::{AppError, AppResult, ErrorCode};
-use hy_core::i18n::{self, Lang};
+use hy_core::i18n::{self, Lang, pick};
+use hy_core::say;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -152,7 +153,7 @@ pub fn file_stem(subject: &str) -> String {
         out.push(' ');
     }
     let stem: String = out.trim_matches(|c| c == ' ' || c == '.').chars().take(80).collect();
-    if stem.is_empty() { "邮件".into() } else { stem }
+    if stem.is_empty() { pick("邮件", "Message").into() } else { stem }
 }
 
 /// 写信需要的账号信息。
@@ -278,7 +279,11 @@ impl Mail {
                     any_encrypted |= state != EncryptionState::None;
                 }
                 let subject = header(&doc.doc.headers, "subject").first().cloned().unwrap_or_default();
-                let more = if ids.len() > 1 { format!(" 等 {} 封", ids.len()) } else { String::new() };
+                let more = if ids.len() > 1 {
+                    say!(" 等 {} 封", " and more ({} messages)", ids.len())
+                } else {
+                    String::new()
+                };
                 let prefix = if subject.to_lowercase().starts_with("fwd:") { "" } else { "Fwd: " };
                 let value = base.as_object_mut().ok_or(ErrorCode::Internal)?;
                 value.insert("mode".into(), json!("forward"));
@@ -514,7 +519,7 @@ mod tests {
     #[test]
     fn file_stems_drop_path_characters() {
         assert_eq!(file_stem("Re: a/b\\c?.."), "Re  a b c");
-        assert_eq!(file_stem(" .. "), "邮件");
+        assert_eq!(file_stem(" .. "), pick("邮件", "Message"));
         assert_eq!(escape("<a href='x'>&\"</a>"), "&lt;a href=&#x27;x&#x27;&gt;&amp;&quot;&lt;/a&gt;");
     }
 }

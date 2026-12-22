@@ -1,6 +1,7 @@
 //! 演进图环节的 AI 标题（原系统 `tasks/story.py` 的 AI 部分）。环节本身由 hy-tasks `story` 生成，
 //! 这里只拿（编号，日期，文字），返回与 hy-tasks `story::Title` 同形的名字。
 
+use crate::language::room;
 use hy_core::AppResult;
 use serde_json::{Map, Value, json};
 
@@ -41,7 +42,7 @@ pub fn parse_titles(content: &str, keys: &[String]) -> AppResult<Map<String, Val
         let text = |k: &str, n: usize| {
             item.get(k).and_then(Value::as_str).unwrap_or_default().trim().chars().take(n).collect::<String>()
         };
-        let (title, summary) = (text("title", 16), text("summary", 60));
+        let (title, summary) = (text("title", room(16)), text("summary", room(60)));
         if title.is_empty() {
             continue;
         }

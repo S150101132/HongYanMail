@@ -24,13 +24,13 @@ const TYPES: [&str; 14] = [
     "mixed", "empty",
 ];
 const THEMES: [&str; 3] = ["business", "compact", "report"];
-const PURPOSES: [(&str, &str); 6] = [
-    ("expense", "费用表"),
-    ("statistics", "统计表"),
-    ("tracking", "跟踪表"),
-    ("parameters", "参数表"),
-    ("list", "清单"),
-    ("other", ""),
+const PURPOSES: [(&str, &str, &str); 6] = [
+    ("expense", "费用表", "expenses"),
+    ("statistics", "统计表", "statistics"),
+    ("tracking", "跟踪表", "tracking"),
+    ("parameters", "参数表", "parameters"),
+    ("list", "清单", "list"),
+    ("other", "", ""),
 ];
 const PROMPT: &str = include_str!("prompts/tables.txt");
 
@@ -225,8 +225,9 @@ pub fn parse_plans(content: &str, tables: &[Value]) -> AppResult<Vec<Value>> {
             })
             .collect();
         let emphasis: Vec<i64> = list("emphasis").iter().filter_map(|e| index(Some(e), cols)).take(1).collect();
-        let purpose = item.get("purpose").and_then(Value::as_str).and_then(|p| PURPOSES.iter().find(|(k, _)| *k == p));
-        let (purpose, label) = purpose.copied().unwrap_or(("other", ""));
+        let purpose = item.get("purpose").and_then(Value::as_str).and_then(|p| PURPOSES.iter().find(|(k, ..)| *k == p));
+        let (purpose, label, label_en) = purpose.copied().unwrap_or(("other", "", ""));
+        let label = hy_core::i18n::pick(label, label_en);
         let theme = item.get("theme").and_then(Value::as_str).filter(|x| THEMES.contains(x)).unwrap_or_default();
         plans.push(json!({"purpose": purpose, "purposeLabel": label, "theme": theme, "rows": row_plans, "cols": col_plans, "emphasis": emphasis}));
     }

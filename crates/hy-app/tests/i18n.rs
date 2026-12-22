@@ -6,10 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const WEB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web");
-/// 还没做英文的界面（B16a 的后一半）；译完一个就从这里删掉。
-const LATER: [&str; 6] = ["ai.js", "tasks.js", "weekly.js", "today.js", "memory.js", "notes.js"];
 /// 后端给的固定中文，界面用 `T(变量)` 换成英文：系统文件夹名、通讯录分组。功能清单（usage.rs）另外按源码核对。
-const FROM_BACKEND: [&str; 6] = ["草稿箱", "已发送", "垃圾邮件", "病毒邮件", "病毒文件夹", "个人邮箱"];
+const FROM_BACKEND: [&str; 9] =
+    ["草稿箱", "已发送", "垃圾邮件", "病毒邮件", "病毒文件夹", "个人邮箱", "未完成任务", "已完成任务", "已取消任务"];
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -206,10 +205,11 @@ fn translated_files_have_no_bare_chinese() {
     let allowed: Vec<&str> = allowed.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let mut bare = Vec::new();
     for (name, code) in scripts() {
-        if LATER.contains(&name.as_str()) {
-            continue;
+        let mut rest = scan(&strip_comments(&code), &mut BTreeSet::new());
+        let prefix = format!("{name} = ");
+        for word in allowed.iter().filter_map(|a| a.strip_prefix(&prefix)) {
+            rest = rest.replace(&format!("'{word}'"), "''");
         }
-        let rest = scan(&strip_comments(&code), &mut BTreeSet::new());
         for line in rest.lines().map(str::trim).filter(|l| chinese(l)) {
             let entry = format!("{name}: {line}");
             if !allowed.iter().any(|a| entry.starts_with(a)) {

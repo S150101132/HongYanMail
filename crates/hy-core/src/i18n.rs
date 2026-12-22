@@ -51,6 +51,17 @@ pub fn pick(zh: &'static str, en: &'static str) -> &'static str {
     }
 }
 
+/// 同 `pick`，用于带内容的句子：`say!("共 {n} 封", "{n} messages")`，两句用同样的参数。
+#[macro_export]
+macro_rules! say {
+    ($zh:literal, $en:literal $(, $($arg:tt)*)?) => {
+        match $crate::i18n::current() {
+            $crate::i18n::Lang::Zh => format!($zh $(, $($arg)*)?),
+            $crate::i18n::Lang::En => format!($en $(, $($arg)*)?),
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

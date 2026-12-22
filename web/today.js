@@ -6,7 +6,7 @@
    Every view keeps S.local 'today'. Loaded last but commands.js. */
 
 const TD = { sub: '', data: null, waiting: null, confirm: null, task: null };
-const TD_SUB = { wait: '在等别人', confirm: '待我确认', week: '本周概括' };
+const TD_SUB = { wait: T('在等别人'), confirm: T('待我确认'), week: T('本周概括') };
 
 async function showToday(sub, quiet) {
   if (!quiet || S.local !== 'today' || TD.sub !== sub) {
@@ -40,12 +40,12 @@ function tdTaskRow(t) {
   const due = ucDue(t.due);
   return `<div class="row td-task${TD.task === t.id ? ' sel' : ''}" data-task="${t.id}" role="option">
     <span class="avatar xs td-icon"><i data-icon="tasks"></i></span>
-    <div class="main"><div class="line1"><span class="who">#${t.id}${t.system ? ' · ' + esc(t.system) : ''}</span><span class="when">${esc(t.status)}</span></div>
-      <div class="subj">${due ? `<span class="uc-due${due.late ? ' late' : ''}">${esc(due.text)}</span>` : ''}${esc(t.content || '（无内容）')}</div></div></div>`;
+    <div class="main"><div class="line1"><span class="who">#${t.id}${t.system ? ' · ' + esc(t.system) : ''}</span><span class="when">${esc(tkWord(t.status))}</span></div>
+      <div class="subj">${due ? `<span class="uc-due${due.late ? ' late' : ''}">${esc(due.text)}</span>` : ''}${esc(t.content || T('（无内容）'))}</div></div></div>`;
 }
 function tdHead() {
-  return `<div class="td-head"><button class="btn ghost sm" data-td-inbox="1">← 收件箱</button>${TD.sub === 'confirm' && tdSuggested().length > 1
-    ? `<span class="spacer"></span><button class="btn ghost sm" data-td-all="0">全部驳回</button><button class="btn sm" data-td-all="1">全部采纳</button>` : ''}</div>`;
+  return `<div class="td-head"><button class="btn ghost sm" data-td-inbox="1">${T('← 收件箱')}</button>${TD.sub === 'confirm' && tdSuggested().length > 1
+    ? `<span class="spacer"></span><button class="btn ghost sm" data-td-all="0">${T('全部驳回')}</button><button class="btn sm" data-td-all="1">${T('全部采纳')}</button>` : ''}</div>`;
 }
 function tdRender() {
   const list = $('#mail-list');
@@ -54,12 +54,12 @@ function tdRender() {
   let html = tdHead(), group = null;
   const head = (g) => { if (g !== group) { group = g; html += `<div class="group-head">${g}</div>`; } };
   if (TD.sub === 'wait') {
-    for (const r of TD.waiting.mail) { head('等对方回复'); html += rowHtml(r); }
-    for (const t of TD.waiting.tasks) { head('受阻的任务'); html += tdTaskRow(t); }
-    if (!TD.waiting.mail.length && !TD.waiting.tasks.length) html += '<div class="list-foot">没有在等别人的事</div>';
+    for (const r of TD.waiting.mail) { head(T('等对方回复')); html += rowHtml(r); }
+    for (const t of TD.waiting.tasks) { head(T('受阻的任务')); html += tdTaskRow(t); }
+    if (!TD.waiting.mail.length && !TD.waiting.tasks.length) html += `<div class="list-foot">${T('没有在等别人的事')}</div>`;
   } else if (TD.sub === 'confirm') {
-    html += TD.confirm.map(tdConfirmRow).join('') || '<div class="list-foot">没有等你确认的建议</div>';
-  } else html += '<div class="list-foot muted small">本周概括在上方；点项目名看它的全部记忆。</div>';
+    html += TD.confirm.map(tdConfirmRow).join('') || `<div class="list-foot">${T('没有等你确认的建议')}</div>`;
+  } else html += `<div class="list-foot muted small">${T('本周概括在上方；点项目名看它的全部记忆。')}</div>`;
   const top = list.scrollTop;
   list.innerHTML = html; list.scrollTop = top;
   renderIcons(list);
@@ -72,21 +72,21 @@ renderList = function (...args) { return S.local === 'today' ? tdRender() : _tdR
 const tdSuggested = () => (TD.confirm || []).filter((p) => p.kind === 'suggested');
 function tdConfirmRow(p) {
   const ai = p.kind === 'suggested';
-  const what = ai ? `AI 建议：${TK_OP[(p.action || {}).op] || '修改'}` : 'Excel 中的修改';
-  const text = ai ? (p.action && p.action.text) || p.note || p.basis || '' : Object.keys(p.changes || {}).map((k) => TK_LABEL[k] || k).join('、');
+  const what = ai ? T`AI 建议：${TK_OP[(p.action || {}).op] || T('修改')}` : T('Excel 中的修改');
+  const text = ai ? (p.action && p.action.text) || p.note || p.basis || '' : Object.keys(p.changes || {}).map((k) => TK_LABEL[k] || k).join(T('、'));
   return `<div class="row td-confirm" data-task="${p.task}" data-seq="${p.seq}" role="option">
     <span class="avatar xs td-icon"><i data-icon="${ai ? 'spark' : 'file'}"></i></span>
     <div class="main"><div class="line1"><span class="who">#${p.task} · ${what}</span><span class="when">${esc(String(p.date || '').slice(5))}</span></div>
       <div class="prev">${esc(text)}</div>
-      <div class="row-gap td-acts">${ai ? `<button class="btn sm" data-td-accept="${p.seq}">采纳</button><button class="btn ghost sm" data-td-reject="${p.seq}">驳回</button>`
-        : '<button class="btn ghost sm" data-td-open="1">在任务中心查看</button>'}</div></div></div>`;
+      <div class="row-gap td-acts">${ai ? `<button class="btn sm" data-td-accept="${p.seq}">${T('采纳')}</button><button class="btn ghost sm" data-td-reject="${p.seq}">${T('驳回')}</button>`
+        : `<button class="btn ghost sm" data-td-open="1">${T('在任务中心查看')}</button>`}</div></div></div>`;
 }
 async function tdReview(seqs, accept) {
   try {
     let result = null;
     for (const seq of seqs) result = await api('taskReview', { seq, accept });
     afterSave(result, true);
-    toast(accept ? `已采纳 ${seqs.length} 条建议` : `已驳回 ${seqs.length} 条建议`);
+    toast(accept ? T`已采纳 ${seqs.length} 条建议` : T`已驳回 ${seqs.length} 条建议`);
   } catch (err) { fail(err); showToday('confirm', true); }
 }
 
@@ -100,7 +100,7 @@ $('#mail-list').addEventListener('click', (e) => {
   if (all) {
     stop();
     const accept = all.dataset.tdAll === '1', seqs = tdSuggested().map((p) => p.seq);
-    confirmDialog(accept ? '全部采纳' : '全部驳回', `${accept ? '采纳' : '驳回'}这 ${seqs.length} 条 AI 建议？采纳的会写进任务，之后可以在任务的变更记录里撤销。`, accept ? '全部采纳' : '全部驳回')
+    confirmDialog(accept ? T('全部采纳') : T('全部驳回'), accept ? T`采纳这 ${seqs.length} 条 AI 建议？它们会写进任务，之后可以在任务的变更记录里撤销。` : T`驳回这 ${seqs.length} 条 AI 建议？`, accept ? T('全部采纳') : T('全部驳回'))
       .then((ok) => ok && tdReview(seqs, accept));
     return;
   }
@@ -132,9 +132,9 @@ async function tdShowTask(id) {
   card.innerHTML = `<div class="td-card">
     <div class="td-card-head"><b>#${t.id}</b>${t.system ? `<span class="tk-sys">${esc(t.system)}</span>` : ''}${tkStatus(t.status)}</div>
     <h2>${esc(tkText(t.content))}</h2>
-    <div class="td-card-meta">${due ? `<span class="uc-due${due.late ? ' late' : ''}">${esc(due.text)}</span>` : ''}${tkText(t.due) ? `计划完成 ${esc(tkText(t.due))}` : '没有计划完成日期'}</div>
-    <div class="row-gap">${open ? '<button class="btn primary sm" data-tdc="progress"><i data-icon="pen"></i>记录进展</button><button class="btn sm" data-tdc="complete"><i data-icon="check"></i>标记完成</button>' : ''}
-      <button class="btn ghost sm" data-tdc="open">在任务中心打开</button></div>
+    <div class="td-card-meta">${due ? `<span class="uc-due${due.late ? ' late' : ''}">${esc(due.text)}</span>` : ''}${tkText(t.due) ? T`计划完成 ${esc(tkText(t.due))}` : T('没有计划完成日期')}</div>
+    <div class="row-gap">${open ? `<button class="btn primary sm" data-tdc="progress"><i data-icon="pen"></i>${T('记录进展')}</button><button class="btn sm" data-tdc="complete"><i data-icon="check"></i>${T('标记完成')}</button>` : ''}
+      <button class="btn ghost sm" data-tdc="open">${T('在任务中心打开')}</button></div>
     ${field('latest')}${field('next')}${field('blockers')}${field('owner')}</div>`;
   renderIcons(card);
   $$('[data-tdc]', card).forEach((b) => (b.onclick = () => (b.dataset.tdc === 'open' ? openTask(id) : taskAction(b.dataset.tdc))));

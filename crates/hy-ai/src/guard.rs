@@ -10,8 +10,13 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|e| panic!("{e}"))
 }
 
-static CLAIMED_WRITE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"已经(?:帮你)?(?:修改|更新|完成|取消|删除|发送|发出|记住)|已为你(?:修改|发送|发出)"));
+static CLAIMED_WRITE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"已经(?:帮你)?(?:修改|更新|完成|取消|删除|发送|发出|记住)|已为你(?:修改|发送|发出)|",
+        r"(?i:\bI(?:['’]ve| have)\s+(?:now\s+|already\s+)?",
+        r"(?:updated|changed|completed|cancell?ed|deleted|moved|marked|sent|saved|remembered|recorded)\b)"
+    ))
+});
 static BARE_REF: LazyLock<Regex> = LazyLock::new(|| re(r"(\*\*)?#?([MT]\d{1,5})(\*\*)?"));
 static MD_DECOR: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)\*\*([^*\n]+)\*\*|^#{1,4}\s+"));
 static INSTRUCTION: LazyLock<Regex> = LazyLock::new(|| {
@@ -34,38 +39,79 @@ pub enum Intent {
     Draft,
 }
 
-const NO_OP_VETO: &str = r"不要(?:执行|做)?任何操作|只(?:读取|查看|看|总结|概括)[^，。]*不要";
+const NO_OP_VETO: &str = concat!(
+    r"不要(?:执行|做)?任何操作|只(?:读取|查看|看|总结|概括)[^，。]*不要|",
+    r"(?i:\b(?:do\s+not|don['’]?t)\s+(?:do|change|modify|touch|run)\s+(?:anything|any\b)|",
+    r"\bonly\s+(?:read|look|summari[sz]e)\b|\bread[- ]only\b)"
+);
+/// 英文的否定：don't / do not / never，后面几个词之内跟着动作。
+const NOT: &str = r"\b(?:do\s+not|don['’]?t|never|without)\s+(?:\w+\s+){0,2}?";
 
 type Patterns = [(Intent, Regex, Regex); 7];
 
 static INTENTS: LazyLock<Patterns> = LazyLock::new(|| {
-    let neg = |p: &str| re(&format!("{p}|{NO_OP_VETO}"));
+    let yes = |zh: &str, en: &str| re(&format!("{zh}|(?i:{en})"));
+    let neg = |zh: &str, en: &str| re(&format!("{zh}|(?i:{NOT}{en})|{NO_OP_VETO}"));
     [
-        (Intent::Trash, re(r"删(?:掉|除)|移到已删除|清空|清理掉"), neg(r"不要(?:删除|删掉|清理)")),
-        (Intent::ReadFlag, re(r"标(?:为|记)?\s*已读|标为未读|加星|星标|移(?:动)?到"), neg(r"不要(?:标|移动|加星)")),
+        (
+            Intent::Trash,
+            yes(r"删(?:掉|除)|移到已删除|清空|清理掉", r"\b(?:delete|trash|remove|get\s+rid\s+of|clean\s+up)\b"),
+            neg(r"不要(?:删除|删掉|清理)", r"(?:delet|trash|remov|clean)"),
+        ),
+        (
+            Intent::ReadFlag,
+            yes(
+                r"标(?:为|记)?\s*已读|标为未读|加星|星标|移(?:动)?到",
+                r"\bmark\b.*\b(?:un)?read\b|\b(?:un)?(?:star|flag)\b|\bmove\b.*\bto\b",
+            ),
+            neg(r"不要(?:标|移动|加星)", r"(?:mark|move|moving|star|flag)"),
+        ),
         (
             Intent::TaskDestructive,
-            re(r"取消(?:任务)?|完成(?:任务)?|标记完成|关闭(?:任务)?|删除"),
-            neg(r"不要(?:取消|关闭|删除|操作).*?任务"),
+            yes(
+                r"取消(?:任务)?|完成(?:任务)?|标记完成|关闭(?:任务)?|删除",
+                r"\b(?:cancel|complete[d]?|finish(?:ed)?|close[d]?|done|delete)\b",
+            ),
+            neg(r"不要(?:取消|关闭|删除|操作).*?任务", r"(?:cancel|clos|complet|finish|delet)"),
         ),
         (
             Intent::TaskWrite,
-            re(concat!(
-                r"(?:改|修改|更新|新建|创建|完成|取消|关闭|重新打开)任务|记(?:一下|录)(?:进展)?|新增前提|",
-                r"(?:添加|新增|标记|记|写|填|加上)(?:前提|阻塞|依赖)|标(?:记)?为|改(?:状态|为)"
-            )),
-            neg(r"不要(?:改|修改|更新|操作|创建).*?任务"),
+            yes(
+                concat!(
+                    r"(?:改|修改|更新|新建|创建|完成|取消|关闭|重新打开)任务|记(?:一下|录)(?:进展)?|新增前提|",
+                    r"(?:添加|新增|标记|记|写|填|加上)(?:前提|阻塞|依赖)|标(?:记)?为|改(?:状态|为)"
+                ),
+                concat!(
+                    r"\b(?:update|change|edit|create|add|new|cancel|complete|close|reopen)\b.*\btasks?\b|",
+                    r"\b(?:record|log|add|note)\b.*\bprogress\b|\b(?:add|set|mark)\b.*\b(?:prerequisite|blocker|blocked|dependency)\b|",
+                    r"\bmark\b.*\bas\b|\b(?:set|change)\b.*\b(?:status|priority|due|owner)\b"
+                ),
+            ),
+            neg(r"不要(?:改|修改|更新|操作|创建).*?任务", r"(?:updat|chang|edit|creat|add|touch).*?\btasks?\b"),
         ),
-        (Intent::Remember, re(r"记住|以后|我是|我负责|我不再负责|记住关于我"), neg(r"不要(?:修改|记住|改).*?关于我")),
+        (
+            Intent::Remember,
+            yes(
+                r"记住|以后|我是|我负责|我不再负责|记住关于我",
+                r"\bremember\b|\bfrom\s+now\s+on\b|\bI(?:['’]m|\s+am)\s+(?:no\s+longer\s+)?(?:responsible|in\s+charge)\b",
+            ),
+            neg(r"不要(?:修改|记住|改).*?关于我", r"remember"),
+        ),
         (
             Intent::SaveNote,
-            re(r"记下来|写进资料|整理.*?(?:资料|组织|联系人)|保存到资料"),
-            neg(r"不要(?:改|写|动|存).*?资料"),
+            yes(
+                r"记下来|写进资料|整理.*?(?:资料|组织|联系人)|保存到资料",
+                r"\b(?:save|write|put|add|collect)\b.*\bnotes?\b|\b(?:note|write)\s+(?:this|that|it|them)\s+down\b",
+            ),
+            neg(r"不要(?:改|写|动|存).*?资料", r"(?:sav|writ|put|add|chang|touch).*?\bnotes?\b"),
         ),
         (
             Intent::Draft,
-            re(r"回复|回信|回个邮件|写信|新写|起草|草稿|发邮件|通知对方"),
-            neg(r"不要(?:写信|起草|回复|发邮件)"),
+            yes(
+                r"回复|回信|回个邮件|写信|新写|起草|草稿|发邮件|通知对方",
+                r"\b(?:reply|respond|draft|compose|e-?mail\s+(?:to|him|her|them)|write\s+(?:to|an?|him|her|them)|send|notify|let\s+\w+\s+know)\b",
+            ),
+            neg(r"不要(?:写信|起草|回复|发邮件)", r"(?:repl|respond|draft|compos|writ|send|e-?mail)"),
         ),
     ]
 });

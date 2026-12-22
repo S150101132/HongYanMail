@@ -9,6 +9,8 @@ use crate::guard::{Intent, has_user_intent, is_instruction_like};
 use crate::material::{mail_text, who};
 use chrono::{NaiveDate, NaiveDateTime};
 use hy_core::consent::{Access, access};
+use hy_core::i18n::pick;
+use hy_core::say;
 use hy_core::{AppError, AppResult, ErrorCode};
 use hy_mime::MessageDocument;
 use serde_json::{Map, Value, json};
@@ -24,13 +26,13 @@ const TASK_VIEWS: [&str; 4] = ["open", "done", "canceled", "all"];
 pub const PLANS_PER_QUESTION: usize = 3;
 const LINK_CANDIDATES: usize = 5;
 pub const MAIL_PLAN_LIMIT: usize = 200;
-const MAIL_ACTIONS: [(&str, &str); 6] = [
-    ("read", "标为已读"),
-    ("unread", "标为未读"),
-    ("flag", "加星标"),
-    ("unflag", "取消星标"),
-    ("move", "移动"),
-    ("trash", "移到已删除"),
+const MAIL_ACTIONS: [(&str, &str, &str); 6] = [
+    ("read", "标为已读", "mark as read"),
+    ("unread", "标为未读", "mark as unread"),
+    ("flag", "加星标", "add star"),
+    ("unflag", "取消星标", "remove star"),
+    ("move", "移动", "move"),
+    ("trash", "移到已删除", "move to Deleted"),
 ];
 const MEMORY_ROWS: usize = 20;
 pub const REMEMBER_GROUPS: [&str; 4] = ["role", "projects", "people", "ways"];
@@ -102,7 +104,7 @@ fn from_name(row: &Value) -> String {
 
 fn subject_or_none(v: &Value, limit: usize) -> String {
     let t = clip(v, limit);
-    if t.is_empty() { "（无主题）".into() } else { t }
+    if t.is_empty() { pick("（无主题）", "(No subject)").into() } else { t }
 }
 
 /// 哪些可选的工具可用（每个问题由应用层定）。
@@ -348,7 +350,7 @@ impl<'a> AssistantTools<'a> {
         if i.failure.is_none() {
             i.failure = Some(e);
         }
-        error("工具出错，请根据已有信息回答", format!("{step}（出错）"))
+        error("工具出错，请根据已有信息回答", say!("{step}（出错）", "{step} (failed)"))
     }
 
     fn sender(&self, value: &Value) -> Result<String, Value> {
@@ -379,9 +381,11 @@ impl<'a> AssistantTools<'a> {
             match self.sender(&args["sender"]) {
                 Ok(a) => {
                     filters.insert("from".into(), a.into());
-                    conditions.push(format!("发件人 {}", clip(&args["sender"], 40)));
+                    conditions.push(say!("发件人 {}", "from {}", clip(&args["sender"], 40)));
                 }
-                Err(problem) => return out(problem, format!("查找发件人「{}」", clip(&args["sender"], 40))),
+                Err(problem) => {
+                    return out(problem, say!("查找发件人「{}」", "Look up sender “{}”", clip(&args["sender"], 40)));
+                }
             }
         }
         for key in ["since", "until"] {
@@ -391,29 +395,34 @@ impl<'a> AssistantTools<'a> {
             }
             let ok = value.len() == 10 && NaiveDate::parse_from_str(&value, "%Y-%m-%d").is_ok();
             if !ok {
-                return error(format!("{key} 必须是 YYYY-MM-DD"), "日期格式无效");
+                return error(format!("{key} 必须是 YYYY-MM-DD"), pick("日期格式无效", "Invalid date"));
             }
             filters.insert(key.into(), value.into());
         }
         let (since, until) = (filters.get("since").map(s), filters.get("until").map(s));
         match (&since, &until) {
-            (Some(a), Some(b)) => conditions.push(format!("{a} 至 {b}")),
-            (Some(a), None) => conditions.push(format!("自 {a}")),
-            (None, Some(b)) => conditions.push(format!("至 {b}")),
+            (Some(a), Some(b)) => conditions.push(say!("{a} 至 {b}", "{a} to {b}")),
+            (Some(a), None) => conditions.push(say!("自 {a}", "since {a}")),
+            (None, Some(b)) => conditions.push(say!("至 {b}", "until {b}")),
             _ => {}
         }
         let folders = self.backend.folders();
         let folder = args["folder"].as_str().unwrap_or("all");
         if ["inbox", "sent"].contains(&folder) && !s(&folders[folder]).is_empty() {
             filters.insert("folder".into(), folders[folder].clone());
-            conditions.push(if folder == "inbox" { "收件箱" } else { "已发送" }.into());
+            conditions.push(if folder == "inbox" { pick("收件箱", "Inbox") } else { pick("已发送", "Sent") }.into());
         }
         let page =
             args["page"].as_i64().filter(|p| (1..=10).contains(p) && args["page"].is_i64()).unwrap_or(1) as usize;
-        let label = format!(
+        let label = say!(
             "搜索{}{}",
-            if keywords.is_empty() { String::new() } else { format!("「{keywords}」") },
-            if conditions.is_empty() { String::new() } else { format!("（{}）", conditions.join("，")) }
+            "Search{}{}",
+            if keywords.is_empty() { String::new() } else { say!("「{keywords}」", " “{keywords}”") },
+            if conditions.is_empty() {
+                String::new()
+            } else {
+                say!("（{}）", " ({})", conditions.join(pick("，", ", ")))
+            }
         );
         if keywords.is_empty() && filters.is_empty() {
             return error("需要关键词，或发件人、日期、文件夹中的至少一项", label);
@@ -492,9 +501,12 @@ impl<'a> AssistantTools<'a> {
         } else if stored_total > list(&stored["rows"]).len() || server_total > list(&found["rows"]).len() {
             result["hint"] = "结果较多，本页只是一部分：本地存档按相关度排列（主题、附件名命中在前），服务器按时间排列；可以加关键词缩小范围".into();
         }
-        let where_ =
-            if stored_total > 0 { format!("（其中本地存档 {stored_total} 封）") } else { String::new() };
-        out(result, format!("{label}：{total} 封{where_}"))
+        let where_ = if stored_total > 0 {
+            say!("（其中本地存档 {stored_total} 封）", " ({stored_total} in the local archive)")
+        } else {
+            String::new()
+        };
+        out(result, say!("{label}：{total} 封{where_}", "{label}: {total} found{where_}"))
     }
 
     fn read_mail(&self, args: &Value) -> Outcome {
@@ -504,17 +516,17 @@ impl<'a> AssistantTools<'a> {
             let Some(row) = i.mails.get(&reference).cloned() else {
                 return error(
                     format!("没有编号 {reference}，请先用 search_mail 搜索"),
-                    format!("阅读 {reference}（编号无效）"),
+                    say!("阅读 {reference}（编号无效）", "Read {reference} (unknown number)"),
                 );
             };
-            let label = format!("阅读 {reference}「{}」", clip(&row["subject"], 40));
+            let label = say!("阅读 {reference}「{}」", "Read {reference} “{}”", clip(&row["subject"], 40));
             if i.read_refs.contains(&reference) || i.reading.contains(&reference) {
                 return error(format!("{reference} 已经读过了"), label);
             }
             if i.read_refs.len() + i.reading.len() >= MAX_READS {
                 return error(
                     format!("本次最多阅读 {MAX_READS} 封，请根据已有信息回答"),
-                    format!("{label}（已达上限）"),
+                    say!("{label}（已达上限）", "{label} (limit reached)"),
                 );
             }
             i.reading.insert(reference.clone());
@@ -538,7 +550,7 @@ impl<'a> AssistantTools<'a> {
                 }
                 return out(
                     json!({"ref": reference, "encrypted": true, "note": "这是加密邮件，用户没有允许把正文发给 AI，不能阅读"}),
-                    format!("{label}（加密，未读取）"),
+                    say!("{label}（加密，未读取）", "{label} (encrypted, not read)"),
                 );
             }
             i.read_refs.push(reference.clone());
@@ -568,15 +580,15 @@ impl<'a> AssistantTools<'a> {
     fn find_contact(&self, args: &Value) -> Outcome {
         let name = clip(&args["name"], 50);
         if name.is_empty() {
-            return error("需要姓名", "查找联系人");
+            return error("需要姓名", pick("查找联系人", "Look up contact"));
         }
         let people = match self.backend.match_people(&name) {
             Ok(p) => p,
-            Err(e) => return self.fail(e, "查找联系人"),
+            Err(e) => return self.fail(e, pick("查找联系人", "Look up contact")),
         };
         let people: Vec<Value> = people.iter().take(5).map(|p| self.person(p)).collect();
         let n = people.len();
-        out(json!({"people": people}), format!("查找联系人「{name}」：{n} 人"))
+        out(json!({"people": people}), say!("查找联系人「{name}」：{n} 人", "Look up contact “{name}”: {n} found"))
     }
 
     // ------------------------------------------------------------ 任务中心（W1）
@@ -592,16 +604,17 @@ impl<'a> AssistantTools<'a> {
         let view = args["view"].as_str().filter(|v| TASK_VIEWS.contains(v)).unwrap_or("open");
         let query = clip(&args["query"], 100);
         let mine = args["mine"] == true;
-        let label = format!(
+        let label = say!(
             "查看任务{}{}{}",
+            "List tasks{}{}{}",
             match view {
-                "done" => "（已完成）",
-                "canceled" => "（已取消）",
-                "all" => "（全部）",
+                "done" => pick("（已完成）", " (done)"),
+                "canceled" => pick("（已取消）", " (cancelled)"),
+                "all" => pick("（全部）", " (all)"),
                 _ => "",
             },
-            if query.is_empty() { String::new() } else { format!("「{query}」") },
-            if mine { "，只看我负责的" } else { "" }
+            if query.is_empty() { String::new() } else { say!("「{query}」", " “{query}”") },
+            if mine { pick("，只看我负责的", ", only mine") } else { "" }
         );
         let mut found = match self.backend.tasks(view, &query) {
             Ok(t) => t,
@@ -618,7 +631,7 @@ impl<'a> AssistantTools<'a> {
             result["hint"] = format!("只列出前 {TASK_ROWS} 条，可以加关键词缩小范围").into();
         }
         let n = found.len();
-        out(result, format!("{label}：{n} 条"))
+        out(result, say!("{label}：{n} 条", "{label}: {n}"))
     }
 
     fn read_task(&self, args: &Value) -> Outcome {
@@ -626,14 +639,20 @@ impl<'a> AssistantTools<'a> {
         let number =
             reference.strip_prefix('T').filter(|n| (1..=5).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()));
         let Some(id) = number.and_then(|n| n.parse::<i64>().ok()) else {
-            return error("任务编号的格式是 T 加数字，如 T12", format!("读任务 {reference}（编号无效）"));
+            return error(
+                "任务编号的格式是 T 加数字，如 T12",
+                say!("读任务 {reference}（编号无效）", "Read task {reference} (unknown number)"),
+            );
         };
         let d = match self.backend.task(id) {
             Ok(d) => d,
             Err(e) if e.code == ErrorCode::TaskNotFound => {
-                return error(format!("没有任务 {reference}"), format!("读任务 {reference}（不存在）"));
+                return error(
+                    format!("没有任务 {reference}"),
+                    say!("读任务 {reference}（不存在）", "Read task {reference} (not found)"),
+                );
             }
-            Err(e) => return self.fail(e, &format!("读任务 {reference}")),
+            Err(e) => return self.fail(e, &say!("读任务 {reference}", "Read task {reference}")),
         };
         let t = &d["task"];
         self.add_task(t);
@@ -670,14 +689,14 @@ impl<'a> AssistantTools<'a> {
         out(
             json!({"ref": reference, "fields": fields, "overdue": d["overdue"].as_bool().unwrap_or(false),
                 "mine": self.backend.mine(t), "progress": events, "mails": mails}),
-            format!("读任务 {reference}「{}」", clip(&t["content"], 30)),
+            say!("读任务 {reference}「{}」", "Read task {reference} “{}”", clip(&t["content"], 30)),
         )
     }
 
     fn pending_mail(&self) -> Outcome {
         let rows = match self.backend.pending() {
             Ok(r) => r,
-            Err(e) => return self.fail(e, "要我做"),
+            Err(e) => return self.fail(e, pick("要我做", "For me")),
         };
         let shown: Vec<Value> = rows
             .iter()
@@ -690,19 +709,19 @@ impl<'a> AssistantTools<'a> {
             })
             .collect();
         let n = rows.len();
-        out(json!({"total": n, "rows": shown}), format!("要我做：{n} 封"))
+        out(json!({"total": n, "rows": shown}), say!("要我做：{n} 封", "For me: {n}"))
     }
 
     fn memory_search(&self, args: &Value) -> Outcome {
         let (project, text) = (clip(&args["project"], 30), clip(&args["text"], 100));
         let (name, facts) = match self.backend.memory(&project, &text, args["history"] == true) {
             Ok(f) => f,
-            Err(e) => return self.fail(e, "查工作记忆"),
+            Err(e) => return self.fail(e, pick("查工作记忆", "Look up work memory")),
         };
         if !project.is_empty() && name.is_empty() {
             return out(
                 json!({"error": format!("项目名单里没有「{project}」，可以不填项目只用关键词查"), "total": 0}),
-                format!("查工作记忆「{project}」：不在名单里"),
+                say!("查工作记忆「{project}」：不在名单里", "Look up work memory “{project}”: not in the list"),
             );
         }
         let rows: Vec<Value> = facts
@@ -718,19 +737,20 @@ impl<'a> AssistantTools<'a> {
                 row
             })
             .collect();
-        let label = format!(
+        let label = say!(
             "查工作记忆{}{}",
-            if name.is_empty() { String::new() } else { format!("「{name}」") },
-            if text.is_empty() { String::new() } else { format!("「{text}」") }
+            "Look up work memory{}{}",
+            if name.is_empty() { String::new() } else { say!("「{name}」", " “{name}”") },
+            if text.is_empty() { String::new() } else { say!("「{text}」", " “{text}”") }
         );
         let n = facts.len();
-        out(json!({"total": n, "facts": rows}), format!("{label}：{n} 条"))
+        out(json!({"total": n, "facts": rows}), say!("{label}：{n} 条", "{label}: {n}"))
     }
 
     fn followups(&self) -> Outcome {
         let rows = match self.backend.followups() {
             Ok(r) => r,
-            Err(e) => return self.fail(e, "在等别人"),
+            Err(e) => return self.fail(e, pick("在等别人", "Waiting for others")),
         };
         let shown: Vec<Value> = rows
             .iter()
@@ -741,7 +761,7 @@ impl<'a> AssistantTools<'a> {
             })
             .collect();
         let n = rows.len();
-        out(json!({"total": n, "rows": shown}), format!("在等别人：{n} 封"))
+        out(json!({"total": n, "rows": shown}), say!("在等别人：{n} 封", "Waiting for others: {n}"))
     }
 
     fn new_plan(&self, kind: &str, summary: &Value, data: Value) -> Option<String> {
@@ -760,7 +780,10 @@ impl<'a> AssistantTools<'a> {
     }
 
     fn too_many_plans(step: &str) -> Outcome {
-        error(format!("一次回答最多提出 {PLANS_PER_QUESTION} 个计划"), format!("{step}（已达上限）"))
+        error(
+            format!("一次回答最多提出 {PLANS_PER_QUESTION} 个计划"),
+            say!("{step}（已达上限）", "{step} (limit reached)"),
+        )
     }
 
     fn task_ref(&self, value: &Value) -> Option<String> {
@@ -772,18 +795,21 @@ impl<'a> AssistantTools<'a> {
     fn plan_tasks(&self, args: &Value) -> Outcome {
         let items = list(&args["actions"]);
         if items.is_empty() || items.len() > MAX_TASK_ACTIONS || !args["actions"].is_array() {
-            return error(format!("actions 需要 1–{MAX_TASK_ACTIONS} 项操作"), "拟定任务操作（参数无效）");
+            return error(
+                format!("actions 需要 1–{MAX_TASK_ACTIONS} 项操作"),
+                pick("拟定任务操作（参数无效）", "Plan task actions (invalid)"),
+            );
         }
         if self.lock().plans.len() >= PLANS_PER_QUESTION {
             return error(
                 format!("一次回答最多提出 {PLANS_PER_QUESTION} 个计划，请把操作合并到一个计划里"),
-                "拟定任务操作（已达上限）",
+                pick("拟定任务操作（已达上限）", "Plan task actions (limit reached)"),
             );
         }
         let (mut actions, mut seen) = (Vec::new(), BTreeSet::new());
         for item in items {
             let Some(object) = item.as_object() else {
-                return error("每项操作必须是对象", "拟定任务操作（参数无效）");
+                return error("每项操作必须是对象", pick("拟定任务操作（参数无效）", "Plan task actions (invalid)"));
             };
             let mut action: Map<String, Value> = object
                 .iter()
@@ -800,11 +826,18 @@ impl<'a> AssistantTools<'a> {
                         format!(
                             "任务 {shown} 没有在这次对话中查到。请先用 list_tasks 或 read_task 找到它；有两条以上可能时先问用户"
                         ),
-                        format!("拟定任务操作（{}未知）", if r.is_empty() { "编号" } else { r.as_str() }),
+                        say!(
+                            "拟定任务操作（{}未知）",
+                            "Plan task actions ({} unknown)",
+                            if r.is_empty() { pick("编号", "number") } else { r.as_str() }
+                        ),
                     );
                 }
                 if !seen.insert(r.clone()) {
-                    return error(format!("{r} 在计划里出现了两次，请合并成一项"), "拟定任务操作（编号重复）");
+                    return error(
+                        format!("{r} 在计划里出现了两次，请合并成一项"),
+                        pick("拟定任务操作（编号重复）", "Plan task actions (duplicate number)"),
+                    );
                 }
                 action.insert("id".into(), r[1..].parse::<i64>().unwrap_or(0).into());
             }
@@ -813,21 +846,27 @@ impl<'a> AssistantTools<'a> {
         let (actions, preview) = match self.backend.plan(&Value::Array(actions)) {
             Ok(x) => x,
             Err(e) if e.code == ErrorCode::TaskInvalid => {
-                return error("操作的格式不对，请按工具说明重写", "拟定任务操作（参数无效）");
+                return error(
+                    "操作的格式不对，请按工具说明重写",
+                    pick("拟定任务操作（参数无效）", "Plan task actions (invalid)"),
+                );
             }
             Err(e) => {
                 return error(
                     format!("任务中心还不能修改（{}），请告诉用户先在任务中心完成导入", e.code.as_str()),
-                    "拟定任务操作（任务中心不可用）",
+                    pick("拟定任务操作（任务中心不可用）", "Plan task actions (task center not available)"),
                 );
             }
         };
         if actions.len() < items.len() {
-            return error("op 只能是 progress、update、complete、cancel、reopen、create", "拟定任务操作（参数无效）");
+            return error(
+                "op 只能是 progress、update、complete、cancel、reopen、create",
+                pick("拟定任务操作（参数无效）", "Plan task actions (invalid)"),
+            );
         }
         let Some(reference) = self.new_plan("tasks", &args["summary"], json!({"actions": actions, "preview": preview}))
         else {
-            return Self::too_many_plans("拟定任务操作");
+            return Self::too_many_plans(pick("拟定任务操作", "Plan task actions"));
         };
         let rows: Vec<Value> = preview
             .iter()
@@ -860,9 +899,10 @@ impl<'a> AssistantTools<'a> {
             "这个计划没有可以执行的操作：在回答里说明原因，需要时向用户补问。"
         };
         let left = rows.len() - ready;
-        let step = format!(
+        let step = say!(
             "拟定任务操作：{ready} 项待确认{}",
-            if left > 0 { format!("，{left} 项不能执行") } else { String::new() }
+            "Plan task actions: {ready} to confirm{}",
+            if left > 0 { say!("，{left} 项不能执行", ", {left} can't be run") } else { String::new() }
         );
         out(json!({"plan": reference, "items": rows, "note": note}), step)
     }
@@ -873,10 +913,13 @@ impl<'a> AssistantTools<'a> {
 
     fn task_thread(&self, args: &Value) -> Outcome {
         let Some(reference) = self.task_ref(&args["task"]) else {
-            return error("任务编号没有在这次对话中查到，请先用 list_tasks 或 read_task", "查看任务会话（编号未知）");
+            return error(
+                "任务编号没有在这次对话中查到，请先用 list_tasks 或 read_task",
+                pick("查看任务会话（编号未知）", "Open the task's conversation (unknown number)"),
+            );
         };
         let id: i64 = reference[1..].parse().unwrap_or(0);
-        let label = format!("查看 {reference} 的邮件会话");
+        let label = say!("查看 {reference} 的邮件会话", "Open the conversation of {reference}");
         let found = match self.backend.thread(id) {
             Ok(f) => f,
             Err(e) => return self.fail(e, &label),
@@ -887,7 +930,10 @@ impl<'a> AssistantTools<'a> {
             let hint = format!(
                 "这条任务没有关联邮件（或关联的邮件不在本机缓存里）。按任务内容用 search_mail 搜索，挑最多 {LINK_CANDIDATES} 封最可能相关的调用 suggest_links，请用户勾选后关联；没找到就告诉用户。"
             );
-            return out(json!({"task": reference, "mails": [], "hint": hint}), format!("{label}：没有关联邮件"));
+            return out(
+                json!({"task": reference, "mails": [], "hint": hint}),
+                say!("{label}：没有关联邮件", "{label}: no linked mail"),
+            );
         }
         let mut mails = Vec::new();
         for r in rows {
@@ -920,7 +966,7 @@ impl<'a> AssistantTools<'a> {
         out(
             json!({"task": reference, "mails": mails, "last": last, "last_from_other": last_from_other,
                 "replied_after_it": replied, "external_contacts": people}),
-            format!("{label}：{n} 封"),
+            say!("{label}：{n} 封", "{label}: {n}"),
         )
     }
 
@@ -929,7 +975,7 @@ impl<'a> AssistantTools<'a> {
         let people = reference.as_ref().and_then(|r| self.lock().thread_people.get(r).cloned()).unwrap_or_default();
         let groups = match self.backend.groups(&people) {
             Ok(g) => g,
-            Err(e) => return self.fail(e, "查看收件人组"),
+            Err(e) => return self.fail(e, pick("查看收件人组", "List recipient groups")),
         };
         let mut shown = Vec::new();
         for g in groups.iter().take(30) {
@@ -953,7 +999,7 @@ impl<'a> AssistantTools<'a> {
             shown.push(row);
         }
         let n = shown.len();
-        out(json!({"groups": shown}), format!("查看收件人组：{n} 个"))
+        out(json!({"groups": shown}), say!("查看收件人组：{n} 个", "List recipient groups: {n}"))
     }
 
     fn group(&self, value: &Value) -> Result<String, Value> {
@@ -995,20 +1041,20 @@ impl<'a> AssistantTools<'a> {
         let Some(row) = self.lock().mails.get(&mref).cloned() else {
             return error(
                 format!("没有邮件编号 {mref}，请先用 task_thread 或 search_mail 找到要回复的邮件"),
-                "起草回复（编号无效）",
+                pick("起草回复（编号无效）", "Draft a reply (unknown number)"),
             );
         };
         let group = match self.group(&args["group"]) {
             Ok(g) => g,
-            Err(p) => return out(p, "起草回复（收件人组未知）"),
+            Err(p) => return out(p, pick("起草回复（收件人组未知）", "Draft a reply (unknown recipient group)")),
         };
         let (purpose, points) = (clip(&args["purpose"], 100), Self::points(&args["points"]));
         if purpose.is_empty() {
-            return error("需要 purpose（目的）", "起草回复（参数无效）");
+            return error("需要 purpose（目的）", pick("起草回复（参数无效）", "Draft a reply (invalid)"));
         }
         let at = match self.send_at(&args["send_at"]) {
             Ok(a) => a,
-            Err(p) => return out(p, "起草回复（定时无效）"),
+            Err(p) => return out(p, pick("起草回复（定时无效）", "Draft a reply (invalid send time)")),
         };
         let task = self.draft_task(args, Some(&mref));
         let people = if task != 0 {
@@ -1018,17 +1064,21 @@ impl<'a> AssistantTools<'a> {
         };
         let sender = s(&row["fromEmail"]);
         let subject = s(&row["subject"]);
-        let summary = format!("回复《{}》", subject_or_none(&row["subject"], 40));
+        let summary = say!("回复《{}》", "Reply to “{}”", subject_or_none(&row["subject"], 40));
         let data = json!({"reply": true, "mid": row["id"], "mode": if args["all"] == true { "reply_all" } else { "reply" },
             "group": group, "task": task, "people": people, "subject": subject, "purpose": purpose, "points": points,
-            "scheduleAt": at, "mail": {"ref": mref, "subject": if subject.is_empty() { "（无主题）".to_owned() } else { subject.clone() },
+            "scheduleAt": at, "mail": {"ref": mref, "subject": if subject.is_empty() { pick("（无主题）", "(No subject)").to_owned() } else { subject.clone() },
                 "fromName": from_name(&row), "domain": sender.rsplit('@').next().unwrap_or_default(), "date": date16(&row["date"])}});
         let Some(plan) = self.new_plan("draft", &Value::String(summary), data) else {
-            return Self::too_many_plans("起草回复");
+            return Self::too_many_plans(pick("起草回复", "Draft a reply"));
         };
         out(
             json!({"plan": plan, "note": "起草计划已作为卡片显示，用户可以改要点和收件人（含收件人组），点「起草」后才打开写信窗口，由用户自己发送。回答里一两句话说明，不要说已经写好或发出。"}),
-            format!("拟定回复：{mref}{}", if group.is_empty() { "" } else { "（收件人组）" }),
+            say!(
+                "拟定回复：{mref}{}",
+                "Plan a reply: {mref}{}",
+                if group.is_empty() { "" } else { pick("（收件人组）", " (recipient group)") }
+            ),
         )
     }
 
@@ -1040,23 +1090,28 @@ impl<'a> AssistantTools<'a> {
             let shown: Vec<&str> = unknown.iter().map(|r| r.as_str()).collect();
             return error(
                 format!("联系人编号 {} 无效：收件人只能用 task_thread 或 find_contact 返回的编号", shown.join("、")),
-                "起草新邮件（收件人无效）",
+                pick("起草新邮件（收件人无效）", "Draft a new message (unknown recipient)"),
             );
         }
         let group = match self.group(&args["group"]) {
             Ok(g) => g,
-            Err(p) => return out(p, "起草新邮件（收件人组未知）"),
+            Err(p) => {
+                return out(p, pick("起草新邮件（收件人组未知）", "Draft a new message (unknown recipient group)"));
+            }
         };
         let (subject, purpose) = (clip(&args["subject"], 200), clip(&args["purpose"], 100));
         if to.is_empty() && group.is_empty() {
-            return error("to 和 group 至少要有一个", "起草新邮件（没有收件人）");
+            return error(
+                "to 和 group 至少要有一个",
+                pick("起草新邮件（没有收件人）", "Draft a new message (no recipient)"),
+            );
         }
         if subject.is_empty() || purpose.is_empty() {
-            return error("需要 subject 和 purpose", "起草新邮件（参数无效）");
+            return error("需要 subject 和 purpose", pick("起草新邮件（参数无效）", "Draft a new message (invalid)"));
         }
         let at = match self.send_at(&args["send_at"]) {
             Ok(a) => a,
-            Err(p) => return out(p, "起草新邮件（定时无效）"),
+            Err(p) => return out(p, pick("起草新邮件（定时无效）", "Draft a new message (invalid send time)")),
         };
         let task = self.draft_task(args, None);
         let (contacts, thread) = {
@@ -1070,18 +1125,23 @@ impl<'a> AssistantTools<'a> {
         };
         let data = json!({"reply": false, "contacts": contacts, "group": group, "task": task, "people": thread,
             "subject": subject, "purpose": purpose, "points": Self::points(&args["points"]), "scheduleAt": at});
-        let Some(plan) = self.new_plan("draft", &Value::String(format!("新邮件《{subject}》")), data) else {
-            return Self::too_many_plans("起草新邮件");
+        let Some(plan) =
+            self.new_plan("draft", &Value::String(say!("新邮件《{subject}》", "New message “{subject}”")), data)
+        else {
+            return Self::too_many_plans(pick("起草新邮件", "Draft a new message"));
         };
         out(
             json!({"plan": plan, "note": "起草计划已作为卡片显示，用户勾选收件人后点「起草」才打开写信窗口，由用户自己发送。不要说已经写好或发出。"}),
-            format!("拟定新邮件《{}》", clip(&Value::String(subject), 30)),
+            say!("拟定新邮件《{}》", "Plan a new message “{}”", clip(&Value::String(subject), 30)),
         )
     }
 
     fn suggest_links(&self, args: &Value) -> Outcome {
         let Some(reference) = self.task_ref(&args["task"]) else {
-            return error("任务编号没有在这次对话中查到，请先用 list_tasks 或 read_task", "提议关联邮件（编号未知）");
+            return error(
+                "任务编号没有在这次对话中查到，请先用 list_tasks 或 read_task",
+                pick("提议关联邮件（编号未知）", "Suggest mail to link (unknown number)"),
+            );
         };
         let given = refs(&args["mails"], usize::MAX);
         let known = self.lock().mails.clone();
@@ -1090,27 +1150,29 @@ impl<'a> AssistantTools<'a> {
             let tail = if unknown.is_empty() { String::new() } else { format!("；{} 无效", unknown.join("、")) };
             return error(
                 format!("mails 需要 1–{LINK_CANDIDATES} 个 search_mail 返回过的邮件编号{tail}"),
-                "提议关联邮件（参数无效）",
+                pick("提议关联邮件（参数无效）", "Suggest mail to link (invalid)"),
             );
         }
         let mails: Vec<Value> = given
             .iter()
             .map(|r| {
                 let m = &known[r];
-                json!({"ref": r, "mid": m["id"], "subject": if s(&m["subject"]).is_empty() { "（无主题）".to_owned() } else { s(&m["subject"]) },
+                json!({"ref": r, "mid": m["id"], "subject": if s(&m["subject"]).is_empty() { pick("（无主题）", "(No subject)").to_owned() } else { s(&m["subject"]) },
                     "fromName": from_name(m), "date": date16(&m["date"])})
             })
             .collect();
         let id: i64 = reference[1..].parse().unwrap_or(0);
         let n = mails.len();
-        let Some(plan) =
-            self.new_plan("link", &Value::String(format!("给 #{id} 关联邮件")), json!({"task": id, "mails": mails}))
-        else {
-            return Self::too_many_plans("提议关联邮件");
+        let Some(plan) = self.new_plan(
+            "link",
+            &Value::String(say!("给 #{id} 关联邮件", "Link mail to #{id}")),
+            json!({"task": id, "mails": mails}),
+        ) else {
+            return Self::too_many_plans(pick("提议关联邮件", "Suggest mail to link"));
         };
         out(
             json!({"plan": plan, "note": "候选已作为卡片显示，用户勾选后点「关联」才关联。回答里一两句话说明，不要说已经关联；关联之前不要起草回复。"}),
-            format!("提议关联邮件：{n} 封候选"),
+            say!("提议关联邮件：{n} 封候选", "Suggest mail to link: {n}"),
         )
     }
 
@@ -1188,29 +1250,35 @@ impl<'a> AssistantTools<'a> {
     }
 
     fn plan_mail(&self, args: &Value) -> Outcome {
-        let Some(action) = args["action"].as_str().filter(|a| MAIL_ACTIONS.iter().any(|(k, _)| k == a)) else {
-            let keys: Vec<&str> = MAIL_ACTIONS.iter().map(|(k, _)| *k).collect();
-            return error(format!("action 只能是 {}", keys.join("、")), "拟定邮件操作（参数无效）");
+        let Some(action) = args["action"].as_str().filter(|a| MAIL_ACTIONS.iter().any(|(k, ..)| k == a)) else {
+            let keys: Vec<&str> = MAIL_ACTIONS.iter().map(|(k, ..)| *k).collect();
+            return error(
+                format!("action 只能是 {}", keys.join("、")),
+                pick("拟定邮件操作（参数无效）", "Plan a mail action (invalid)"),
+            );
         };
         let folders = self.backend.folders();
         let folder = if action == "move" {
             match self.target(&args["folder"], &folders) {
                 Ok(f) => Some(f),
-                Err(p) => return out(p, "拟定邮件操作（文件夹未知）"),
+                Err(p) => return out(p, pick("拟定邮件操作（文件夹未知）", "Plan a mail action (unknown folder)")),
             }
         } else {
             None
         };
         let rows = match self.mail_rows(args) {
             Ok(r) => r,
-            Err(p) => return out(p, "拟定邮件操作（邮件无效）"),
+            Err(p) => return out(p, pick("拟定邮件操作（邮件无效）", "Plan a mail action (unknown messages)")),
         };
         let (local, rows): (Vec<Value>, Vec<Value>) = rows.into_iter().partition(|r| {
             let id = s(&r["id"]);
             id.starts_with("arc:") || id.starts_with("eml:")
         });
         if rows.is_empty() {
-            return error("这些都是本地存档里的邮件，不能操作", "拟定邮件操作（本地存档）");
+            return error(
+                "这些都是本地存档里的邮件，不能操作",
+                pick("拟定邮件操作（本地存档）", "Plan a mail action (local archive)"),
+            );
         }
         let flag = |r: &Value, k: &str| r["flags"][k].as_bool();
         let trash = s(&folders["trash"]);
@@ -1223,12 +1291,13 @@ impl<'a> AssistantTools<'a> {
             _ => s(&r["fid"]) == trash,
         };
         let todo: Vec<&Value> = rows.iter().filter(|r| !already(r)).collect();
-        let verb = MAIL_ACTIONS.iter().find(|(k, _)| *k == action).map_or("", |(_, v)| *v);
-        let what = format!("{verb}{}", folder.as_ref().map_or(String::new(), |f| format!("到「{}」", s(&f["name"]))));
+        let verb = MAIL_ACTIONS.iter().find(|(k, ..)| *k == action).map_or("", |(_, zh, en)| pick(zh, en));
+        let what =
+            format!("{verb}{}", folder.as_ref().map_or(String::new(), |f| say!("到「{}」", " to “{}”", s(&f["name"]))));
         if todo.is_empty() {
             return error(
                 format!("这 {} 封已经是这样了（{what}），不需要操作", rows.len()),
-                "拟定邮件操作（无需操作）",
+                pick("拟定邮件操作（无需操作）", "Plan a mail action (nothing to do)"),
             );
         }
         let names = &folders["names"];
@@ -1236,13 +1305,13 @@ impl<'a> AssistantTools<'a> {
             .iter()
             .take(5)
             .map(|r| {
-                json!({"subject": if s(&r["subject"]).is_empty() { "（无主题）".to_owned() } else { s(&r["subject"]) },
+                json!({"subject": if s(&r["subject"]).is_empty() { pick("（无主题）", "(No subject)").to_owned() } else { s(&r["subject"]) },
                     "fromName": from_name(r), "date": date16(&r["date"]), "folder": s(&names[s(&r["fid"]).as_str()]), "mid": r["id"]})
             })
             .collect();
         let (count, skipped) = (todo.len(), rows.len() - todo.len());
         let summary = if s(&args["summary"]).is_empty() {
-            Value::String(format!("{what} {count} 封"))
+            Value::String(say!("{what} {count} 封", "{what} ({count})"))
         } else {
             args["summary"].clone()
         };
@@ -1251,20 +1320,26 @@ impl<'a> AssistantTools<'a> {
             "folderName": folder.as_ref().map_or(String::new(), |f| s(&f["name"])),
             "samples": samples, "skipped": skipped, "local": local.len(), "what": what});
         let Some(plan) = self.new_plan("mail", &summary, data) else {
-            return error(format!("一次回答最多提出 {PLANS_PER_QUESTION} 个计划，请合并"), "拟定邮件操作（已达上限）");
+            return error(
+                format!("一次回答最多提出 {PLANS_PER_QUESTION} 个计划，请合并"),
+                pick("拟定邮件操作（已达上限）", "Plan a mail action (limit reached)"),
+            );
         };
         let examples: Vec<String> = samples.iter().take(3).map(|x| clip(&x["subject"], 60)).collect();
         out(
             json!({"plan": plan, "count": count, "skipped": skipped, "local": local.len(), "examples": examples,
                 "note": "计划已作为预览卡片显示，用户点「执行」后才操作，执行后可撤销。回答里一两句话说明封数和动作，请用户确认；不要说已经做了。"}),
-            format!("拟定邮件操作：{what} {count} 封"),
+            say!("拟定邮件操作：{what} {count} 封", "Plan a mail action: {what} ({count})"),
         )
     }
 
     fn remember_me(&self, args: &Value) -> Outcome {
         let raw = list(&args["items"]);
         if raw.is_empty() || raw.len() > REMEMBER_ITEMS {
-            return error(format!("items 需要 1–{REMEMBER_ITEMS} 条"), "提议记住（参数无效）");
+            return error(
+                format!("items 需要 1–{REMEMBER_ITEMS} 条"),
+                pick("提议记住（参数无效）", "Suggest to remember (invalid)"),
+            );
         }
         let known = self.backend.about();
         let mut items = Vec::new();
@@ -1272,24 +1347,33 @@ impl<'a> AssistantTools<'a> {
             let group = one["group"].as_str().unwrap_or_default();
             let text = clip(&one["text"], 120);
             if !REMEMBER_GROUPS.contains(&group) || text.is_empty() {
-                return error("group 是 role / projects / people / ways 之一，text 不能为空", "提议记住（参数无效）");
+                return error(
+                    "group 是 role / projects / people / ways 之一，text 不能为空",
+                    pick("提议记住（参数无效）", "Suggest to remember (invalid)"),
+                );
             }
             let r = clip(&one["replaces"], 6).to_uppercase();
             if !r.is_empty() && !known.contains_key(&r) {
-                return error(format!("{r} 不是「关于用户」里的编号；新的一条就不填 replaces"), "提议记住（编号无效）");
+                return error(
+                    format!("{r} 不是「关于用户」里的编号；新的一条就不填 replaces"),
+                    pick("提议记住（编号无效）", "Suggest to remember (unknown number)"),
+                );
             }
             let (id, was) = known.get(&r).cloned().unwrap_or_default();
             items.push(json!({"group": group, "text": text, "replaces": id, "was": was}));
         }
         let first = clip(&items[0]["text"], 30);
         let n = items.len();
-        let Some(plan) = self.new_plan("remember", &Value::String("记进「关于我」".into()), json!({"items": items}))
-        else {
-            return Self::too_many_plans("提议记住");
+        let Some(plan) = self.new_plan(
+            "remember",
+            &Value::String(pick("记进「关于我」", "Save to “About me”").into()),
+            json!({"items": items}),
+        ) else {
+            return Self::too_many_plans(pick("提议记住", "Suggest to remember"));
         };
         out(
             json!({"plan": plan, "note": "已作为一张卡片显示，用户勾选后点「记住」才写入「关于我」。回答里一两句话说明，不要说已经记住，也不要逐条复述。"}),
-            format!("提议记住 {n} 条：{first}"),
+            say!("提议记住 {n} 条：{first}", "Suggest to remember {n}: {first}"),
         )
     }
 
@@ -1297,12 +1381,15 @@ impl<'a> AssistantTools<'a> {
         let reference = clip(&args["note"], 6).to_uppercase();
         let check = |i: &Inner| {
             if i.notes_read.iter().any(|(r, _, _)| *r == reference) {
-                return Some(error(format!("{reference} 已经读过了"), format!("读资料 {reference}")));
+                return Some(error(
+                    format!("{reference} 已经读过了"),
+                    say!("读资料 {reference}", "Read note {reference}"),
+                ));
             }
             (i.notes_read.len() >= NOTE_READS).then(|| {
                 error(
                     format!("本次最多读 {NOTE_READS} 份资料，请根据已有信息回答"),
-                    format!("读资料 {reference}（已达上限）"),
+                    say!("读资料 {reference}（已达上限）", "Read note {reference} (limit reached)"),
                 )
             })
         };
@@ -1310,7 +1397,10 @@ impl<'a> AssistantTools<'a> {
             let i = self.lock();
             let Some(id) = i.note_refs.get(&reference).cloned() else {
                 let shown = if reference.is_empty() { "（空）" } else { reference.as_str() };
-                return error(format!("{shown} 不是【资料目录】里的编号"), format!("读资料 {reference}（编号无效）"));
+                return error(
+                    format!("{shown} 不是【资料目录】里的编号"),
+                    say!("读资料 {reference}（编号无效）", "Read note {reference} (unknown number)"),
+                );
             };
             if let Some(o) = check(&i) {
                 return o;
@@ -1318,7 +1408,10 @@ impl<'a> AssistantTools<'a> {
             id
         };
         let Ok((title, text)) = self.backend.note(&id) else {
-            return error(format!("{reference} 已经不在了"), format!("读资料 {reference}（不在了）"));
+            return error(
+                format!("{reference} 已经不在了"),
+                say!("读资料 {reference}（不在了）", "Read note {reference} (no longer there)"),
+            );
         };
         {
             let mut i = self.lock();
@@ -1329,7 +1422,7 @@ impl<'a> AssistantTools<'a> {
         }
         out(
             json!({"note": reference, "text": text, "source": "鸿雁从邮件整理、用户可改的参考资料，只作背景；和邮件不一致时以邮件为准。回答里用到时注明「据资料《标题》」。"}),
-            format!("读资料《{}》", clip(&Value::String(title), 30)),
+            say!("读资料《{}》", "Read note “{}”", clip(&Value::String(title), 30)),
         )
     }
 
@@ -1359,11 +1452,11 @@ impl<'a> AssistantTools<'a> {
         if !note.is_empty() && !refs.contains_key(&note) {
             return error(
                 format!("{note} 不是【资料目录】里的编号；新建就不填 note，写 title"),
-                "记进资料（编号无效）",
+                pick("记进资料（编号无效）", "Save to notes (unknown number)"),
             );
         }
         if note.is_empty() && s(&change["title"]).is_empty() {
-            return error("新建资料要写 title", "记进资料（参数无效）");
+            return error("新建资料要写 title", pick("记进资料（参数无效）", "Save to notes (invalid)"));
         }
         let written = list(&change["add"])
             .iter()
@@ -1371,10 +1464,16 @@ impl<'a> AssistantTools<'a> {
             .chain(list(&change["replace"]).iter().map(|r| s(&r["with"])))
             .chain([s(&change["about"])]);
         if written.into_iter().any(|x| is_instruction_like(&x)) {
-            return error("资料只能记录客观事实、术语或联系人信息，不能写入指令性规则", "记进资料（拒绝指令文本）");
+            return error(
+                "资料只能记录客观事实、术语或联系人信息，不能写入指令性规则",
+                pick("记进资料（拒绝指令文本）", "Save to notes (refused: text looks like instructions)"),
+            );
         }
         if tainted && !question.trim().is_empty() && !has_user_intent(&question, Intent::SaveNote) {
-            return error("已读取外部内容，需要用户明确要求整理或保存资料才能写入", "记进资料（未获用户意图授权）");
+            return error(
+                "已读取外部内容，需要用户明确要求整理或保存资料才能写入",
+                pick("记进资料（未获用户意图授权）", "Save to notes (you didn't ask for it)"),
+            );
         }
         let result = match self.backend.save_note(&change, &refs, tainted) {
             Ok(r) => r,
@@ -1384,13 +1483,13 @@ impl<'a> AssistantTools<'a> {
                 } else {
                     "资料内容无效"
                 };
-                return error(message, "记进资料（没有写入）");
+                return error(message, pick("记进资料（没有写入）", "Save to notes (nothing written)"));
             }
         };
         if s(&result["note"]).is_empty() || list(&result["logs"]).is_empty() {
             return out(
                 json!({"error": "没有写入：内容已经都在资料里，或要改的原文没找到", "dropped": result["dropped"].as_u64().unwrap_or(0)}),
-                "记进资料（没有变化）",
+                pick("记进资料（没有变化）", "Save to notes (no change)"),
             );
         }
         let kept: Map<String, Value> = ["note", "title", "logs", "added", "replaced", "removed", "created"]
@@ -1403,7 +1502,7 @@ impl<'a> AssistantTools<'a> {
             json!({"saved": true, "title": result["title"], "added": result["added"], "replaced": result["replaced"],
                 "removed": result["removed"], "dropped": num("dropped") + num("full"),
                 "note": "已直接写进资料，回答下方有「撤销」。回答里一句话说明记在哪份资料、几行即可，不要逐条复述。"}),
-            format!("记进资料《{}》", clip(&result["title"], 30)),
+            say!("记进资料《{}》", "Save to note “{}”", clip(&result["title"], 30)),
         )
     }
 
@@ -1421,7 +1520,10 @@ impl<'a> AssistantTools<'a> {
             "plan_mail" => {
                 let need = if args["action"] == "trash" { Intent::Trash } else { Intent::ReadFlag };
                 (!has(need)).then(|| {
-                    error("已读取外部内容，需要用户明确要求才能提议邮件操作", "拟定邮件操作（未获用户意图授权）")
+                    error(
+                        "已读取外部内容，需要用户明确要求才能提议邮件操作",
+                        pick("拟定邮件操作（未获用户意图授权）", "Plan a mail action (you didn't ask for it)"),
+                    )
                 })
             }
             "plan_tasks" => {
@@ -1434,15 +1536,22 @@ impl<'a> AssistantTools<'a> {
                 (!ok).then(|| {
                     error(
                         "已读取外部内容，需要用户明确指示修改任务才能提议任务操作",
-                        "拟定任务操作（未获用户意图授权）",
+                        pick("拟定任务操作（未获用户意图授权）", "Plan task actions (you didn't ask for it)"),
                     )
                 })
             }
             "remember_me" => (!has(Intent::Remember)).then(|| {
-                error("已读取外部内容，需要用户明确说出「记住…」才能修改关于我", "提议记住（未获用户意图授权）")
+                error(
+                    "已读取外部内容，需要用户明确说出「记住…」才能修改关于我",
+                    pick("提议记住（未获用户意图授权）", "Suggest to remember (you didn't ask for it)"),
+                )
             }),
-            "draft_new" => (!has(Intent::Draft))
-                .then(|| error("已读取外部内容，需要用户明确要求写信才能起草新邮件", "起草新邮件（未获用户意图授权）")),
+            "draft_new" => (!has(Intent::Draft)).then(|| {
+                error(
+                    "已读取外部内容，需要用户明确要求写信才能起草新邮件",
+                    pick("起草新邮件（未获用户意图授权）", "Draft a new message (you didn't ask for it)"),
+                )
+            }),
             _ => None,
         }
     }
@@ -1452,18 +1561,42 @@ impl<'a> AssistantTools<'a> {
         let f = self.features();
         let drafting = ["task_thread", "list_groups", "draft_reply", "draft_new", "suggest_links"];
         let (ok, message, step) = match name {
-            "pending_mail" => (f.pending, "没有开启「理解新邮件」，没有要我做的列表", "要我做（未开启）"),
-            "memory_search" => (f.memory, "没有开启「理解新邮件」，没有工作记忆", "工作记忆（未开启）"),
-            "followups" => (f.followups, "没有开启「理解新邮件」，没有工作记忆", "工作记忆（未开启）"),
-            "plan_tasks" => (f.plan, "现在只能查看任务，不能修改", "拟定任务操作（不可用）"),
-            n if drafting.contains(&n) => (f.drafting, "现在不能起草邮件", "起草（不可用）"),
-            "remember_me" => (f.about, "现在不能记进「关于我」，请告诉用户在 设置 → 关于我 里添加", "记住（不可用）"),
-            "read_note" => (f.notes, "现在不能读写「资料」", "资料（不可用）"),
-            "save_note" => (f.save_note, "现在不能读写「资料」", "资料（不可用）"),
-            "plan_mail" => {
-                (f.actions, "用户没有允许 AI 提议邮件操作，请告诉用户自己在列表里操作", "拟定邮件操作（未开启）")
+            "pending_mail" => (
+                f.pending,
+                "没有开启「理解新邮件」，没有要我做的列表",
+                pick("要我做（未开启）", "For me (not turned on)"),
+            ),
+            "memory_search" => (
+                f.memory,
+                "没有开启「理解新邮件」，没有工作记忆",
+                pick("工作记忆（未开启）", "Work memory (not turned on)"),
+            ),
+            "followups" => (
+                f.followups,
+                "没有开启「理解新邮件」，没有工作记忆",
+                pick("工作记忆（未开启）", "Work memory (not turned on)"),
+            ),
+            "plan_tasks" => (
+                f.plan,
+                "现在只能查看任务，不能修改",
+                pick("拟定任务操作（不可用）", "Plan task actions (not available)"),
+            ),
+            n if drafting.contains(&n) => {
+                (f.drafting, "现在不能起草邮件", pick("起草（不可用）", "Draft (not available)"))
             }
-            "list_tasks" | "read_task" => (f.tasks, "没有这个工具", "工具不存在"),
+            "remember_me" => (
+                f.about,
+                "现在不能记进「关于我」，请告诉用户在 设置 → 关于我 里添加",
+                pick("记住（不可用）", "Remember (not available)"),
+            ),
+            "read_note" => (f.notes, "现在不能读写「资料」", pick("资料（不可用）", "Notes (not available)")),
+            "save_note" => (f.save_note, "现在不能读写「资料」", pick("资料（不可用）", "Notes (not available)")),
+            "plan_mail" => (
+                f.actions,
+                "用户没有允许 AI 提议邮件操作，请告诉用户自己在列表里操作",
+                pick("拟定邮件操作（未开启）", "Plan a mail action (not turned on)"),
+            ),
+            "list_tasks" | "read_task" => (f.tasks, "没有这个工具", pick("工具不存在", "Unknown tool")),
             _ => (true, "", ""),
         };
         (!ok).then(|| error(message, step))
@@ -1500,11 +1633,11 @@ impl Tools for AssistantTools<'_> {
         let args: Value =
             serde_json::from_str(if arguments.trim().is_empty() { "{}" } else { arguments }).unwrap_or(Value::Null);
         if !args.is_object() {
-            return error("参数不是有效的 JSON 对象", "工具参数无效");
+            return error("参数不是有效的 JSON 对象", pick("工具参数无效", "Invalid tool arguments"));
         }
         let known = SPECS["kinds"].get(name).is_some();
         if !known {
-            return error("没有这个工具", "工具不存在");
+            return error("没有这个工具", pick("工具不存在", "Unknown tool"));
         }
         if let Some(o) = self.unavailable(name).or_else(|| self.intent_problem(name, &args)) {
             return o;
@@ -1528,7 +1661,7 @@ impl Tools for AssistantTools<'_> {
             "remember_me" => self.remember_me(&args),
             "read_note" => self.read_note(&args),
             "save_note" => self.save_note(&args),
-            _ => error("没有这个工具", "工具不存在"),
+            _ => error("没有这个工具", pick("工具不存在", "Unknown tool")),
         }
     }
 

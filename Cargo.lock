@@ -1659,6 +1659,7 @@ dependencies = [
 name = "hy-preview"
 version = "0.1.0"
 dependencies = [
+ "hy-core",
  "regex",
  "roxmltree",
  "serde",

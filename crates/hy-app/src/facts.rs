@@ -1,7 +1,9 @@
 //! 工作记忆（M2/M3）：项目清单、事实时间线、本周你需要知道的、人物卡片、在等别人。
 
 use crate::{App, Args};
+use hy_ai::language::{for_reader, saved_in_current, stamp};
 use hy_core::error::{AppError, AppResult, ErrorCode};
+use hy_core::i18n::pick;
 use hy_core::project::Project;
 use hy_memory::facts::{self, Fact, norm};
 use hy_memory::store::MemoryStore;
@@ -354,7 +356,7 @@ impl App {
             .collect();
         let account = self.account()?;
         let mut saved: Map<String, Value> = account.cache.get("memoryBriefs").unwrap_or_default();
-        if !refresh && let Some(kept) = saved.get(&key) {
+        if !refresh && let Some(kept) = saved.get(&key).filter(|s| saved_in_current(s)) {
             let mut out = kept.clone();
             out["cached"] = json!(true);
             return Ok(out);
@@ -378,10 +380,11 @@ impl App {
                     .collect(),
             })
             .collect();
-        let content =
-            self.ai_call(&hy_ai::weekly::build_messages(&asked, &start, &end), hy_ai::weekly::WEEK_TOKENS, true)?;
-        let result = json!({"from": start, "to": end, "projects": hy_ai::weekly::parse(&content, &names)?,
+        let messages = for_reader(hy_ai::weekly::build_messages(&asked, &start, &end), "brief 和 points ");
+        let content = self.ai_call(&messages, hy_ai::weekly::WEEK_TOKENS, true)?;
+        let mut result = json!({"from": start, "to": end, "projects": hy_ai::weekly::parse(&content, &names)?,
             "model": client.model(), "at": chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()});
+        stamp(&mut result);
         saved.remove(&key);
         saved.insert(key, result.clone());
         let skip = saved.len().saturating_sub(8);
@@ -448,7 +451,7 @@ impl App {
                 .collect();
             let mut v = serde_json::to_value(r).map_err(|_| invalid())?;
             v["waiting"] = json!(waiting);
-            v["toNames"] = json!(names.join("、"));
+            v["toNames"] = json!(names.join(pick("、", ", ")));
             out.push((waiting, v));
         }
         out.sort_by_key(|a| std::cmp::Reverse(a.0));
