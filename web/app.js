@@ -285,14 +285,14 @@ const confirmDialog = (title, text, okText = T('确定'), danger = false) => pro
 // 正文大小: the steps offered in 设置; Ctrl+wheel and Ctrl +/-/0 over a mail walk the same ones. The frame is
 // zoomed from outside, so the mail lays itself out again at the new size (wide tables included).
 const bodyZoom = () => (S.prefs || {}).bodyZoom || 100;
-let zoomToast = null, zoomTimer = 0;
+let zoomToast = null;
 function stepBodyZoom(dir) {
   const steps = $$('#pref-zoom option').map((o) => +o.value), i = steps.indexOf(bodyZoom());
   const next = dir ? steps[Math.max(0, Math.min(steps.length - 1, i + dir))] : 100;
-  S.prefs.bodyZoom = next;
+  S.prefs.bodyZoom = next; $('#pref-zoom').value = next;
   document.documentElement.style.setProperty('--body-zoom', next / 100);
   if (zoomToast && zoomToast.isConnected) $('span', zoomToast).textContent = T`正文大小 ${next}%`; else zoomToast = toast(T`正文大小 ${next}%`, { ms: 1500 });
-  clearTimeout(zoomTimer); zoomTimer = setTimeout(() => api('setPrefs', { values: { bodyZoom: next } }).catch(fail), 500);
+  settingChanged('bodyZoom', 500);
 }
 function zoomWheel(e) { if (!e.ctrlKey || !S.message) return; e.preventDefault(); stepBodyZoom(e.deltaY < 0 ? 1 : -1); }
 $('.reader-scroll').addEventListener('wheel', zoomWheel, { passive: false });
@@ -848,7 +848,7 @@ function renderList() {
   }
   const mine = localRows();
   if (!rows.length && !mine) {
-    html = `<div class="list-foot">${S.local === 'scheduled' ? T('没有等待发出的邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`;
+    html = `<div class="list-foot">${S.local === 'scheduled' ? S.pendingError || T('没有等待发出的邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`;
   } else if (S.more && !S.search) {
     // A button, not just a note: a page that failed or was skipped can always be asked for again.
     const shown = T`已显示 ${S.rows.length} 封` + (S.total != null ? T` / 共 ${S.total} 封` : '');
@@ -863,6 +863,7 @@ function renderList() {
   MOTION.flip(snap);
   const unread = S.rows.filter((r) => !r.flags.read).length;
   $('#list-sub').textContent = S.search ? '' : (S.total != null ? T`${S.total} 封` : '') ;
+  if (S.local === 'scheduled') renderPending();
   if (S.filter !== 'all' && S.more && rows.length < 15 && !S.loading && !S.search) loadList(false);
   loadThreadCounts();
   void unread;
@@ -1275,6 +1276,7 @@ async function unscheduleMessage(target) {
 
 async function editScheduled(mid) {
   if (!(await confirmDialog(T('重新编辑定时邮件'), T('开始编辑会先取消当前的定时发送，转为草稿在写信窗口打开；修改内容或时间后，请重新点击「定时发送」。'), T('重新编辑')))) return;
+  if (!(await keepOpenLetter())) return;
   try {
     const draft = await api('editScheduled', { mid });
     if (S.message && S.message.id === mid) {
@@ -1778,10 +1780,10 @@ async function refreshScheduled() {
   try {
     const res = await api('scheduled');
     armScheduled(res.rows); scheduledGone(res.rows);
-    S.scheduled = res.rows.length;
+    S.scheduled = res.rows.length; S.pendingError = '';
     if (S.local === 'scheduled') { S.rows = res.rows; S.total = res.rows.length; S.more = false; renderList(); }
     renderPending();
-  } catch (e) { if (S.local === 'scheduled') $('#mail-list').innerHTML = localRows() + `<div class="list-foot">${esc(e.message)}</div>`; }
+  } catch (e) { S.pendingError = esc(e.message); if (S.local === 'scheduled') { S.rows = []; S.total = 0; S.more = false; renderList(); } }
 }
 // 待发送 stands in the sidebar only while something waits (or it is open).
 function renderPending() {
@@ -1804,6 +1806,7 @@ async function openLocalDraft(id) {
   try { const draft = await api('restoreDraft', { local_id: id }); await reopenDraft(() => openComposer(draft)); } catch (err) { fail(err); }
 }
 async function deleteLocalDraft(id) {
+  if (C.draft && C.draft.localId === id && !$('#composer').classList.contains('hidden')) { $('#cmp-discard').click(); return; }  // Open now: the same as 丢弃.
   const row = $(`#mail-list .row[data-id="${CSS.escape(id)}"]`);
   if (row) MOTION.list($('#mail-list'), () => row.remove());
   const mine = pendingDelete(id);
@@ -1815,25 +1818,29 @@ async function deleteLocalDraft(id) {
 
 // ---------------------------------------------------------------- composer
 const C = { draft: null, dirty: false, timer: null, fields: {} };
+// -> the letter opened, null when none was: whoever goes on to write into it checks that it is still C.draft.
 async function startCompose(mode, mid, extra = {}, mids = null) {
-  if (!(await keepOpenLetter())) return;
   try {
     const box = mode === 'new' && !mid && !mids ? currentBox() : null;
     const draft = await api('compose', box ? { mode, mid, mailbox: box.id } : mids ? { mode, mids } : { mode, mid });
     if (mid && mode !== 'new') draft.sourceMid = mid;  // 已回复 / 已转发 on its 要我做 card (understand.js) once it goes out.
     Object.assign(draft, extra);
-    openComposer(draft);
-  } catch (err) { fail(err); }
+    return (await reopenDraft(() => openComposer(draft))) ? draft : null;
+  } catch (err) { fail(err); return null; }
 }
-
+// Anything in the open letter that is not in a draft yet (points typed for AI 写信 are put into its body first).
+function letterUnsaved() { if (!C.draft) return false; keepPoints(); return C.dirty || !!C.saving; }
 // Another letter is about to take the window: the open one is kept as a draft first, one click away. false: it could not be saved, nothing changes.
 async function keepOpenLetter() {
-  if (!C.draft || $('#composer').classList.contains('hidden') || !C.dirty) return true;
+  if (C.sending) { toast(T('正在发送这封邮件，请稍等'), { error: true }); return false; }
+  if (!letterUnsaved()) return true;
   const { localId, serverDraftId } = C.draft;
-  if (!(await saveDraft(true))) { toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false; }
+  while (letterUnsaved()) if (!(await saveDraft(true))) { toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return false; }
   toast(T('正在写的那封已存为草稿'), { action: localId && !serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(localId) } : null });
   return true;
 }
+// Files read or picked for a letter go into that letter only.
+function sameLetter(letter) { if (C.draft === letter) return true; toast(T('写信窗口换了一封，文件没有添加'), { error: true }); return false; }
 
 // 边写边看: in a wide window the letter is a column beside the mail, so the list, search and other mail stay
 // usable (and copyable) while it is written; in a narrow one it floats. 收起 folds it to a bar; nothing in it changes.
@@ -1896,8 +1903,11 @@ function openComposer(draft) {
     if (!(draft.to || []).length) $('.chips[data-field="to"] input').focus();
     else { const ed = $('#cmp-editor'); ed.focus(); const r = document.createRange(); r.setStart(ed, 0); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
   }, 30);
+  startAutosave();
+}
+function startAutosave() {
   clearInterval(C.timer);
-  C.timer = setInterval(() => { if (C.dirty) saveDraft(true, false); }, 20000);  // Autosave stays local.
+  C.timer = setInterval(() => { if (C.dirty && !C.sending) saveDraft(true, false); }, 20000);  // Autosave stays local.
 }
 
 function chipEl(addr) {
@@ -2052,7 +2062,7 @@ function addAttachments(list) {
   if (total > 20 * 1048576 || atts.length > 20) toast(T('附件总计不能超过 20 MB / 20 个，发送前请删减'), { error: true });
   C.dirty = true; renderAtts();
 }
-$('#cmp-attach').onclick = async () => { try { addAttachments(await api('pickFiles')); } catch (err) { fail(err); } };
+$('#cmp-attach').onclick = async () => { const letter = C.draft; try { const files = await api('pickFiles'); if (files.length && sameLetter(letter)) addAttachments(files); } catch (err) { fail(err); } };
 function readFile(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -2066,14 +2076,14 @@ composer.addEventListener('dragleave', (e) => { if (!composer.contains(e.related
 composer.addEventListener('drop', async (e) => {
   if (!e.dataTransfer.files.length) return;
   e.preventDefault(); $('#cmp-drop').classList.add('hidden');
-  let files = Array.from(e.dataTransfer.files);
+  let files = Array.from(e.dataTransfer.files); const letter = C.draft;
   if (e.target.closest && e.target.closest('#cmp-editor')) {
     // Pictures dropped onto the text go into the body where they were dropped.
     const images = files.filter(isBodyImage);
     files = files.filter((f) => !isBodyImage(f));
     if (images.length) await insertImageFiles(images, document.caretRangeFromPoint(e.clientX, e.clientY));
   }
-  if (files.length) addAttachments(await Promise.all(files.map(readFile)));
+  if (files.length) { const read = await Promise.all(files.map(readFile)); if (sameLetter(letter)) addAttachments(read); }
 });
 // Excel / Word / WPS put the look of a copied table (borders, fills, bold headers) in a <style>
 // block by class name; Chromium drops that block on paste and keeps only the bare classes, so
@@ -2187,7 +2197,7 @@ $('#sig-color').oninput = (e) => execIn($('#pref-signature'), 'foreColor', e.tar
 
 // send: the copy that leaves (mentions lose their editing-only attributes).
 function collectDraft(send = false) {
-  const html = cleanPicked($('#cmp-editor').innerHTML);
+  const html = cleanPicked(settledHtml());
   const value = { ...C.draft, from: $('#cmp-from').value || C.draft.from, to: chipsValue('to'), cc: chipsValue('cc'), bcc: chipsValue('bcc'),
     subject: $('#cmp-subject').value, html: send ? outgoingHtml(html) : html };
   value.encrypt = encryptOn();
@@ -2254,34 +2264,46 @@ $('#cmp-schedule-chip button').onclick = () => {
 };
 $('#cmp-receipt').onchange = () => { C.dirty = true; };
 // server: a draft opened from the server's 草稿箱 is written back there (never when encrypted).
-async function saveDraft(quiet, server = !!(C.draft && C.draft.serverDraftId)) {
-  if (!C.draft) return null;
+// One save at a time, each for the letter it began with: C.dirty is cleared as the copy is taken, so what is
+// typed meanwhile counts as unsaved, and the answer never lands on a letter opened since.
+async function saveDraft(quiet, server) {
+  while (C.saving) await C.saving;
+  const letter = C.draft; if (!letter) return null;
+  let done; C.saving = new Promise((r) => { done = r; });
+  const say = (text) => { if (C.draft === letter) $('#cmp-status').textContent = text; };
+  PENDING_DELETE.delete(letter.localId);  // Saved again: a deletion still waiting out its 撤销 must not take it.
   try {
-    const res = await api('saveDraft', { value: collectDraft(), server });
-    C.draft.revision = res.revision; C.dirty = false;
+    const value = collectDraft(); C.dirty = false;
+    const res = await api('saveDraft', { value, server: server === undefined ? !!letter.serverDraftId : server });
+    letter.revision = res.revision;
     const time = new Date().toTimeString().slice(0, 5);
-    if (res.serverDraftId) { C.draft.serverDraftId = res.serverDraftId; serverDraftSaved(); }
-    $('#cmp-status').textContent = res.serverError ? T('已保存到本机 ') + time : (res.serverDraftId ? T('已保存到服务器草稿箱 ') : T('已保存 ')) + time;
+    if (res.serverDraftId) { letter.serverDraftId = res.serverDraftId; serverDraftSaved(); }
+    say(res.serverError ? T('已保存到本机 ') + time : (res.serverDraftId ? T('已保存到服务器草稿箱 ') : T('已保存 ')) + time);
     if (res.serverError) toast(res.serverError, { error: res.serverErrorCode !== 'DRAFT_ENCRYPTED_LOCAL' });
     else if (!quiet) toast(res.serverDraftId ? T('草稿已保存到服务器草稿箱') : T('草稿已保存到本机'));
     refreshDraftCount();
     return res;
-  } catch (err) { $('#cmp-status').textContent = T('草稿保存失败'); if (!quiet) fail(err); return null; }
+  } catch (err) { if (C.draft === letter) C.dirty = true; say(T('草稿保存失败')); if (!quiet) fail(err); return null; } finally { C.saving = null; done(); }
 }
 bindClearInvalid($('#composer'));
 async function sendMail() {
+  if (C.sending || !C.draft) return;
+  const letter = C.draft; C.sending = true;
+  try { while (C.saving) await C.saving; await sendLetter(letter); } finally { C.sending = false; }
+}
+async function sendLetter(letter) {
   clearFieldInvalid($('#composer'));
   const value = collectDraft(true);
   if (!value.to.length && !value.cc.length && !value.bcc.length) { markFieldInvalid($('#composer'), '.chips[data-field="to"]'); toast(T('请至少填写一个收件人（必填）'), { error: true }); return; }
   const bad = [...value.to, ...value.cc, ...value.bcc].map((a) => parseAddressList(a)[0]).filter((p) => !EMAIL_RE.test(p.email));
   if (bad.length) { toast(T`收件人地址无效：${bad[0].email}`, { error: true }); return; }
-  if (value.scheduleAt && value.scheduleAt < Date.now() + 60000) { toast(T('定时发送时间已过，请重新选择'), { error: true }); pickSchedule(); return; }
+  if (value.scheduleAt && value.scheduleAt < Date.now() + 60000) { toast(T('定时发送时间已过，请重新选择'), { error: true }); setTimeout(pickSchedule, 0); return; }
   if (value.scheduleAt && value.encrypt) {
     // The server accepts scheduling only for ordinary mail; never fall back to plaintext silently.
     const now = await promptDialog({ title: T('加密邮件不能定时发送'), okText: T('立即加密发送'), collect: () => true,
       text: T('服务器只接受普通邮件的定时发送。你可以现在就加密发送，或者取消后关闭加密再定时（关闭加密需要你自己确认）。') });
     if (!now) return;
-    C.draft.scheduleAt = null; value.scheduleAt = null; renderSchedule();
+    letter.scheduleAt = null; value.scheduleAt = null; renderSchedule();
   }
   if (!value.subject.trim() && !(await confirmDialog(T('没有主题'), T('这封邮件没有主题，仍要发送吗？'), T('仍然发送')))) return;
   const text = $('#cmp-editor').innerText;
@@ -2292,7 +2314,7 @@ async function sendMail() {
   $('#cmp-status').textContent = (value.attachments || []).length ? T('正在上传附件并发送…') : T('正在发送…');
   try {
     const res = await api('send', { value, hold: true });
-    C.draft.revision = res.revision;
+    letter.revision = res.revision;
     if (res.state === 'NeedsCertificates') {
       $('#cmp-status').textContent = T('部分收件人没有加密证书');
       const plain = await promptDialog({ title: T('无法加密发送'),
@@ -2333,13 +2355,17 @@ async function sendMail() {
 function closeComposer(sent) {
   clearInterval(C.timer);
   if ($('#composer').contains(document.activeElement)) document.activeElement.blur();
-  $('#composer').classList.add('hidden'); $('#composer').classList.remove('max', 'min'); placeComposer(null); hideSuggest(); dockComposer();
-  if (!sent && C.dirty) {
-    const id = C.draft && C.draft.localId;
-    saveDraft(true).then((res) => res && !res.serverError && toast(res.serverDraftId ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'),
-      { action: id && !res.serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(id) } : null }));
+  $('#composer').classList.add('hidden'); $('#composer').classList.remove('max', 'min', 'dock'); placeComposer(null); hideSuggest(); dockComposer();
+  if (!sent && letterUnsaved()) {
+    const letter = C.draft, id = letter.localId;
+    saveDraft(true).then((res) => {
+      if (res) { if (!res.serverError) toast(res.serverDraftId ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'), { action: id && !res.serverDraftId ? { label: T('继续写'), run: () => openLocalDraft(id) } : null }); return; }
+      if (C.draft !== letter) return;
+      $('#composer').classList.remove('hidden'); dockComposer(); startAutosave();  // Not saved: the letter comes back.
+      toast(T('草稿保存失败，邮件还在写信窗口里'), { error: true });
+    });
   }
-  if (sent) C.draft = null;
+  if (sent) { C.draft = null; C.dirty = false; if (C.ai) { C.ai = null; renderComposeAi(); } }
 }
 $('#cmp-send').onclick = sendMail;
 $('#cmp-save').onclick = () => saveDraft(false);
@@ -2378,7 +2404,8 @@ const PENDING_DELETE = new Map();  // localId -> the token of the discard that m
 function pendingDelete(id) { const token = {}; PENDING_DELETE.set(id, token); return () => PENDING_DELETE.get(id) === token && PENDING_DELETE.delete(id); }
 async function reopenDraft(open) { if (!(await keepOpenLetter())) return false; open(); return true; }
 $('#cmp-discard').onclick = () => {
-  if (!C.draft) return;
+  if (!C.draft || C.sending) return;
+  keepPoints();
   const snap = { ...collectDraft(), html: $('#cmp-editor').innerHTML, attachments: [...(C.draft.attachments || [])],
     encrypt: C.encrypt, sign: C.sign };
   const id = C.draft.localId, mine = id ? pendingDelete(id) : () => false;
@@ -2502,7 +2529,7 @@ $('#btn-cert-forget').onclick = async () => {
 };
 $('#pref-lang').value = LANG;
 $('#pref-lang').onchange = async (e) => {  // 重新载入页面才换文字：正在写的信先存好。
-  if (C.draft && !$('#composer').classList.contains('hidden') && C.dirty && !(await saveDraft(true))) {
+  if (letterUnsaved() && !(await saveDraft(true))) {
     e.target.value = LANG; toast(T('正在写的邮件没能保存，先保存或关闭它再试'), { error: true }); return;
   }
   try { await api('setLanguage', { language: e.target.value }); location.reload(); } catch (err) { e.target.value = LANG; fail(err); }
@@ -2567,7 +2594,8 @@ function saveSettingsNow() {
     try {
       const prefs = await api('setPrefs', { values });
       if (seq === settingsSeq) S.prefs = prefs;
-      applyTheme(S.prefs.theme, S.prefs.density);
+      if ('bodyZoom' in values) document.documentElement.style.setProperty('--body-zoom', bodyZoom() / 100);
+      if (Object.keys(values).some((k) => k !== 'bodyZoom')) applyTheme(S.prefs.theme, S.prefs.density);  // It draws the open mail again.
       if ('hiddenFolders' in values) renderFolders();
       if ('pollSeconds' in values) api('startSync', { seconds: prefs.pollSeconds });
       if ('autostart' in values && prefs.autostart !== values.autostart) { $('#pref-autostart').checked = !!prefs.autostart; toast(T('本机不允许修改开机启动项'), { error: true }); }
@@ -2594,7 +2622,7 @@ $('#btn-cert').onclick = () => unlockCertificate();
 async function quitApp() {
   await saveSettingsNow();
   // A letter being written is kept as a draft first, as closing the composer would.
-  if (!$('#composer').classList.contains('hidden') && C.dirty) await saveDraft(true).catch(() => {});
+  if (letterUnsaved()) await saveDraft(true).catch(() => {});
   api('quit').catch(() => {});
 }
 $('#btn-quit').onclick = quitApp;

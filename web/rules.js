@@ -491,6 +491,7 @@ const _openSettings = openSettings;
 openSettings = function (page, item) {
   _openSettings();
   RL.show(typeof page === 'string' ? page : 'general');
+  if (item && item.closest('#nt-pane, #me-pane-me')) meTab(item.closest('#nt-pane') ? 'notes' : 'me');
   if (item) setTimeout(() => {
     item.scrollIntoView({ block: 'center' }); item.classList.remove('st-found'); void item.offsetWidth; item.classList.add('st-found');
     const field = item.querySelector('input, select, button, [contenteditable]'); if (field) field.focus({ preventScroll: true });

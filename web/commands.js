@@ -199,7 +199,7 @@ if (typeof document !== 'undefined') {
       if (paneHidden(pane.dataset.pane)) continue;
       for (const el of $$('h3, .pref-row, .check', pane)) {
         if (el.closest('.side-picks, #uc-enc-folders, #uc-rules, .me-group, #mem-projects, .nt-split') || (el.matches('#pref-accent-row') && S.prefs.theme !== 'color')) continue;
-        const name = settingName(el), field = el.id || (el.querySelector('[id]') || {}).id;
+        const name = settingName(el), field = el.id || (el.querySelector('input[id], select[id], textarea[id]') || el.querySelector('[id]') || {}).id;
         if (name && name !== page) add(T('设置') + ' · ' + page, 'settings', name, () => openSettings(pane.dataset.pane, el), SETTING_WORDS[field] || []);
       }
     }

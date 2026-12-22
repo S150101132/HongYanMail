@@ -141,6 +141,13 @@ function streamCall(method, params, onDelta) {
   S.streams.set(req, onDelta);
   return api(method, { ...params, req }).finally(() => S.streams.delete(req));
 }
+// The letter as it would be kept now: text the AI is still writing counts as ordinary paragraphs.
+function settledHtml() {
+  const ed = $('#cmp-editor'); if (!$('.ai-draft', ed)) return ed.innerHTML;
+  const copy = ed.cloneNode(true);
+  $$('.ai-draft', copy).forEach((n) => { n.insertAdjacentHTML('beforebegin', n.dataset.text ? textHtml(n.textContent) : '<p><br></p>'); n.remove(); });
+  return copy.innerHTML;
+}
 function textHtml(text) {
   return text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
 }
@@ -151,8 +158,7 @@ async function writeReply(m, idea, way = 'new') {
   if (!idea && !note.trim()) { toast(T('请选一个回复方向，或写下你想怎么回')); return; }
   const mode = ($('#ai-reply-mode') || {}).value || 'reply';
   if (idea && idea.to) { writeFollowup(m, idea, note, state, way === 'reply' ? mode : ''); return; }
-  await startCompose(mode, m.id);
-  if ($('#composer').classList.contains('hidden')) return;
+  if (!(await startCompose(mode, m.id))) return;
   try {
     await streamIntoComposer('draftReply', { mid: m.id, idea: idea ? `${idea.label}：${idea.hint}` : '', note, allow_encrypted: !!state.allow });
   } catch (err) { if (err.code !== 'AI_CANCELLED') fail(err); }
@@ -164,12 +170,13 @@ async function writeReply(m, idea, way = 'new') {
 // to 抄送. Encryption is the composer's as usual.
 async function writeFollowup(m, idea, note, state, replyMode) {
   let subject = String(m.subject || '').trim();
-  if (replyMode) await startCompose(replyMode, m.id);
+  let letter;
+  if (replyMode) letter = await startCompose(replyMode, m.id);
   else {
     for (let prev = null; prev !== subject;) { prev = subject; subject = subject.replace(SUBJECT_PREFIX, '').trim(); }
-    await startCompose('new', null, { to: [idea.to], subject });
+    letter = await startCompose('new', null, { to: [idea.to], subject });
   }
-  if ($('#composer').classList.contains('hidden')) return;
+  if (!letter) return;
   const person = (a) => parseAddressList(a)[0];
   let cc = [];
   if (replyMode) {
@@ -187,7 +194,7 @@ async function writeFollowup(m, idea, note, state, replyMode) {
 }
 // A streamed body into the open composer, above the signature; errors go to the caller.
 async function streamIntoComposer(method, params) {
-  const ed = $('#cmp-editor');
+  const ed = $('#cmp-editor'), letter = C.draft;
   const live = document.createElement('div');
   live.className = 'ai-draft'; live.contentEditable = 'false'; live.textContent = T('AI 正在起草…');
   const first = ed.firstElementChild;
@@ -195,9 +202,9 @@ async function streamIntoComposer(method, params) {
   aiBusy(T('AI 正在起草…'));
   let text = '';
   try {
-    text = (await streamCall(method, params, (d) => { text += d; live.textContent = text; })).text;
+    text = (await streamCall(method, params, (d) => { text += d; live.textContent = text; if (C.draft === letter && text.trim()) { live.dataset.text = '1'; C.dirty = true; } })).text;
   } finally {
-    aiBusy('');
+    if (C.draft === letter) aiBusy('');  // Another letter may have been opened meanwhile.
     if (live.isConnected) {
       if (text.trim()) { live.insertAdjacentHTML('beforebegin', textHtml(text)); C.dirty = true; }
       else live.insertAdjacentHTML('beforebegin', '<p><br></p>');
@@ -254,6 +261,13 @@ function askPoints(source) {
     renderComposeAi(); $('#ai-note').focus();
   });
 }
+// Closing or leaving the letter while its points are still being typed: they go into its body, where AI 写信 finds them again.
+function keepPoints() {
+  const a = C.ai; if (!a || !a.ask) return;
+  const text = $('#ai-note').value.trim();
+  if (text) { const range = bodyRange(); range.collapse(true); range.insertNode(range.createContextualFragment(textHtml(text))); C.dirty = true; }
+  C.ai = null; renderComposeAi(); a.ask('');
+}
 function pointsForm(box, a) {
   box.innerHTML = `<div class="ai-head"><i data-icon="spark"></i><b>${esc(a.label)}</b><span class="muted small">${esc(a.part)}</span><span class="spacer"></span>` +
     `<button class="icon-btn sm" data-cai="close" title="${T('放弃')}"><i data-icon="close"></i></button></div>` +
@@ -268,21 +282,25 @@ function pointsForm(box, a) {
 async function writeFromNote() {
   if (C.ai && C.ai.loading) return;
   if (C.ai && C.ai.ask) { $('#ai-note').focus(); return; }
+  const letter = C.draft;
   const tables = ownTables(bodyRange());
   if (tables.length) {
     // Tables first; a body that is only tables stops there.
     if (!(await styleTablesByAi(tables)) || !rangeText(bodyRange(), 'table, img')) return;
   }
-  const body = bodyRange(), media = rangeHasMedia(body), source = !!(C.draft.sourceMid || C.draft.replySourceId);
-  let note = media ? '' : rangeText(body);
+  if (C.draft !== letter) return;
+  const media = rangeHasMedia(bodyRange()), source = !!(C.draft.sourceMid || C.draft.replySourceId);
+  let note = media ? '' : rangeText(bodyRange());
+  const fromBody = !!note;
   if (!note) {
     note = await askPoints(source);
     if (!note) return;
   }
   if (note.length > 8000) { toast(T('文字太长（最多 8000 字）'), { error: true }); return; }
   if (!(await aiWriteNotice(T`你写的要点${source ? T('和要回复的原邮件') : ''}会发送到「设置 → AI 助手」中配置的 AI 服务，签名不会发送。`))) return;
-  // A table or picture in the body stays: the mail goes in above it.
-  const range = body.cloneRange(); if (media) range.collapse(true);
+  if (C.draft !== letter) return;
+  // A table or picture in the body stays, and so does text typed while the points were asked for: the mail goes in above it.
+  const range = bodyRange(); if (!fromBody && (rangeHasMedia(range) || rangeText(range))) range.collapse(true);
   const d = C.draft, people = (field) => chipsValue(field).map((a) => parseAddressList(a)[0]).filter(Boolean).map((p) => ({ name: p.name || '', email: p.email }));
   const how = /^reply/.test(d.mode) ? 'reply' : /^forward/.test(d.mode) ? 'forward' : 'new';
   noteRun({ label: T('AI 写信'), range, part: source ? T('结合原邮件整理') : T('整理成正式邮件'),
@@ -453,7 +471,7 @@ function renderAiSettings() {
   bindClearInvalid(pane, errEl);
   api('aiSettings').then((a) => {
     if (seq !== aiRender) return;
-    aiState = { hasKey: !!a.hasKey, demo: !!a.demo };
+    aiState = { hasKey: !!a.hasKey, demo: !!a.demo, base: a.baseUrl };
     $('#ai-base').value = a.baseUrl; $('#ai-key').value = '';
     showProvider(providerOf(a.baseUrl));
     fillModels(a.model, [a.model]);
@@ -482,7 +500,7 @@ $('#ai-provider').onchange = async (e) => {
   showProvider(e.target.value); aiRender++;
   if (!p) {  // 其他: type the address and its key, then 保存 (the key goes with that address only).
     $('#ai-key').value = ''; $('#ai-key').placeholder = T('填这个服务的 Key'); $('#ai-clear').classList.add('hidden');
-    $('#ai-base').focus(); $('#ai-base').select(); return;
+    $('#ai-base').value = ''; $('#ai-key-req').classList.remove('hidden'); $('#ai-base').focus(); return;  // Never the last service's address: the key would go there.
   }
   try { await api('setAiSettings', { base_url: p.base, model: p.model }); settingsSaved(); renderAiSettings(); } catch (err) { fail(err); renderAiSettings(); }
 };
@@ -512,7 +530,8 @@ function validateAiForm() {
   const modelEl = $('#ai-model').classList.contains('hidden') ? '#ai-model-list' : '#ai-model';
   if (!v.model) { showFormError(pane, errEl, T('请填写或选择模型名称（必填）。'), modelEl); return null; }
   if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(v.model)) { showFormError(pane, errEl, T('模型名称不能包含空格或中文。'), modelEl); return null; }
-  if (!v.key && !aiState.hasKey && !aiState.demo) { showFormError(pane, errEl, T('请填写 API Key（必填）。'), '#ai-key'); return null; }
+  const saved = aiState.hasKey && v.base_url.replace(/\/+$/, '') === aiState.base.replace(/\/+$/, '');  // The stored key belongs to the stored address.
+  if (!v.key && !saved && !aiState.demo) { showFormError(pane, errEl, T('请填写 API Key（必填）。'), '#ai-key'); return null; }
   if (v.key && !/^[\x21-\x7e]{8,512}$/.test(v.key)) { showFormError(pane, errEl, T('API Key 格式无效（至少 8 位，不能包含空格或中文）。'), '#ai-key'); return null; }
   return v;
 }
@@ -540,10 +559,10 @@ $('#ai-save').onclick = async () => {
   const b = $('#ai-save'), failed = (text, err) => showFormError($('[data-pane="ai"]'), $('#ai-error'), text + ((err && err.message) || ''));
   b.disabled = true; b.textContent = T('正在测试…');
   try {
-    await api('setAiSettings', v); settingsSaved();
+    await api('setAiSettings', v); settingsSaved(); renderAiSettings();
     try { await api('aiTest'); toast(T('已保存，连接成功')); } catch (err) { failed(T('已保存，但连接没有成功。'), err); }
   } catch (err) { failed(T('没有保存。'), err); }
-  b.disabled = false; b.textContent = T('保存并测试连接'); renderAiSettings();
+  b.disabled = false; b.textContent = T('保存并测试连接');  // Not saved: what was typed stays.
 };
 $('#ai-clear').onclick = async () => {
   if (!(await confirmDialog(T('清除 API Key'), T('清除后「总结」将不可用，需要重新填写 Key。'), T('清除'), true))) return;
@@ -920,6 +939,7 @@ async function draftFromPlan(p) {
   }
   if (!(await keepOpenLetter())) return;
   openComposer(draft);
+  const letter = draft;
   $('#cmp-title').textContent += T(' · 助理起草');
   p.state = 'drafted'; renderAsk();
   const points = (p.points !== undefined ? p.points : d.points.join('\n')).split('\n').map((x) => x.trim()).filter(Boolean);
@@ -927,7 +947,7 @@ async function draftFromPlan(p) {
   for (;;) {
     try { await streamIntoComposer('assistantDraftWrite', { plan: p.id, points, allow_encrypted: allow }); return; } catch (err) {
       if (err.code === 'AI_ENCRYPTED_CONFIRM' && !allow && await confirmDialog(T('把加密邮件发送给 AI 服务？'),
-        T('要回复的邮件是加密的。起草需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封。'), T('发送并起草'))) { allow = true; continue; }
+        T('要回复的邮件是加密的。起草需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封。'), T('发送并起草'))) { if (C.draft !== letter) return; allow = true; continue; }
       if (err.code !== 'AI_CANCELLED') fail(err);
       return;
     }

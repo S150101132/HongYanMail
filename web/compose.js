@@ -31,6 +31,7 @@ function dropHold(localId) {
   return h;
 }
 async function undoSend(localId) {
+  if (!(await keepOpenLetter())) return;
   try {
     const draft = await api('cancelSend', { local_id: localId });
     dropHold(localId);
@@ -90,7 +91,7 @@ async function refreshOutbox() {
     const n2 = S.outbox.abandoned.length;
     toast(T`上次退出时有 ${n2} 封邮件还在撤销等待中，没有发出，已保留在本机草稿。`, { ms: 10000, action: { label: T('查看草稿'), run: showDrafts } });
   }
-  if (S.local === 'scheduled' && S.total != null) renderList();
+  if ((S.local === 'scheduled' && (S.total != null || localRows())) || (inDraftsFolder() && !S.loading)) renderList();
 }
 async function flushOutboxNow() {
   try {
@@ -112,6 +113,7 @@ on('outboxFlushed', outboxFlushed);
 async function outboxOpen(id) {
   const kind = id.slice(0, 2), key = id.slice(2);
   if (kind === 'q:') {
+    if (!(await keepOpenLetter())) return;
     await api('outboxRemove', { local_id: key }).catch(() => {});
     toast(T('已取消自动发送：修改后重新发送即可')); refreshOutbox();
     openLocalDraft(key);
@@ -167,12 +169,14 @@ function insertImageData(list, range) {
   document.execCommand('insertHTML', false, ok.map((a) => `<img src="data:${esc(a.type)};base64,${a.data}" alt="${esc(a.name)}" style="max-width:100%">`).join(''));
   C.dirty = true;
 }
-async function insertImageFiles(files, range) { insertImageData(await Promise.all(files.map(readFile)), range); }
+async function insertImageFiles(files, range) { const letter = C.draft, read = await Promise.all(files.map(readFile)); if (sameLetter(letter)) insertImageData(read, range); }
 $('#cmp-image').onmousedown = (e) => e.preventDefault();
 $('#cmp-image').onclick = async () => {
   const s = getSelection(); const range = s.rangeCount && $('#cmp-editor').contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null;
+  const letter = C.draft;
   try {
     const picked = await api('pickFiles', { images: true });
+    if (!picked.length || !sameLetter(letter)) return;
     insertImageData(picked.filter(isBodyImage), range);
     const others = picked.filter((a) => !isBodyImage(a));
     if (others.length) { addAttachments(others); toast(T('不是图片的文件已作为附件添加')); }

@@ -543,7 +543,7 @@ $('#side-scroll').addEventListener('contextmenu', (e) => {
 });
 $('#mail-list').addEventListener('contextmenu', (e) => {
   const row = e.target.closest('.row');
-  MG.ctx = row && !S.local ? row.dataset.id : null;
+  MG.ctx = row && !S.local && !row.dataset.local ? row.dataset.id : null;
 }, true);
 const _mgShowMenu = showMenu;
 showMenu = function (x, y, items, anchor) {

@@ -59,11 +59,35 @@ try {
   await step('beside-save', click('#cmp-save'));
   await step('drafts', `document.querySelectorAll('#folder-list .folder')[1].click()`, 1500);
   await check('本机草稿没有出现在草稿箱里', `!!document.querySelector('#mail-list .row[data-local="draft"]')`);
+  await step('draft-menu', `document.querySelector('#mail-list .row[data-local="draft"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`, 400);
+  await check('本机草稿的右键菜单混进了服务器邮件的操作', `(()=>{const n=document.querySelectorAll('#menu button').length; hideMenu(); return n === 2 || n + ' 项'})()`);
   await step('beside-fold', click('#cmp-min')); await check('收起后正文被挡住', clear('#reader'));
   await step('beside-unfold', click('#composer .cmp-head'));
   await check('展开后，写了一半的话丢了', `document.querySelector('#cmp-editor').innerText.includes('写到一半的话') && document.activeElement.id === 'cmp-editor'`);
   await step('beside-ask', click('#btn-ask'));
   await check('问鸿雁时列表被挡住', clear('.list-pane')); await check('问鸿雁时正文被挡住', clear('#reader'));
+  // 信不能丢、不能写错地方：保存慢、保存失败、边写边换、边写边删。
+  const letters = (name, js) => check(name, `(async()=>{const real=api, wait=(ms)=>new Promise((r)=>setTimeout(r,ms)), ed=$('#cmp-editor');
+    const type=(t)=>{ed.focus(); getSelection().selectAllChildren(ed); getSelection().collapseToStart(); document.execCommand('insertText',false,t)};
+    localStorage.setItem('hy-ai-write','1');
+    try { return await (async()=>{${js}})() } finally { api=real; await wait(300) }})()`);
+  await letters('保存失败时，AI 的回复写进了另一封信', `await startCompose('new'); type('甲'); const mine=C.draft;
+    api=(m,...a)=>m==='saveDraft'?Promise.reject({message:'x'}):m==='draftReply'?Promise.resolve({text:'AI 写的'}):real(m,...a);
+    await writeReply(S.message,{label:'同意',hint:''}); return C.draft===mine && C.dirty && !ed.innerText.includes('AI 写的')`);
+  await letters('关闭时保存失败，信没有回来', `api=(m,...a)=>m==='saveDraft'?Promise.reject({message:'x'}):real(m,...a);
+    closeComposer(false); await wait(200); return !$('#composer').classList.contains('hidden') && C.dirty && ed.innerText.includes('甲')`);
+  await letters('前一封保存得慢，把后一封当成已保存', `api=async(m,...a)=>{ if(m==='saveDraft') await wait(600); return real(m,...a)};
+    const old=C.draft; closeComposer(false); await startCompose('new'); type('乙'); await wait(900); const now=C.draft;
+    return now!==old && now.localId!==old.localId && C.dirty && ed.innerText.includes('乙') && !ed.innerText.includes('甲')`);
+  await letters('保存期间又写的话没有算作未保存', `api=async(m,...a)=>{ const r=await real(m,...a); if(m==='saveDraft') await wait(400); return r};
+    const p=saveDraft(true); await wait(50); type('丙'); await p; return C.dirty`);
+  await letters('AI 写信的要点在换信时丢了', `await startCompose('new'); const id=C.draft.localId; C.dirty=false; writeFromNote(); await wait(200); $('#ai-note').value='周四上线';
+    await startCompose('new'); const kept=await real('restoreDraft',{local_id:id}); return kept.html.includes('周四上线') && !C.ai && !ed.innerText.includes('周四上线')`);
+  await letters('AI 起草到一半换信，已写的没有留下，或写进了新的信', `await startCompose('new'); const id=C.draft.localId; api=(m,p)=>{ if(m==='slow'){ S.streams.get(p.req)('写了一半'); return wait(700).then(()=>({text:'写了一半，写完了'})) } return real(m,p)};
+    const run=streamIntoComposer('slow',{}); await wait(100); await startCompose('new'); await run; const kept=await real('restoreDraft',{local_id:id});
+    return kept.html.includes('写了一半') && !kept.html.includes('ai-draft') && !ed.innerText.includes('写了一半')`);
+  await letters('发送途中能换成另一封信', `C.sending=true; const mine=C.draft; const got=await startCompose('new'); C.sending=false; return got===null && C.draft===mine`);
+  await letters('删掉正开着的草稿以后，信还开着', `type('丁'); await saveDraft(true); await deleteLocalDraft(C.draft.localId); await wait(100); return $('#composer').classList.contains('hidden') && C.draft===null`);
   // Ctrl+K 找得到具体的设置，点了就跳到那一项。
   for (const [word, id] of [['通知', 'pref-notify'], ['开机启动', 'pref-autostart'], ['撤销发送', 'pref-undo'], ['语言', 'pref-lang'], ['标为已读', 'pref-markread'], ['API Key', 'ai-key'], ['签名', 'pref-signature-head'], ['正文大小', 'pref-zoom']]) {
     await step(`find-${id}`, `(()=>{CP.open('${word}'); const i=[...document.querySelectorAll('#cp-list .cp-item')].find((x)=>/设置 ·/.test(x.textContent)); if(!i) return 'missing'; i.click()})()`, 500);
