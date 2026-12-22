@@ -504,7 +504,7 @@ function aiValues() {
   const key = $('#ai-key').value.trim(); if (key) values.key = key;
   return values;
 }
-function validateAiForm(needKey) {
+function validateAiForm() {
   const pane = $('[data-pane="ai"]'), errEl = $('#ai-error'), v = aiValues();
   clearFormError(pane, errEl);
   if (!v.base_url) { showFormError(pane, errEl, T('请填写接口地址（必填）。'), '#ai-base'); return null; }
@@ -512,15 +512,10 @@ function validateAiForm(needKey) {
   const modelEl = $('#ai-model').classList.contains('hidden') ? '#ai-model-list' : '#ai-model';
   if (!v.model) { showFormError(pane, errEl, T('请填写或选择模型名称（必填）。'), modelEl); return null; }
   if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/.test(v.model)) { showFormError(pane, errEl, T('模型名称不能包含空格或中文。'), modelEl); return null; }
-  if (needKey && !v.key && !aiState.hasKey && !aiState.demo) { showFormError(pane, errEl, T('请填写 API Key（必填）。'), '#ai-key'); return null; }
+  if (!v.key && !aiState.hasKey && !aiState.demo) { showFormError(pane, errEl, T('请填写 API Key（必填）。'), '#ai-key'); return null; }
   if (v.key && !/^[\x21-\x7e]{8,512}$/.test(v.key)) { showFormError(pane, errEl, T('API Key 格式无效（至少 8 位，不能包含空格或中文）。'), '#ai-key'); return null; }
   return v;
 }
-$('#ai-save').onclick = async () => {
-  const v = validateAiForm(false); if (!v) return;
-  try { await api('setAiSettings', v); settingsSaved(); renderAiSettings(); }
-  catch (err) { showFormError($('[data-pane="ai"]'), $('#ai-error'), (err && err.message) || T('保存失败，请稍后重试。')); }
-};
 $('#ai-actions').onchange = async (e) => {
   try { await api('setAiSettings', { actions: e.target.checked }); toast(e.target.checked ? T('对话里可以提议邮件操作') : T('对话里不再提议邮件操作')); } catch (err) { fail(err); renderAiSettings(); }
 };
@@ -540,15 +535,15 @@ $('#mcp-on').onchange = async (e) => {
   catch (err) { fail(err); renderMcp(); }
 };
 $('#mcp-copy').onclick = () => copyText($('#mcp-command').textContent, T('命令'));
-$('#ai-test').onclick = async () => {
-  const v = validateAiForm(true); if (!v) return;
-  const b = $('#ai-test'); b.disabled = true; b.textContent = T('正在测试…');
+$('#ai-save').onclick = async () => {
+  const v = validateAiForm(); if (!v) return;
+  const b = $('#ai-save'), failed = (text, err) => showFormError($('[data-pane="ai"]'), $('#ai-error'), text + ((err && err.message) || ''));
+  b.disabled = true; b.textContent = T('正在测试…');
   try {
-    await api('setAiSettings', v);
-    await api('aiTest');
-    toast(T('连接成功'));
-  } catch (err) { showFormError($('[data-pane="ai"]'), $('#ai-error'), (err && err.message) || T('连接测试失败。')); }
-  b.disabled = false; b.textContent = T('测试连接'); renderAiSettings();
+    await api('setAiSettings', v); settingsSaved();
+    try { await api('aiTest'); toast(T('已保存，连接成功')); } catch (err) { failed(T('已保存，但连接没有成功。'), err); }
+  } catch (err) { failed(T('没有保存。'), err); }
+  b.disabled = false; b.textContent = T('保存并测试连接'); renderAiSettings();
 };
 $('#ai-clear').onclick = async () => {
   if (!(await confirmDialog(T('清除 API Key'), T('清除后「总结」将不可用，需要重新填写 Key。'), T('清除'), true))) return;

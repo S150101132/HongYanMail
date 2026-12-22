@@ -458,7 +458,7 @@ const AR = {
 // Settings pages: the left list picks one page. Local pages are in index.html; the
 // server-backed ones (rules, auto-reply; manage.js adds 黑白名单) load when opened.
 // 常规、写信 and the local switches save as they change (app.js settingChanged); the AI connection has one
-// 保存 (address and key together); the server pages (rules, auto-reply) are saved to the server by their own buttons.
+// 保存并测试连接 (address and key together); the server pages (rules, auto-reply) are saved to the server by their own buttons.
 function addSettingsPage(name, label, icon) {
   $('#st-nav').insertAdjacentHTML('beforeend', `<button data-tab="${name}"><i data-icon="${icon}"></i>${label}</button>`);
   const pane = document.createElement('div');
@@ -487,9 +487,12 @@ renderMessage = function (m) { _renderMessage(m); IV.render(m); };
 const _selectMessage = selectMessage;
 selectMessage = function (id, opts) { const c = $('#iv-card'); if (c) c.remove(); return _selectMessage(id, opts); };
 const _openSettings = openSettings;
-// openSettings(page, anchor): a page of the list ('ai', 'tasks', …) and a heading on it to scroll to.
-openSettings = function (page, anchor) {
+// openSettings(page, item): a page of the list ('ai', 'tasks', …) and one setting on it (an element) to scroll to and light up.
+openSettings = function (page, item) {
   _openSettings();
   RL.show(typeof page === 'string' ? page : 'general');
-  if (anchor) setTimeout(() => { const el = $(anchor); if (el) el.scrollIntoView({ block: 'start' }); }, 30);
+  if (item) setTimeout(() => {
+    item.scrollIntoView({ block: 'center' }); item.classList.remove('st-found'); void item.offsetWidth; item.classList.add('st-found');
+    const field = item.querySelector('input, select, button, [contenteditable]'); if (field) field.focus({ preventScroll: true });
+  }, 60);
 };

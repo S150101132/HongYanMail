@@ -129,7 +129,7 @@ $('#tk-list').tabIndex = 0;
 // ---------------------------------------------------------------- detail
 function renderTaskEmpty() {
   TK.detail = null;
-  $('#tk-detail').innerHTML = `<div class="empty"><div class="empty-art"></div><p>${T('选择一条任务查看详情和时间线')}</p>
+  $('#tk-detail').innerHTML = `<div class="empty"><div class="empty-art">${iconHtml('tasks')}</div><p>${T('选择一条任务查看详情和时间线')}</p>
     <p class="muted small">${T('每次保存后都会核验，并列出全部未完成任务。')}</p></div>`;
 }
 

@@ -346,7 +346,7 @@ document.addEventListener('click', (e) => {
 
 function renderCard(p, details) {
   const card = $('#ct-card');
-  if (!p) { card.innerHTML = `<div class="empty"><div class="empty-art ct-art"></div><p>${T('选择一位同事查看详情')}</p><p class="muted small">${T('双击联系人直接写邮件')}</p></div>`; return; }
+  if (!p) { card.innerHTML = `<div class="empty"><div class="empty-art">${iconHtml('contacts')}</div><p>${T('选择一位同事查看详情')}</p><p class="muted small">${T('双击联系人直接写邮件')}</p></div>`; return; }
   const shown = mergePerson({ ...p, dept: p.dept || (CT.mode === 'dept' ? CT.title : '') }, details);
   card.innerHTML = `<div class="ct-card">
     ${personAvatar(shown, 'xl')}

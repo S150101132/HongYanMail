@@ -121,6 +121,16 @@ if (typeof document !== 'undefined') {
              run: () => b.click(), names: [label || '', m ? m[1] : b.title || ''] };
   };
 
+  // Other words people type for a setting (by the id of its field).
+  const SETTING_WORDS = {
+    'pref-lang': [T('语言'), T('英文'), T('中文'), 'english', 'language'], 'pref-notify': [T('通知'), T('提醒'), T('弹窗')], 'pref-markread': [T('已读'), T('标为已读'), T('自动已读')],
+    'pref-autostart': [T('开机启动'), T('自启动')], 'pref-close': [T('关闭按钮'), T('最小化'), T('托盘')], 'pref-undo': [T('撤销发送'), T('撤回')], 'pref-zoom': [T('字号'), T('字体大小'), T('放大')],
+    'ai-key': ['key', T('密钥')], 'ai-provider': ['deepseek', 'gemini'], 'mcp-on': ['mcp', 'claude'], 'pref-poll': [T('收信间隔'), T('刷新')], 'pref-signature-head': [T('签名')],
+  };
+  const settingName = (el) => [...el.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeName === 'SPAN' && !n.className ? n.firstChild.data || '' : '')).join('').trim();
+  const PANE_USE = { me: 'ai.about', archive: 'tools.archive', tasks: 'tasks.core' };  // Pages of a feature the user has hidden.
+  const paneHidden = (name) => !!(window.HY_USAGE && PANE_USE[name] && HY_USAGE.isHidden(PANE_USE[name]));
+
   function commands() {
     const list = [], add = (group, icon, title, run, names = [], key = '') => list.push({ group, icon, title, run, names: [title, ...names], key });
     if (hasMail()) {
@@ -183,6 +193,16 @@ if (typeof document !== 'undefined') {
     surface('standard', T('标准平面质感'), [T('标准质感'), T('关闭玻璃'), T('纯平'), 'standard']);
     add(T('命令'), 'settings', T('设置'), () => openSettings(), [T('选项'), T('偏好')]);
     for (const b of $$('#st-nav [data-tab]')) add(T('设置'), 'settings', T('设置：') + b.textContent.trim(), () => openSettings(b.dataset.tab), [b.textContent.trim()]);
+    // Every single setting, read from the pages themselves: a new one is found without being listed here.
+    for (const pane of $$('#settings .st-page')) {
+      const tab = $(`#st-nav [data-tab="${pane.dataset.pane}"]`), page = tab.textContent.trim();
+      if (paneHidden(pane.dataset.pane)) continue;
+      for (const el of $$('h3, .pref-row, .check', pane)) {
+        if (el.closest('.side-picks, #uc-enc-folders, #uc-rules, .me-group, #mem-projects, .nt-split') || (el.matches('#pref-accent-row') && S.prefs.theme !== 'color')) continue;
+        const name = settingName(el), field = el.id || (el.querySelector('[id]') || {}).id;
+        if (name && name !== page) add(T('设置') + ' · ' + page, 'settings', name, () => openSettings(pane.dataset.pane, el), SETTING_WORDS[field] || []);
+      }
+    }
     for (const f of S.folders) add(T('前往'), ROLE_ICON[f.role] || 'folder', folderTitle(f), () => selectFolder(f.id), [f.name, T('打开') + f.name]);
     add(T('前往'), 'clock', T('待发送'), showPending, [T('发件箱'), T('定时发送')]);
     for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el) add(T('前往'), el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), [T('打开') + name, key]); }

@@ -8,6 +8,8 @@ const SIGNATURE_IMAGE_BYTES: usize = 1024 * 1024;
 const SIGNATURE_TEXT: usize = 20_000;
 const CLOSE_ACTIONS: [&str; 3] = ["", "tray", "quit"];
 const UNDO_CHOICES: [i64; 5] = [0, 5, 10, 20, 30];
+/// 邮件正文大小（%），与设置页的选项一致。
+const ZOOM_CHOICES: [i64; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
 const WIDTH_LIMITS: [(&str, i64, i64); 5] = [
     ("sidebarWidth", 180, 400),
     ("listWidth", 280, 900),
@@ -18,7 +20,7 @@ const WIDTH_LIMITS: [(&str, i64, i64); 5] = [
 
 pub fn defaults() -> Map<String, Value> {
     let value = json!({"theme": "system", "signature": "", "pollSeconds": 60, "notify": true, "density": "comfortable", "markReadOnOpen": true,
-        "readingPane": "right", "threads": false, "autostart": false, "precheck": true, "sidebarWidth": 232, "listWidth": 400, "undoSeconds": 10,
+        "readingPane": "right", "threads": false, "autostart": false, "precheck": true, "sidebarWidth": 232, "listWidth": 400, "undoSeconds": 10, "bodyZoom": 100,
         "ctTreeWidth": 250, "ctListWidth": 340, "tkListWidth": 460, "tagsOpen": false, "sidebarHidden": false, "closeAction": "", "understand": "",
         "listGist": true, "colorAccent": "", "toolbar": "lean", "surface": "glass", "memoryFacts": false, "notesFromMail": true,
         "hiddenFolders": [], "autoSave": {}, "tables": {}});
@@ -101,8 +103,10 @@ pub fn merge(current: Map<String, Value>, values: &Map<String, Value>) -> AppRes
     let accent = text(&prefs, "colorAccent");
     let valid = accent.len() == 7 && accent.starts_with('#') && accent[1..].chars().all(|c| c.is_ascii_hexdigit());
     prefs.insert("colorAccent".into(), json!(if valid { accent.to_lowercase() } else { String::new() }));
-    if !UNDO_CHOICES.contains(&int(&prefs, "undoSeconds")) || prefs.get("undoSeconds").is_some_and(|v| !v.is_i64()) {
-        prefs.insert("undoSeconds".into(), defaults["undoSeconds"].clone());
+    for (k, choices) in [("undoSeconds", &UNDO_CHOICES[..]), ("bodyZoom", &ZOOM_CHOICES[..])] {
+        if !choices.contains(&int(&prefs, k)) || prefs.get(k).is_some_and(|v| !v.is_i64()) {
+            prefs.insert(k.into(), defaults[k].clone());
+        }
     }
     for (k, low, high) in WIDTH_LIMITS {
         prefs.insert(k.into(), json!(int(&prefs, k).clamp(low, high)));

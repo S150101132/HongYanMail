@@ -282,6 +282,20 @@ function promptDialog({ title, text = '', body = '', okText = T('确定'), onOpe
 const confirmDialog = (title, text, okText = T('确定'), danger = false) => promptDialog({ title, text, okText, danger, collect: () => true });
 
 // ---------------------------------------------------------------- theme
+// 正文大小: the steps offered in 设置; Ctrl+wheel and Ctrl +/-/0 over a mail walk the same ones. The frame is
+// zoomed from outside, so the mail lays itself out again at the new size (wide tables included).
+const bodyZoom = () => (S.prefs || {}).bodyZoom || 100;
+let zoomToast = null, zoomTimer = 0;
+function stepBodyZoom(dir) {
+  const steps = $$('#pref-zoom option').map((o) => +o.value), i = steps.indexOf(bodyZoom());
+  const next = dir ? steps[Math.max(0, Math.min(steps.length - 1, i + dir))] : 100;
+  S.prefs.bodyZoom = next;
+  document.documentElement.style.setProperty('--body-zoom', next / 100);
+  if (zoomToast && zoomToast.isConnected) $('span', zoomToast).textContent = T`正文大小 ${next}%`; else zoomToast = toast(T`正文大小 ${next}%`, { ms: 1500 });
+  clearTimeout(zoomTimer); zoomTimer = setTimeout(() => api('setPrefs', { values: { bodyZoom: next } }).catch(fail), 500);
+}
+function zoomWheel(e) { if (!e.ctrlKey || !S.message) return; e.preventDefault(); stepBodyZoom(e.deltaY < 0 ? 1 : -1); }
+$('.reader-scroll').addEventListener('wheel', zoomWheel, { passive: false });
 function applyTheme(theme, density, surface) {
   const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = theme === 'color' ? 'color' : dark ? 'dark' : 'light';
@@ -290,6 +304,7 @@ function applyTheme(theme, density, surface) {
   if (!surf) { try { surf = localStorage.getItem('hy-surface') || 'glass'; } catch (e) { surf = 'glass'; } }
   document.documentElement.dataset.surface = surf === 'standard' ? 'standard' : 'glass';
   document.documentElement.classList.toggle('tb-lean', (S.prefs || {}).toolbar !== 'full');  // A4: 精简 unless 完整 was chosen.
+  document.documentElement.style.setProperty('--body-zoom', bodyZoom() / 100);
   let accent = (S.prefs || {}).colorAccent;  // Before signing in: the last one used, so 多彩 does not flash violet.
   if (accent === undefined) { try { accent = localStorage.getItem('hy-accent') || ''; } catch (e) { accent = ''; } }
   else { try { localStorage.setItem('hy-accent', accent); } catch (e) { /* optional */ } }
@@ -1401,6 +1416,7 @@ $('#r-frame').addEventListener('load', () => {
     [doc.body, ...doc.body.children].forEach((el) => ro.observe(el));
   } catch (e) { /* optional */ }
   doc.addEventListener('keydown', (e) => handleKey(e));
+  doc.addEventListener('wheel', zoomWheel, { passive: false });
   externalLinks(doc);
 });
 
@@ -2404,6 +2420,7 @@ function openSettings() {
   const opened = settingsSeq;
   settingsQueue.then(() => api('prefs')).then((fresh) => { if (settingsSeq !== opened || settingsDirty.has('closeAction')) return; S.prefs.closeAction = fresh.closeAction; $('#pref-close').value = fresh.closeAction || ''; }).catch(() => {});
   $('#pref-undo').value = String(p.undoSeconds ?? 10); $('#pref-precheck').checked = p.precheck !== false;
+  $('#pref-zoom').value = bodyZoom();
   showTablePrefs({ ...TB_PREFS, ...(p.tables || {}) });
   $('#pref-signature').innerHTML = p.signature || '';
   renderSidePicks();
@@ -2518,7 +2535,7 @@ let settingsTimer = null, settingsQueue = Promise.resolve(), settingsFilling = f
 const settingsDirty = new Set();
 const SETTING_READ = {  // pref key -> its value on the page now
   theme: () => $('#theme-seg .on').dataset.theme, density: () => $('#density-seg .on').dataset.density, toolbar: () => $('#toolbar-seg .on').dataset.toolbar,
-  surface: () => $('#surface-seg .on').dataset.surface,
+  surface: () => $('#surface-seg .on').dataset.surface, bodyZoom: () => +$('#pref-zoom').value,
   colorAccent: () => accentDraft(), pollSeconds: () => +$('#pref-poll').value, notify: () => $('#pref-notify').checked, markReadOnOpen: () => $('#pref-markread').checked,
   autostart: () => $('#pref-autostart').checked, undoSeconds: () => +$('#pref-undo').value, precheck: () => $('#pref-precheck').checked,
   signature: () => signatureHtml(), tables: () => tablePrefs(), closeAction: () => $('#pref-close').value,
@@ -2526,7 +2543,7 @@ const SETTING_READ = {  // pref key -> its value on the page now
   hiddenFolders: () => { const drawn = $$('#pref-side input[data-side]'), ids = new Set(drawn.map((c) => c.dataset.side));
     return [...(S.prefs.hiddenFolders || []).filter((id) => !ids.has(id)), ...drawn.filter((c) => !c.checked).map((c) => c.dataset.side)]; },
 };
-const SETTING_OF = { 'theme-seg': 'theme', 'density-seg': 'density', 'toolbar-seg': 'toolbar', 'surface-seg': 'surface', 'pref-accent': 'colorAccent', 'pref-accent-reset': 'colorAccent',
+const SETTING_OF = { 'theme-seg': 'theme', 'density-seg': 'density', 'toolbar-seg': 'toolbar', 'surface-seg': 'surface', 'pref-zoom': 'bodyZoom', 'pref-accent': 'colorAccent', 'pref-accent-reset': 'colorAccent',
   'pref-poll': 'pollSeconds', 'pref-notify': 'notify', 'pref-markread': 'markReadOnOpen', 'pref-autostart': 'autostart', 'pref-undo': 'undoSeconds',
   'pref-precheck': 'precheck', 'pref-close': 'closeAction', 'pref-side': 'hiddenFolders', 'pref-tb-reset': 'tables', 'pref-tb-theme': 'tables',
   'pref-tb-head': 'tables', 'pref-tb-date': 'tables', 'pref-tb-colors': 'tables' };
@@ -2601,6 +2618,7 @@ function handleKey(e) {
   if (e.ctrlKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quitApp(); return; }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'c' || e.key === 'C') && (READER_MID || (!$('#app').classList.contains('hidden') && !['tasks', 'contacts'].includes(S.local)))
       && copyMail(e)) return;
+  if (e.ctrlKey && !e.altKey && /^[-+=0]$/.test(e.key) && S.message && !$('#reader-body').classList.contains('hidden') && !isTyping(t)) { e.preventDefault(); stepBodyZoom(e.key === '0' ? 0 : e.key === '-' ? -1 : 1); return; }
   if (READER_MID) { readerKey(e); return; }
   if (e.ctrlKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); if (S.message && S.multi.size < 2 && !$('#reader-body').classList.contains('hidden')) printMessage(S.message); return; }
   if (e.key === 'Escape') { const menu = !$('#menu').classList.contains('hidden'); hideMenu(); closeFind(); if (!isTyping(t)) clearSelection(); void menu; }

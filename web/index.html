@@ -63,7 +63,7 @@
     <header class="list-head">
       <div class="search">
         <i data-icon="search"></i>
-        <input id="search" type="search" placeholder="搜索邮件（Ctrl+F 或 /）· 命令 Ctrl+K" spellcheck="false">
+        <input id="search" type="search" placeholder="搜索 · 命令 Ctrl+K" title="搜索邮件（Ctrl+F 或 /）· 命令 Ctrl+K" spellcheck="false">
         <button id="btn-search-filters" class="icon-btn sm" title="高级搜索：发件人、日期、附件等条件"><i data-icon="filter"></i></button>
         <button id="btn-ask" class="icon-btn sm" title="问鸿雁：打开右侧对话；搜索框里有字时作为问题发出 (Ctrl+J)"><i data-icon="ask"></i></button>
       </div>
@@ -71,7 +71,7 @@
         <div class="sp-row lean-hide"><label>关键词</label><div class="seg" id="sp-scope"><button data-scope="all" class="on">全文</button><button data-scope="subject">仅主题</button></div></div>
         <div class="sp-row"><label for="sp-from">发件人</label><input id="sp-from" type="text" placeholder="姓名或邮箱的一部分" spellcheck="false"></div>
         <div class="sp-row"><label for="sp-to">收件人</label><input id="sp-to" type="text" placeholder="姓名或邮箱的一部分" spellcheck="false"></div>
-        <div class="sp-row"><label>日期</label><div class="sp-dates"><input id="sp-since" type="date"><span class="muted">至</span><input id="sp-until" type="date"><select id="sp-quick-sel" class="lean-only" title="快速选择时间"><option value="">时间…</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 3 个月</option><option value="365">近 1 年</option></select></div></div>
+        <div class="sp-row"><label>日期</label><div class="sp-dates"><input id="sp-since" type="date" required aria-required="false" placeholder="开始日期"><span class="muted">至</span><input id="sp-until" type="date" required aria-required="false" placeholder="结束日期"><select id="sp-quick-sel" class="lean-only" title="快速选择时间"><option value="">时间…</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="90">近 3 个月</option><option value="365">近 1 年</option></select></div></div>
         <div class="sp-row lean-hide"><label></label><div class="sp-quick" id="sp-quick"><button data-days="7">近 7 天</button><button data-days="30">近 30 天</button><button data-days="90">近 3 个月</button><button data-days="365">近 1 年</button></div></div>
         <div class="sp-row"><label for="sp-folder">文件夹</label><select id="sp-folder"></select></div>
         <div class="sp-row"><label>条件</label><div class="sp-checks">
@@ -139,7 +139,7 @@
 
   <section class="reader-pane" id="reader">
     <div id="reader-empty" class="empty">
-      <div class="empty-art"></div>
+      <div class="empty-art"><i data-icon="mail"></i></div>
       <p class="list-only">选择一封邮件开始阅读</p>
       <p class="muted small list-only">快捷键：J/K 上下切换 · Enter 新窗口打开 · Ctrl+C 复制邮件 · R 回复 · A 全部回复 · F 转发 · Delete 删除</p>
       <p class="chat-only">点答案里的出处，邮件会在这里打开</p>
@@ -351,24 +351,24 @@
         <div class="modal-body st-pane st-page" data-pane="general">
           <h3>外观</h3>
           <label class="pref-row" translate="no">语言 / Language<select id="pref-lang"><option value="zh">中文</option><option value="en">English</option></select></label>
-          <div class="seg" id="theme-seg"><button data-theme="system">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button><button data-theme="color">多彩</button></div>
+          <div class="pref-row"><span>界面主题</span><div class="seg" id="theme-seg"><button data-theme="system">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button><button data-theme="color">多彩</button></div></div>
           <div class="pref-row accent-row" id="pref-accent-row"><span>多彩主题色</span>
             <span class="tb-color"><input type="color" id="pref-accent" title="选一个颜色，左栏、按钮、选中行和标题栏随之改变"><button class="btn sm ghost" id="pref-accent-reset">恢复默认</button></span></div>
-          <h3>列表密度</h3>
-          <div class="seg" id="density-seg"><button data-density="comfortable">舒适</button><button data-density="compact">紧凑</button></div>
-          <h3>工具栏</h3>
-          <div class="seg" id="toolbar-seg"><button data-toolbar="lean">精简</button><button data-toolbar="full">完整</button></div>
-          <p class="muted small">精简时，阅读栏只留回复、转发、删除、星标和 AI，其余在「⋯」里；写信时少用的格式在「格式」里，定时发送在「发送」旁的 ▾ 里；高级搜索的时间改为下拉。快捷键不变；也可以按 Ctrl+K 用命令找到每个功能。</p>
-          <h3>界面质感</h3>
-          <div class="seg" id="surface-seg"><button data-surface="standard">标准</button><button data-surface="glass">液态玻璃</button></div>
-          <p class="muted small">液态玻璃为弹出菜单、分段滑块和阅读栏悬浮工具条加上折射高光与液态展开动效，可与浅色 / 深色 / 多彩自由组合。</p>
+          <div class="pref-row"><span>列表密度</span><div class="seg" id="density-seg"><button data-density="comfortable">舒适</button><button data-density="compact">紧凑</button></div></div>
+          <div class="pref-row"><span>工具栏</span><div class="seg" id="toolbar-seg"><button data-toolbar="lean">精简</button><button data-toolbar="full">完整</button></div></div>
+          <details class="st-more"><summary>精简时，少用的按钮收进「⋯」「格式」和「发送」旁的 ▾。</summary><p>阅读栏只留回复、转发、删除、星标和 AI；高级搜索的时间改为下拉。快捷键不变，也可以按 Ctrl+K 找到每个功能。</p></details>
+          <div class="pref-row"><span>界面质感</span><div class="seg" id="surface-seg"><button data-surface="standard">标准</button><button data-surface="glass">液态玻璃</button></div></div>
+          <p class="muted small">液态玻璃给菜单、分段滑块和阅读工具条加上玻璃高光。</p>
+          <label class="pref-row">邮件正文大小
+            <select id="pref-zoom"><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></label>
+          <p class="muted small">看邮件时按住 Ctrl 滚动滚轮也可以改，Ctrl+0 恢复。</p>
           <h3>收信与提醒</h3>
           <label class="pref-row">自动收信间隔
             <select id="pref-poll"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option><option value="900">15 分钟</option></select></label>
           <label class="check"><input type="checkbox" id="pref-notify"> 新邮件桌面通知</label>
           <label class="check"><input type="checkbox" id="pref-markread"> 打开邮件时自动标为已读</label>
           <h3 id="side-section">左侧栏显示</h3>
-          <p class="muted small">取消勾选的项目不在左侧栏显示（例如病毒邮件、垃圾邮件）。文件夹本身和其中的邮件不受影响，移动邮件和搜索时仍然可以选择；收件箱始终显示。</p>
+          <details class="st-more"><summary>取消勾选的不在左侧栏显示，邮件不受影响。</summary><p>移动邮件和搜索时仍然可以选择它们；收件箱始终显示。</p></details>
           <div id="pref-side" class="side-picks"></div>
           <h3>启动与关闭</h3>
           <label class="check"><input type="checkbox" id="pref-autostart"> 开机自动启动（最小化到托盘）</label>
@@ -383,12 +383,12 @@
           <h3>撤销发送</h3>
           <label class="pref-row">发送前等待
             <select id="pref-undo"><option value="0">不等待</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="30">30 秒</option></select></label>
-          <p class="muted small">点击发送后先在本机等待几秒，期间可以撤销（服务器不支持撤回已发出的邮件）。关到托盘时照常发出；等待期间退出鸿雁则不发送，邮件保留在本机草稿。</p>
+          <details class="st-more"><summary>发出前等几秒，期间可以撤销；发出以后服务器不支持撤回。</summary><p>关到托盘时照常发出；等待期间退出鸿雁则不发送，邮件保留为草稿。</p></details>
           <h3>发送前检查</h3>
           <label class="check"><input type="checkbox" id="pref-precheck"> 发送时检查已经过去的日期、与主送人对不上的称呼、正文中的外部邮箱</label>
-          <p class="muted small">在本机检查，不联网，没有发现问题就不打扰。更仔细的检查可以在写信窗口点「AI → 发送前检查」（会把正文发送到 AI 服务）。</p>
+          <details class="st-more"><summary>在本机检查，不联网；没有问题就不打扰。</summary><p>更仔细的检查可以在写信窗口点「AI → 发送前检查」（会把正文发送到 AI 服务）。</p></details>
           <h3>表格</h3>
-          <p class="muted small">粘贴或插入的表格自动排版时用这些；在表格右键菜单里两次做同样的选择，也会提议记到这里。</p>
+          <details class="st-more"><summary>粘贴或插入的表格自动排版时用这些。</summary><p>在表格右键菜单里两次做同样的选择，也会提议记到这里。</p></details>
           <label class="pref-row">表格样式
             <select id="pref-tb-theme"><option value="auto">自动（行多列多用紧凑数据，其余简洁商务）</option><option value="business">简洁商务</option><option value="compact">紧凑数据</option><option value="report">正式报告</option></select></label>
           <label class="pref-row">表头对齐
@@ -397,8 +397,8 @@
             <select id="pref-tb-date"><option value="center">居中</option><option value="left">靠左</option><option value="right">靠右</option></select></label>
           <label class="check"><input type="checkbox" id="pref-tb-colors"> 保留原表里的颜色（如表示异常的红色、待处理的黄色）</label>
           <p><button class="btn ghost sm" id="pref-tb-reset">恢复默认</button></p>
-          <h3>邮件签名</h3>
-          <p class="muted small">自动添加到新邮件、回复和转发中。可以放图片（如公司 LOGO），点击图片调整大小；图片随邮件内嵌发出，收件人不必联网加载，加密和签名邮件中同样有效。</p>
+          <h3 id="pref-signature-head">邮件签名</h3>
+          <details class="st-more"><summary>自动加到新邮件、回复和转发里，可以放图片（如公司 LOGO）。</summary><p>点击图片调整大小；图片随邮件内嵌发出，收件人不必联网加载，加密和签名邮件中同样有效。</p></details>
           <div class="cmp-toolbar mini" id="sig-toolbar">
             <button data-cmd="bold"><b>B</b></button><button data-cmd="italic"><i>I</i></button>
             <label class="color-btn" title="文字颜色">A<input type="color" id="sig-color" value="#1d4ed8"></label>
@@ -408,7 +408,7 @@
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="security">
           <h3>加密与签名</h3>
-          <p class="muted small">发给同事的邮件默认加密（使用公司通讯录中的证书），含外部收件人时默认不加密。加密的邮件默认同时用个人证书数字签名。可同时添加多个 .pfx/.p12 证书（保留旧证书用于解密历史邮件，签名自动选用最新的有效证书）。</p>
+          <details class="st-more"><summary>发给同事默认加密，含外部收件人时默认不加密；加密的邮件默认同时签名。</summary><p>加密用公司通讯录里的证书，签名用你的个人证书。可以添加多个 .pfx/.p12：旧证书用来解密历史邮件，签名自动选最新的有效证书。</p></details>
           <p class="small" id="cert-status"></p>
           <div class="path-card hidden" id="cert-list"></div>
           <div class="row-gap"><button class="btn ghost" id="btn-cert">解锁个人证书…</button><button class="btn ghost hidden" id="btn-cert-forget">忘记证书</button></div>
@@ -418,36 +418,37 @@
           <p class="muted small" id="settings-account"></p>
           <div class="path-card"><div class="path-item"><div class="path-main"><div class="path-label">本机数据（已加密）</div>
             <a class="path-link" id="data-dir" data-empty="" title="点击在资源管理器中打开"></a></div></div></div>
-          <p class="muted small hidden" id="runtime-note">本机安全软件阻止了浏览器内核沙箱，鸿雁已自动以兼容模式运行。邮件正文仍在禁止脚本、禁止联网的隔离框架中显示。</p>
+          <p class="muted small hidden" id="runtime-note">兼容模式运行中（本机安全软件阻止了浏览器沙箱）。邮件正文仍然禁止脚本、禁止联网。</p>
           <div class="row-gap"><button class="btn ghost" id="btn-quit" title="完全退出鸿雁，不再在后台收信 (Ctrl+Q)">退出鸿雁</button>
             <button class="btn ghost danger" id="btn-logout">退出登录</button></div>
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="ai">
           <h3 id="ai-section">AI 助手</h3>
-          <p class="muted small">阅读邮件时点「总结」，由 AI 生成摘要；点搜索框旁的 ✦ 或按 Ctrl+J「问鸿雁」，用一句话提问，由 AI 搜索并阅读邮件后回答。邮件内容会发送到下面的 AI 服务（默认 DeepSeek）；加密邮件按下面「加密邮件」的设置处理。API Key 由 Windows 加密保存在本机，界面上无法查看；每个服务商的 Key 分开保存，切换回来不用重新填。</p>
+          <details class="st-more"><summary>邮件内容会发送到下面选的 AI 服务；Key 加密保存在本机，界面上看不到。</summary><p>「总结」生成摘要；「问鸿雁」（Ctrl+J）按一句话搜索、阅读邮件后回答。加密邮件按下面「加密邮件」的设置处理。每个服务商的 Key 分开保存，切换回来不用重新填。</p></details>
           <label class="pref-row">服务商<select id="ai-provider"><option value="deepseek">DeepSeek</option><option value="gemini">Google Gemini</option><option value="custom">其他（OpenAI 兼容）</option></select></label>
           <p class="muted small hidden" id="ai-gemini-note">Gemini 的 API Key 在 Google AI Studio（aistudio.google.com）的「Get API key」里创建。</p>
           <label class="pref-row"><span>接口地址<span class="req-mark" title="必填">*</span></span><input id="ai-base" type="text" spellcheck="false"></label>
           <label class="pref-row"><span>模型<span class="req-mark" title="必填">*</span></span><span class="ai-model-pick"><select id="ai-model-list" title="服务商提供的模型"></select><input id="ai-model" type="text" spellcheck="false" class="hidden" placeholder="模型名称"></span></label>
           <label class="pref-row"><span>API Key<span class="req-mark hidden" id="ai-key-req" title="必填">*</span></span><input id="ai-key" type="password" autocomplete="off" spellcheck="false"></label>
           <p class="form-error" id="ai-error" role="alert"></p>
+          <p class="muted small">自己填的接口地址、模型名称和 Key 要点下面的按钮才保存；其他设置改了就自动保存。</p>
           <p class="muted small" id="ai-status"></p>
-          <div class="row-gap"><button class="btn primary" id="ai-save">保存</button><button class="btn ghost" id="ai-test">测试连接</button>
+          <div class="row-gap"><button class="btn primary" id="ai-save">保存并测试连接</button>
             <button class="btn ghost danger hidden" id="ai-clear">清除 Key</button></div>
           <label class="check"><input id="ai-actions" type="checkbox"> 允许 AI 在对话里提议邮件操作（标为已读、星标、移动、移到已删除）</label>
-          <p class="muted small">AI 只提出计划，在对话里点「执行」才会操作，执行后可以撤销；不会彻底删除，也不会发信。</p>
+          <p class="muted small">你点「执行」才会操作，之后可以撤销；不会彻底删除，也不会发信。</p>
           <label class="check"><input id="mcp-on" type="checkbox"> 允许本机 AI 工具读取邮箱（MCP，只读）</label>
-          <p class="muted small">打开后，这台电脑上的 Claude Code 等 AI 工具可以在鸿雁运行时搜索、阅读邮件和附件文字、查通讯录和任务，读到的内容会交给那个工具所用的 AI 服务；不能发信、移动、删除或修改任何东西。加密邮件按上面的设置。关掉后立即失效，再打开会换新密钥。</p>
+          <details class="st-more"><summary>Claude Code 等工具只能读，不能改、不能发；读到的内容会交给它所用的 AI 服务。</summary><p>鸿雁运行时，它们可以搜索、阅读邮件和附件文字，查通讯录和任务。加密邮件按下面「加密邮件」的设置。关掉后立即失效，再打开会换新密钥。</p></details>
           <div id="mcp-how" class="hidden"><p class="muted small">在终端里运行一次，把鸿雁加到 Claude Code：</p>
             <div class="tk-commit"><code id="mcp-command"></code><button class="btn ghost sm" id="mcp-copy">复制</button></div>
             <p class="muted small" id="mcp-use"></p></div>
           <h3>加密邮件</h3>
           <label class="check"><input id="uc-enc-allow" type="checkbox" disabled> 允许 AI 读取加密邮件（不再逐封询问）</label>
-          <p class="muted small">打开后，总结、AI 回复、问鸿雁、任务中心和「理解新邮件」都可以读取加密邮件解密后的正文，正文会发送到上面的 AI 服务。下面排除的文件夹和发件人仍然每封先询问，「理解新邮件」会跳过它们。</p>
+          <details class="st-more"><summary>解密后的正文会发送到上面的 AI 服务。</summary><p>总结、AI 回复、问鸿雁、任务中心和「理解新邮件」都可以读取。下面排除的文件夹和发件人仍然每封先询问，「理解新邮件」会跳过它们。</p></details>
           <div id="uc-enc-folders" class="uc-folders"></div>
           <label class="pref-row">排除发件人<textarea id="uc-enc-senders" disabled rows="2" spellcheck="false" placeholder="每行一个邮箱地址，或 @域名"></textarea></label>
           <h3>理解新邮件</h3>
-          <p class="muted small">AI 在后台把最近 30 天收到的每封邮件读一遍（只读一次）：分成「要我做」「知会」「可以忽略」，写出一句话要点、要你做什么和截止日期。列表里的「要我做」「知会」小标识、要点和阅读窗格会用到这些结果。不会标为已读，不会移动、删除或回复邮件。每月约处理 150 封邮件。</p>
+          <details class="st-more"><summary>AI 把最近 30 天收到的邮件各读一遍：分类、写要点、找出要你做的事和截止日期。</summary><p>每封只读一次，每月约处理 150 封。列表里的「要我做」「知会」小标识、要点和阅读窗格会用到这些结果。不会标为已读，不会移动、删除或回复邮件。</p></details>
           <label class="check"><input id="uc-on" type="checkbox"> 理解新邮件</label>
           <label class="check"><input id="uc-gist" type="checkbox"> 列表第二行显示要点（不显示正文开头）</label>
           <p class="muted small" id="uc-status"></p>
@@ -458,15 +459,15 @@
           <h3>关于我</h3>
           <div class="me-tabs" role="tablist"><button class="me-tab on" data-me-tab="me" role="tab">关于我</button><button class="me-tab" data-me-tab="notes" role="tab">资料 <span id="nt-count" class="muted"></span></button></div>
           <div id="nt-pane" class="nt hidden">
-            <p class="muted small">资料是查得到就行的细节：某个客户的组织和各模块负责人、某个系统找谁、固定的流程。每次 AI 调用只带一行目录；处理到相关的邮件（按邮箱、域名、主题匹配）时自动附上正文，问鸿雁需要时自己读。理解新邮件时鸿雁从邮件里整理、直接写入，每处都可以撤销；你写的行和「只由我维护」的资料 AI 不会改，最多标「可能过时」。加密保存在本机。</p>
+            <details class="st-more"><summary>查得到就行的细节：客户的组织和负责人、系统找谁、固定的流程。加密保存在本机。</summary><p>每次 AI 调用只带一行目录；处理到相关的邮件（按邮箱、域名、主题匹配）时自动附上正文，问鸿雁需要时自己读。理解新邮件时鸿雁从邮件里整理、直接写入，每处都可以撤销；你写的行和「只由我维护」的资料 AI 不会改，最多标「可能过时」。</p></details>
             <div id="nt-recent" class="nt-recent"></div>
             <div class="row-gap nt-bar"><input id="nt-search" type="search" maxlength="40" spellcheck="false" placeholder="搜索标题、说明、正文"><button class="btn" id="nt-new">新建</button><button class="btn ghost" id="nt-import">导入 .md</button><button class="btn ghost" id="nt-backfill" title="把最近 30 天收到的邮件过一遍，只整理资料，不重新分类">从最近 30 天邮件整理</button></div>
             <p class="me-status small" id="nt-status"></p>
             <div class="nt-split"><div id="nt-list" class="nt-list"></div><div id="nt-edit" class="nt-edit"></div></div>
-            <label class="check"><input id="nt-on" type="checkbox"> 从邮件整理资料（随「理解新邮件」生效；关掉后 AI 不再写资料，已有的照常使用）</label>
+            <label class="check"><input id="nt-on" type="checkbox"> 从邮件整理资料（随「理解新邮件」生效）</label>
           </div>
           <div id="me-pane-me">
-          <p class="muted small">鸿雁对你的了解：岗位、参与的项目和系统、常打交道的人、工作方式。问鸿雁、理解新邮件、总结、AI 写信和任务助手都会带上这份资料，按你的职责来判断——哪些事要你做，哪些只是协调或知会。资料加密保存在本机，只发给「AI 助手」里设置的服务；AI 不会自己修改，你可以随时编辑、删除。</p>
+          <details class="st-more"><summary>你的岗位、项目、常打交道的人和工作方式；AI 按这些判断哪些事要你做。</summary><p>问鸿雁、理解新邮件、总结、AI 写信和任务助手都会带上这份资料。加密保存在本机，只发给「AI 助手」里设置的服务；AI 不会自己修改，你可以随时编辑、删除。</p></details>
           <div class="row-gap"><button class="btn" id="me-draft">生成初版</button><button class="btn ghost" id="me-ref">选择参考资料…</button><span class="muted small" id="me-ref-name"></span></div>
           <p class="me-status small" id="me-status"></p>
           <div id="me-bulk" class="me-bulk hidden"></div>
@@ -475,8 +476,8 @@
           <div id="me-projects" class="me-group"></div>
           <div class="me-plist">
             <b class="small">项目名单</b>
-            <label class="check"><input id="mem-facts" type="checkbox"> 记录项目事实（关掉时理解新邮件只做分类，不记项目的进展和决定；已记下的保留）</label>
-            <p class="muted small">理解邮件时，鸿雁把名单里项目的进展、决定、分工和关键日期记下来：同一件事有了新消息就更新，旧的留作历史；外部邮件不能自动改同事说过的，你写的 AI 也不能改，这两种会等你确认。任务中心未完成任务的「系统」自动列入（我负责）；也可以手动添加只想了解的项目（我关注），或把别名合并到一个项目。</p>
+            <label class="check"><input id="mem-facts" type="checkbox"> 记录项目事实</label>
+            <details class="st-more"><summary>鸿雁把名单里项目的进展、决定、分工和关键日期记下来。</summary><p>关掉时理解新邮件只做分类，已记下的保留。同一件事有了新消息就更新，旧的留作历史；外部邮件不能自动改同事说过的，你写的 AI 也不能改，这两种会等你确认。任务中心未完成任务的「系统」自动列入（我负责）；也可以手动添加只想了解的项目（我关注），或把别名合并到一个项目。</p></details>
             <div id="mem-projects" class="mem-projects"></div>
             <div class="row-gap mem-add"><input id="mem-new" type="text" maxlength="30" spellcheck="false" placeholder="项目名，例如 NG BI"><button class="btn ghost" id="mem-add">添加项目</button></div>
           </div>
@@ -486,7 +487,7 @@
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="archive">
           <h3 id="archive-section">本地存档</h3>
-          <p class="muted small">官方 Coremail 客户端「本地存档」里的邮件、以前从 Outlook 导出的 .pst 文件都不在服务器上。选择官方客户端的邮箱文件夹（其中有 archmails 文件夹，例如 D:\work\email\你的邮箱地址）和 / 或 .pst 文件后，鸿雁只读地扫描这些邮件，可以在左侧「本地存档」中浏览，搜索和「问鸿雁」也会包含它们。不会修改这些文件；扫描结果加密保存在本机。.pst 里只收邮件，日程和联系人跳过。</p>
+          <details class="st-more"><summary>浏览和搜索不在服务器上的旧邮件：官方客户端的本地存档、Outlook 的 .pst。只读，不修改这些文件。</summary><p>选择官方客户端的邮箱文件夹（其中有 archmails 文件夹，例如 D:\work\email\你的邮箱地址）和 / 或 .pst 文件；扫描后在左侧「本地存档」里浏览，搜索和「问鸿雁」也会包含它们。扫描结果加密保存在本机。.pst 里只收邮件，日程和联系人跳过。</p></details>
           <div class="path-card">
             <div class="path-item"><div class="path-main"><div class="path-label">官方客户端邮箱文件夹</div><a class="path-link" id="archive-folder" data-empty="未设置" title="点击在资源管理器中打开">未设置</a></div><button class="btn ghost" id="archive-pick">更改</button></div>
             <div class="path-item"><div class="path-main"><div class="path-label">Outlook 数据文件（.pst）</div><a class="path-link" id="archive-pst" data-empty="未设置" title="点击在资源管理器中打开">未设置</a></div><button class="btn ghost" id="archive-pick-pst">更改</button></div>
@@ -496,7 +497,7 @@
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="tasks">
           <h3 id="tasks-section">任务中心</h3>
-          <p class="muted small">任务保存在本机加密库中。正式使用时，每次修改后自动导出 未完成任务.xlsx、已完成任务.xlsx 和 任务数据.json 到任务文件夹，由你自己 git 提交。</p>
+          <details class="st-more"><summary>任务加密保存在本机；正式使用时，每次修改后自动导出到任务文件夹。</summary><p>导出 未完成任务.xlsx、已完成任务.xlsx 和 任务数据.json，由你自己 git 提交。</p></details>
           <div class="path-card">
             <div class="path-item"><div class="path-main"><div class="path-label">任务文件夹</div><a class="path-link" id="tasks-folder" data-empty="未设置" title="点击在资源管理器中打开">未设置</a></div><button class="btn ghost" id="tasks-pick">更改</button></div>
           </div>

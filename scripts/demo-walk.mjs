@@ -47,7 +47,7 @@ try {
   await step('compose', click('#btn-compose'), 1500);
   // 1080p 屏幕放大到 150% 时只有这么宽：写信、问鸿雁时列表和正文都要看得见，写了一半的话不能丢。
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, deviceScaleFactor: 1, mobile: false });
-  const check = async (name, js) => { const out = await cmd('Runtime.evaluate', { expression: js, returnByValue: true }); if (out.result.value !== true) errors.push(`${name}：${out.exceptionDetails?.exception?.description ?? out.result.value}`); };
+  const check = async (name, js) => { const out = await cmd('Runtime.evaluate', { expression: js, returnByValue: true, awaitPromise: true }); if (out.result.value !== true) errors.push(`${name}：${out.exceptionDetails?.exception?.description ?? out.result.value}`); };
   const clear = (sel) => `(()=>{const r=document.querySelector('${sel}').getBoundingClientRect(); return r.width > 200 && [0.1,0.5,0.9].every((x)=>{const e=document.elementFromPoint(r.left+r.width*x, r.top+r.height/2); return e && !!e.closest('${sel}')})})()`;
   await step('beside-close', `(()=>{document.querySelector('#settings [data-close]').click(); document.querySelector('#cmp-close').click(); document.querySelector('#folder-list .folder').click()})()`, 1500);
   await step('beside-open', click('#mail-list .row[data-id="demo1"]'), 1200);
@@ -64,6 +64,15 @@ try {
   await check('展开后，写了一半的话丢了', `document.querySelector('#cmp-editor').innerText.includes('写到一半的话') && document.activeElement.id === 'cmp-editor'`);
   await step('beside-ask', click('#btn-ask'));
   await check('问鸿雁时列表被挡住', clear('.list-pane')); await check('问鸿雁时正文被挡住', clear('#reader'));
+  // Ctrl+K 找得到具体的设置，点了就跳到那一项。
+  for (const [word, id] of [['通知', 'pref-notify'], ['开机启动', 'pref-autostart'], ['撤销发送', 'pref-undo'], ['语言', 'pref-lang'], ['标为已读', 'pref-markread'], ['API Key', 'ai-key'], ['签名', 'pref-signature-head'], ['正文大小', 'pref-zoom']]) {
+    await step(`find-${id}`, `(()=>{CP.open('${word}'); const i=[...document.querySelectorAll('#cp-list .cp-item')].find((x)=>/设置 ·/.test(x.textContent)); if(!i) return 'missing'; i.click()})()`, 500);
+    await check(`Ctrl+K「${word}」没有跳到这一项设置`, `(()=>{const e=document.querySelector('.st-found'), f=document.querySelector('#${id}'); const r=f.getBoundingClientRect(); return !!e && r.top>0 && r.bottom<innerHeight})()`);
+    await cmd('Runtime.evaluate', { expression: `document.querySelectorAll('.st-found').forEach((e)=>e.classList.remove('st-found')); document.querySelector('#settings [data-close]').click()` });
+  }
+  await cmd('Runtime.evaluate', { expression: `document.querySelector('.reader-scroll').dispatchEvent(new WheelEvent('wheel', { deltaY: -1, ctrlKey: true, cancelable: true }))` });
+  await step('zoom', '1', 900);
+  await check('Ctrl+滚轮没有放大正文并记住', `api('prefs').then((p)=>p.bodyZoom === 110 && getComputedStyle(document.querySelector('#r-frame')).zoom === '1.1')`);
   ws.close();
 } catch (e) { errors.push(e.message); }
 if (app.exitCode === null) { try { execFileSync('taskkill', ['/PID', String(app.pid)]); } catch { /* 已经退出 */ } } // 相当于点 ✕
