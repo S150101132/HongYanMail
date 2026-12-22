@@ -1,2 +1,6 @@
 * text=auto eol=lf
 crates/*/tests/fixtures/** -text
+*.cmd text eol=crlf
+*.iss text eol=crlf
+*.isl text eol=crlf
+*.ico binary
