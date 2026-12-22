@@ -1,7 +1,7 @@
 //! AI 工具启动的转接程序：stdio 上一行一条 MCP 消息，经命名管道转给正在运行的鸿雁再转回来。
 //! 不存邮件、不登录：鸿雁没开或「允许本机 AI 工具读取邮箱」关着时，每个请求都回一个说明原因的错误。什么都不写。
 
-use hy_mcp::{KEY_FILE, Record, host, wire, wire_client};
+use hy_mcp::{DATA_FOLDER, KEY_FILE, Record, host, wire, wire_client};
 use hy_vault::Protector;
 use serde_json::Value;
 use std::fs::File;
@@ -20,7 +20,7 @@ fn key_file() -> Option<PathBuf> {
         Some(dir) => vec![dir.into()],
         None => {
             let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("HongyanData")));
-            let local = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("CoremailDesktopPreview"));
+            let local = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(DATA_FOLDER));
             beside.into_iter().chain(local).collect()
         }
     };

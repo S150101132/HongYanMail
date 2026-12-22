@@ -269,6 +269,9 @@ fn main() -> wry::Result<()> {
     // 资源管理器里双击的 .eml：登录收信后在读信窗口里只读打开。
     let mut waiting: Vec<PathBuf> = args.iter().filter_map(|a| single::eml_path(a)).take(1).collect();
     com::app_id();
+    // 登录前的提示先跟系统语言；打开数据目录后再换成用户选过的。
+    #[cfg(windows)]
+    hy_core::i18n::set(Lang::from_langid(com::ui_langid()));
     let trial = demo || std::env::var_os("HONGYAN_DATA_DIR").is_some();
     let owner = match single::start(&data, trial, waiting.first().map(PathBuf::as_path)) {
         single::Start::Owner(owner) => owner,
@@ -277,8 +280,8 @@ fn main() -> wry::Result<()> {
             notice(
                 pick("鸿雁已经在运行", "Hongyan is already running"),
                 pick(
-                    "另一个鸿雁正在运行，但没有回应。请先从托盘图标退出它（原来的版本也要退出），再重新打开。",
-                    "Another copy of Hongyan is running but did not answer. Quit it from its tray icon (the earlier version too), then open Hongyan again.",
+                    "另一个鸿雁正在运行，但没有回应。请先从托盘图标退出它，再重新打开。",
+                    "Another copy of Hongyan is running but did not answer. Quit it from its tray icon, then open Hongyan again.",
                 ),
             );
             return Ok(());
@@ -286,6 +289,9 @@ fn main() -> wry::Result<()> {
     };
     if demo {
         let _ = std::fs::remove_dir_all(&data); // 上次没删掉的；没有别的演示在用（上面已经是主人）。
+    }
+    if !trial {
+        offer_import(&data);
     }
     let connect = if demo { hy_app::demo::connector() } else { hy_app::online::coremail() };
     let app = match App::new(&data, Arc::new(hy_vault::Dpapi), connect) {
@@ -302,7 +308,8 @@ fn main() -> wry::Result<()> {
             return Ok(());
         }
     };
-    if !demo {
+    // 试运行也不碰：开机启动的那条命令带不上 HONGYAN_DATA_DIR。
+    if !trial {
         let autostart = startup::Autostart::new(&program);
         autostart.refresh();
         app.set_autostart(Box::new(autostart));
@@ -709,6 +716,46 @@ fn to_background(window: &tao::window::Window, tray: Option<&tray::Tray>, told: 
 fn notice(title: &str, text: &str) {
     let _ =
         rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(title).set_description(text).show();
+}
+
+/// 第一次启动：问要不要把原来 Python 版的资料复制一份过来。原来的不动。
+fn offer_import(data: &Path) {
+    let Some(old) = hy_app::import::old_data().filter(|_| hy_app::import::is_fresh(data)) else { return };
+    let title = pick("第一次打开新版鸿雁", "First start of the new Hongyan");
+    loop {
+        let yes = rfd::MessageDialog::new()
+            .set_title(title)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .set_description(pick(
+                "要把原来版本的资料复制一份过来吗？\n\n包括登录信息、设置、签名、草稿、任务、工作记忆和邮件缓存。原来的版本不受影响，之后两版各用各的，改动不会互相同步。\n\n请先从托盘图标完全退出原来的版本，再点“是”。点“否”就从空白开始。",
+                "Copy your data from the earlier version?\n\nThis covers sign-in, settings, signatures, drafts, tasks, work memory and the mail cache. The earlier version is not changed; afterwards the two are separate and do not sync.\n\nQuit the earlier version from its tray icon first, then choose Yes. Choose No to start empty.",
+            ))
+            .show();
+        if yes != rfd::MessageDialogResult::Yes {
+            return;
+        }
+        // 占住原来版本的互斥量：它没开着，复制期间也开不了。
+        let Some(_closed) = com::own_mutex(single::OLD_MUTEX) else {
+            notice(
+                title,
+                pick(
+                    "原来的版本还开着。请从它的托盘图标选“退出”，再试一次。",
+                    "The earlier version is still running. Choose Quit from its tray icon, then try again.",
+                ),
+            );
+            continue;
+        };
+        if hy_app::import::import(&old, data, &hy_vault::Dpapi).is_err() {
+            notice(
+                title,
+                pick(
+                    "没有复制成功，原来的资料没有变化。这次从空白开始；登录之前再次打开还会询问。",
+                    "The copy failed; the earlier data is unchanged. Hongyan starts empty now and asks again next time if you have not signed in.",
+                ),
+            );
+        }
+        return;
+    }
 }
 
 /// 双击的 .eml 在读信窗口里只读打开。

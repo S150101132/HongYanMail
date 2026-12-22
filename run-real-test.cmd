@@ -1,5 +1,5 @@
 @echo off
-rem 真实账号试用 Rust 版：独立数据目录（target\real-test），不碰原 Python 版的数据；trace.log 只记方法名、耗时和错误码。
+rem Trial of the Rust version with a real account: own data folder (target\real-test); trace.log holds method names, times and error codes only.
 cd /d "%~dp0"
 set HONGYAN_DATA_DIR=%~dp0target\real-test
 set HONGYAN_TRACE=1

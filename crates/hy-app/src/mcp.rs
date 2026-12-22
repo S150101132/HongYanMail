@@ -38,7 +38,7 @@ impl App {
         let data = data.display().to_string();
         let command = match relay.filter(|r| r.is_file()) {
             Some(r) => format!(
-                "claude mcp add hongyan --scope user -e HONGYAN_DATA_DIR=\"{}\" -- \"{}\"",
+                "claude mcp add hongyan-rs --scope user -e HONGYAN_DATA_DIR=\"{}\" -- \"{}\"",
                 data.trim_start_matches(r"\\?\"),
                 r.display()
             ),

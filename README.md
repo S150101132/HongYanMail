@@ -7,6 +7,9 @@
 - 架构决策：`docs/adr/`
 - 进度与任务池：`PROGRESS.md`、`TASKS.md`
 
+日常使用（不用安装）：双击 `Hongyan.cmd`。改完代码双击 `Update-Hongyan.cmd`，完全退出鸿雁后再双击 `Hongyan.cmd` 就是新版。
+和原来的 Python 版数据分开，可以同时开着（ADR-0009）。
+
 ```powershell
 pwsh -File scripts/check.ps1   # 一键：fmt、clippy、测试、架构检查（自动找 MinGW）
 cargo test                 # 全部测试

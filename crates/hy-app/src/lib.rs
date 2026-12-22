@@ -15,6 +15,7 @@ mod compose;
 mod daily;
 pub mod demo;
 mod facts;
+pub mod import;
 mod lang;
 mod mcp;
 mod memory;
@@ -179,13 +180,13 @@ fn to_value(value: impl serde::Serialize) -> AppResult<Value> {
     serde_json::to_value(value).map_err(|_| AppError::new(ErrorCode::Internal))
 }
 
-/// 数据目录：`HONGYAN_DATA_DIR`，否则 `%LOCALAPPDATA%\CoremailDesktopPreview`，写不了时程序旁的 `HongyanData`（与原系统相同）。
+/// 数据目录：`HONGYAN_DATA_DIR`，否则 `%LOCALAPPDATA%\Hongyan-rs`，写不了时程序旁的 `HongyanData`。
+/// 和原来的 Python 版（`CoremailDesktopPreview`）分开；它的资料由 `import` 复制过来。
 pub fn data_root(beside_program: &Path) -> PathBuf {
     if let Some(dir) = std::env::var_os("HONGYAN_DATA_DIR") {
         return PathBuf::from(dir);
     }
-    let preferred =
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("CoremailDesktopPreview");
+    let preferred = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join(hy_mcp::DATA_FOLDER);
     let writable = |dir: &Path| {
         std::fs::create_dir_all(dir).is_ok() && {
             let probe = dir.join(".write-test");

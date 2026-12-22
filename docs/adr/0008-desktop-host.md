@@ -11,6 +11,6 @@
   4. 分派在 `hy-app`（`App::call`，方法表即原 `BACKEND_METHODS`），宿主只做线程、窗口与系统调用（`native_*` 方法）。
      原系统按方法分到 10 个线程池；这里先用按类别的工作线程保持「读信不排在收信后面」（B3/B4 的语义），细分留待实测。
   5. 会话过期重登由 `hy-app` 的 `Online`（实现 `MailServer`，包住 `Coremail`）统一处理，替代原 `_online`/`_connect` 的锁与计数。
-- 后果：与原 Python 版共用同一数据目录（`HONGYAN_DATA_DIR` → `%LOCALAPPDATA%\CoremailDesktopPreview` → 程序旁 `HongyanData`），
+- 后果（数据目录和单实例的部分已由 ADR-0009 取代）：与原 Python 版共用同一数据目录（`HONGYAN_DATA_DIR` → `%LOCALAPPDATA%\CoremailDesktopPreview` → 程序旁 `HongyanData`），
   两版不能同时运行（数据库会被两个进程写）；宿主启动时用单实例锁拒绝第二个。
 - 未验证：WebView2 在用户这台受管电脑上的沙箱行为（原 Chromium 沙箱启动失败，见原项目 CLAUDE.md）。

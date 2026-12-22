@@ -1,4 +1,4 @@
-//! 注册表里和这个程序有关的两处：开机自动启动（HKCU Run，和原系统同一个名字），
+//! 注册表里和这个程序有关的两处：开机自动启动（HKCU Run），
 //! 以及 Windows 11 记着的「托盘收下了哪些程序的图标」（只读）。
 
 use std::path::Path;
@@ -6,7 +6,7 @@ use windows_registry::CURRENT_USER;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// packaging/hongyan.iss 卸载时也按这个名字删。
-const NAME: &str = "Hongyan";
+const NAME: &str = "Hongyan-rs";
 const ICONS: &str = r"Control Panel\NotifyIconSettings";
 
 /// 注册表说了算：设置跟着 Windows 账号，不跟邮箱账号。

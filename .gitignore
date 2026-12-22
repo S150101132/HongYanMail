@@ -1,5 +1,9 @@
 /target
 /dist
+/app
+/app-build
+/app-next
+/app-old
 *.pfx
 PASSWD.txt
 HongyanData/

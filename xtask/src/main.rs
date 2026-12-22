@@ -123,6 +123,7 @@ fn check() -> Result<(), Vec<String>> {
     }
     let files = chinese::sources(std::path::Path::new(&root));
     check_unsafe(&files, &arch.unsafe_code.allowed, &mut problems);
+    check_batch(std::path::Path::new(&root), &mut problems);
     chinese::check(&files, &arch.chinese_text.allowed, &mut problems);
     for name in arch.crates.keys() {
         if !members.iter().any(|p| &p.name == name) {
@@ -130,6 +131,25 @@ fn check() -> Result<(), Vec<String>> {
         }
     }
     if problems.is_empty() { Ok(()) } else { Err(problems) }
+}
+
+/// cmd 按系统代码页读批处理：中文 Windows 上 UTF-8 的中文会把后面的命令弄坏；换行必须是 CRLF，否则找不到标签。
+fn check_batch(root: &std::path::Path, problems: &mut Vec<String>) {
+    for dir in [root.to_path_buf(), root.join("packaging")] {
+        for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if path.extension().is_none_or(|e| e != "cmd") {
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            let text = String::from_utf8_lossy(&bytes);
+            if !bytes.is_ascii() || text.matches('\n').count() != text.matches("\r\n").count() {
+                problems.push(format!(
+                    "`{}` must be ASCII with CRLF line ends, or cmd.exe misreads it: write its comments in English",
+                    path.display()
+                ));
+            }
+        }
+    }
 }
 
 /// `unsafe` 只允许出现在 architecture.toml 登记的文件里（工作区 lint 已 deny，这里防止随手 allow）。

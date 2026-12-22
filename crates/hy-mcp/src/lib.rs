@@ -13,6 +13,8 @@ pub mod wire_client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// `%LOCALAPPDATA%` 下的数据文件夹名。packaging/hongyan.iss 卸载时也按这个名字。
+pub const DATA_FOLDER: &str = "Hongyan-rs";
 pub const PROTOCOLS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 pub const KEY_FILE: &str = "mcp.key";
 pub const INSTRUCTIONS: &str = "鸿雁邮箱（只读）：search_mail 搜邮件，返回编号（如 M3），再用 read_mail 读正文和附件文字；\

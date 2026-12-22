@@ -3,8 +3,9 @@
 ; packaging/build.ps1 检查通过后生成：
 ;   ISCC.exe /DAppVersion=0.1.0 packaging\hongyan.iss   ->  dist\Hongyan-Setup-<版本>.exe
 ;
-; 和原来的 Python 版用不同的 AppId 和安装文件夹，可以都装着；数据是同一份，互斥量保证不会同时运行。
-; 卸载从不悄悄删除用户数据：勾选了才删。数据在 %LOCALAPPDATA%\CoremailDesktopPreview，
+; 和原来的 Python 版用不同的 AppId 和安装文件夹，数据、单实例、开机启动项也都分开：
+; 可以都装着、同时开着。原来的资料由程序第一次启动时询问后复制一份。
+; 卸载从不悄悄删除用户数据：勾选了才删。数据在 %LOCALAPPDATA%\Hongyan-rs（crates/hy-mcp DATA_FOLDER），
 ; 或（用户目录写不了的电脑）程序旁的 HongyanData。
 
 #ifndef AppVersion
@@ -34,8 +35,8 @@ UninstallDisplayName=鸿雁
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; 运行中的鸿雁持有它（crates/hy-desktop/src/single.rs；原来的 Python 版也是这个名字）。
-AppMutex=Hongyan.SingleInstance
+; 运行中的鸿雁持有它（crates/hy-desktop/src/single.rs）。
+AppMutex=Hongyan-rs.SingleInstance
 CloseApplications=yes
 ; 有些公司电脑不许写注册表，写不了卸载项会让整个安装失败：改用 {app}\Uninstall-Hongyan.cmd
 ; （或开始菜单里的卸载项）卸载。
@@ -56,7 +57,7 @@ zh.EmlAssoc=双击 .eml 邮件文件时用鸿雁打开（只读查看，可回�
 zh.EmlType=邮件文件
 zh.LaunchNow=立即启动鸿雁
 zh.RemoveDataTitle=卸载鸿雁
-zh.RemoveDataText=鸿雁已从本机移除。本机保存的邮件缓存、草稿和登录信息（均已加密）默认保留。原来的 Python 版用的也是这份数据：还要用它就不要删除。
+zh.RemoveDataText=鸿雁已从本机移除。本机保存的邮件缓存、草稿和登录信息（均已加密）默认保留。原来的 Python 版有自己的数据，不受影响。
 zh.RemoveDataBox=同时删除本机的鸿雁数据（不可恢复）
 zh.RemoveDataOk=确定
 zh.App=鸿雁（新版）
@@ -68,7 +69,7 @@ en.EmlAssoc=Open .eml message files with Hongyan (read-only; you can reply and f
 en.EmlType=Mail message
 en.LaunchNow=Start Hongyan now
 en.RemoveDataTitle=Uninstall Hongyan
-en.RemoveDataText=Hongyan was removed. The mail cache, drafts and sign-in saved on this computer (all encrypted) are kept. The earlier Python version uses the same data: do not delete it if you still use that version.
+en.RemoveDataText=Hongyan was removed. The mail cache, drafts and sign-in saved on this computer (all encrypted) are kept. The earlier Python version has its own data and is not affected.
 en.RemoveDataBox=Also delete Hongyan data on this computer (cannot be undone)
 en.RemoveDataOk=OK
 en.App=Hongyan (new)
@@ -95,7 +96,7 @@ Name: "{autoprograms}\{cm:Uninstall}"; Filename: "{app}\Uninstall-Hongyan.cmd"; 
 Root: HKCU; Subkey: "Software\Classes\HongyanRs.eml"; ValueType: string; ValueData: "{cm:EmlType}"; Flags: uninsdeletekey noerror; Tasks: emlassoc
 Root: HKCU; Subkey: "Software\Classes\HongyanRs.eml\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"; Flags: noerror; Tasks: emlassoc
 Root: HKCU; Subkey: "Software\Classes\HongyanRs.eml\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Flags: noerror; Tasks: emlassoc
-Root: HKCU; Subkey: "Software\Classes\.eml"; ValueType: string; ValueData: "HongyanRs.eml"; Flags: uninsclearvalue noerror; Tasks: emlassoc
+Root: HKCU; Subkey: "Software\Classes\.eml"; ValueType: string; ValueData: "HongyanRs.eml"; Flags: noerror; Tasks: emlassoc
 Root: HKCU; Subkey: "Software\Classes\.eml\OpenWithProgids"; ValueType: none; ValueName: "HongyanRs.eml"; Flags: uninsdeletevalue noerror; Tasks: emlassoc
 
 [Run]
@@ -104,6 +105,7 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchNow}"; Flags: nowait postin
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  EmlKey = 'Software\Classes\.eml';
 
 procedure InitializeWizard;
 var
@@ -163,15 +165,23 @@ var
   Command: String;
 begin
   if CurUninstallStep = usUninstall then
-    { 开机自动启动指向这一份时随程序删掉；指向原来的 Python 版时不动。 }
-    if RegQueryStringValue(HKEY_CURRENT_USER, RunKey, 'Hongyan', Command) and
+  begin
+    { 开机自动启动指向这一份时随程序删掉。 }
+    if RegQueryStringValue(HKEY_CURRENT_USER, RunKey, 'Hongyan-rs', Command) and
        (Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Command)) > 0) then
-      RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'Hongyan');
+      RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'Hongyan-rs');
+    { .eml 现在归这一份时才放手：原来的 Python 版登记过就还给它，否则清空。 }
+    if RegQueryStringValue(HKEY_CURRENT_USER, EmlKey, '', Command) and (Command = 'HongyanRs.eml') then
+      if RegKeyExists(HKEY_CURRENT_USER, 'Software\Classes\Hongyan.eml') then
+        RegWriteStringValue(HKEY_CURRENT_USER, EmlKey, '', 'Hongyan.eml')
+      else
+        RegDeleteValue(HKEY_CURRENT_USER, EmlKey, '');
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     if (not UninstallSilent) and AskRemoveData then
     begin
-      DelTree(ExpandConstant('{localappdata}\CoremailDesktopPreview'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\Hongyan-rs'), True, True, True);
       DelTree(ExpandConstant('{app}\HongyanData'), True, True, True);
     end;
     RemoveDir(ExpandConstant('{app}'));  { 空了才删得掉：留着的用户数据还在。 }

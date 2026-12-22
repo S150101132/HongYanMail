@@ -1,14 +1,16 @@
 //! 每个数据目录只开一个鸿雁：第二次启动时请已开着的那个显示窗口，或打开双击的 .eml，然后自己退出。
 //!
 //! 谁先建成命名互斥量谁是主人（两次同时启动也不会都当上）；主人听一个命名管道，只认两种请求。
-//! 互斥量名和原系统相同（安装程序的 AppMutex 也用它），所以新旧两版不会同时写同一份数据。
+//! 互斥量名和原来的 Python 版不同：两版数据分开，可以同时开着。
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// 也写在 packaging/hongyan.iss 的 AppMutex 里。
-const MUTEX: &str = "Hongyan.SingleInstance";
+const MUTEX: &str = "Hongyan-rs.SingleInstance";
+/// 原来的 Python 版开着时持有的互斥量；复制它的资料时占住，免得复制到一半它启动。
+pub const OLD_MUTEX: &str = "Hongyan.SingleInstance";
 /// 主人可能还在启动：等它答应的时间。
 const WAIT: Duration = Duration::from_secs(3);
 
@@ -24,7 +26,7 @@ pub enum Start {
     Owner(Owner),
     /// 已经交给开着的鸿雁，这个进程该退出了。
     HandedOver,
-    /// 有一个开着但没有答应（可能是原来的 Python 版）。
+    /// 有一个开着但没有答应。
     Busy,
 }
 
@@ -154,7 +156,7 @@ mod tests {
         assert_eq!(parse(&json!({"open": env!("CARGO_MANIFEST_DIR")})), None);
         assert_eq!(parse(&json!({"open": "no-such.eml"})), None);
         assert_eq!(parse(&json!("show")), None);
-        // 平常用的互斥量名固定（和原系统、安装程序一致）；试运行的按目录区分。
+        // 平常用的互斥量名固定（和安装程序一致）；试运行的按目录区分。
         assert_eq!(names(Path::new("a"), false).0, MUTEX);
         assert_ne!(names(Path::new("a"), true), names(Path::new("b"), true));
     }

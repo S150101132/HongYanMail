@@ -1,12 +1,15 @@
 # 打包 Rust 版鸿雁：发布构建 → dist\Hongyan-rs（免安装，可以直接运行）→ 冒烟检查 → 安装程序。
 # 用法：pwsh -File packaging/build.ps1。先跑 scripts/check.ps1。
+# -Daily：只做免安装的日常版，放进 app-next；下次双击 Hongyan.cmd 时换上（正在用的不受影响）。
+param([switch]$Daily)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location -LiteralPath $root
-$dist = Join-Path $root 'dist\Hongyan-rs'
+$dist = Join-Path $root ($Daily ? 'app-build' : 'dist\Hongyan-rs')
 # 免安装用法会把数据放在程序旁边：有就停下，绝不连数据一起删。
-if (Test-Path -LiteralPath (Join-Path $dist 'HongyanData')) {
-    throw 'dist\Hongyan-rs contains user data (HongyanData). Quit Hongyan and move that folder somewhere else before building.'
+foreach ($place in @($dist) + ($Daily ? @(Join-Path $root 'app-next') : @())) {
+    if (-not (Test-Path -LiteralPath (Join-Path $place 'HongyanData'))) { continue }
+    throw "$place contains user data (HongyanData). Quit Hongyan and move that folder somewhere else before building."
 }
 $winlibs = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Directory -Filter 'BrechtSanders.WinLibs*' -ErrorAction SilentlyContinue |
     ForEach-Object { Join-Path $_.FullName 'mingw64\bin' } | Where-Object { Test-Path $_ } | Select-Object -First 1
@@ -46,7 +49,15 @@ finally {
     Start-Sleep -Seconds 1
     Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
 }
-Write-Host 'dist\Hongyan-rs: ok'
+Write-Host "${dist}: ok"
+if ($Daily) {
+    # 做完整、检查过了才改名：Hongyan.cmd 不会换上半份。
+    if (Test-Path -LiteralPath 'app-next\HongyanData') { throw 'app-next contains user data (HongyanData); move it to app\HongyanData.' }
+    if (Test-Path -LiteralPath 'app-next') { Remove-Item -LiteralPath 'app-next' -Recurse -Force }
+    Move-Item -LiteralPath $dist 'app-next'
+    Write-Host 'ready: quit Hongyan (tray icon > Quit), then double-click Hongyan.cmd'
+    exit 0
+}
 
 $iscc = @($env:ISCC,
           (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),

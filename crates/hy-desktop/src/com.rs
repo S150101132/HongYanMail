@@ -65,11 +65,11 @@ pub fn let_others_take_focus() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
-/// 任务栏和系统通知按这个编号认程序（和原系统相同）。
+/// 任务栏和系统通知按这个编号认程序（和原来的 Python 版不同，两版的窗口不混在一起）。
 pub fn app_id() {
     // SAFETY: 静态的字符串。
     let _ = unsafe {
-        windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("Inspur.Hongyan.Mail"))
+        windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("Inspur.Hongyan.MailRs"))
     };
 }
 
