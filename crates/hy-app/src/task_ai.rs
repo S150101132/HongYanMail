@@ -248,19 +248,13 @@ impl App {
 
     /// 空计划记在数据目录：目标、第几次、回答的形状，从不记文字。
     fn plan_log(&self, target: Target, attempt: usize, reason: &str) {
-        use std::io::Write;
         let target = match target {
             Target::Auto => "auto".to_owned(),
             Target::New => "new".to_owned(),
             Target::Task(id) => id.to_string(),
         };
-        let line =
-            format!("{} {target} #{}: {reason}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), attempt + 1);
-        if let Ok(mut f) =
-            std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("task-plan-errors.log"))
-        {
-            let _ = f.write_all(line.as_bytes());
-        }
+        let line = format!("{target} #{}: {reason}", attempt + 1);
+        hy_core::diagnostics::append(&self.data_dir.join("task-plan-errors.log"), &line);
     }
 
     /// 未完成任务的会话里自动更新还没看过的新邮件，一条任务一项：[{task, mids, subject}]，最多 10 项。

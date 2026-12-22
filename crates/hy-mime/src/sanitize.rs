@@ -223,6 +223,81 @@ fn clean_style_elements(html: &str) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
+/// 标签最多嵌套多少层（和 Chromium 的上限一样）。HTML5 解析对层数是平方级的，几万层要算好几分钟。
+const MAX_TAG_DEPTH: usize = 512;
+
+/// 嵌套超过上限时，去掉更深处的标签，文字都留着。结果一律还要经过清洗，所以这里只管快，不管安全。
+pub(crate) fn limit_depth(source: &str) -> Cow<'_, str> {
+    // 不会自己套自己的（解析器自动收尾）和没有结束标签的，都不算层数。
+    const FLAT: [&str; 23] = [
+        "p", "li", "td", "th", "tr", "dt", "dd", "option", "tbody", "thead", "tfoot", "br", "hr", "img", "input",
+        "meta", "link", "col", "area", "base", "wbr", "source", "embed",
+    ];
+    // SVG 里自己结束的图形不算层数。别处的 `<x/>` 在 HTML 里照样是开始标签，要算。
+    const SHAPES: [&str; 10] =
+        ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use", "stop", "image"];
+    const SVG: [&str; 9] =
+        ["svg", "g", "defs", "lineargradient", "radialgradient", "clippath", "mask", "symbol", "text"];
+    let bytes = source.as_bytes();
+    let (mut depth, mut at, mut in_svg) = (0usize, 0usize, false);
+    let mut cut: Option<(String, usize)> = None; // 已经写好的部分，和原文里下一段的开头。
+    while let Some(open) = source[at..].find('<').map(|i| at + i) {
+        if source[open..].starts_with("<!--") {
+            at = source[open..].find("-->").map_or(source.len(), |i| open + i + 3);
+            continue;
+        }
+        let closing = bytes.get(open + 1) == Some(&b'/');
+        let start = open + 1 + usize::from(closing);
+        let name_len = bytes[start..].iter().take_while(|b| b.is_ascii_alphanumeric()).count();
+        if !bytes.get(start).is_some_and(u8::is_ascii_alphabetic) {
+            at = open + 1;
+            continue;
+        }
+        let name = source[start..start + name_len].to_ascii_lowercase();
+        // 后面再没有 `>`，也就再没有完整的标签：剩下的原样留着。
+        let Some(end) = source[start..].find('>').map(|i| start + i + 1) else { break };
+        at = end;
+        if !closing && matches!(name.as_str(), "script" | "style") {
+            // 里面的 `<` 不是标签；整段（连结束标签）一起留或一起去，不能只剩开头，那会吞掉后面的正文。
+            let mut rest = end;
+            at = loop {
+                let Some(i) = source[rest..].find("</").map(|i| rest + i) else { break source.len() };
+                if bytes[i + 2..].get(..name.len()).is_some_and(|b| b.eq_ignore_ascii_case(name.as_bytes())) {
+                    break source[i..].find('>').map_or(source.len(), |n| i + n + 1);
+                }
+                rest = i + 2;
+            };
+            if depth > MAX_TAG_DEPTH {
+                let (out, from) = cut.get_or_insert_with(|| (String::with_capacity(source.len()), 0));
+                out.push_str(&source[*from..open]);
+                *from = at;
+            }
+            continue;
+        }
+        let shape = in_svg && SHAPES.contains(&name.as_str());
+        in_svg = shape || (SVG.contains(&name.as_str()) && (in_svg || name == "svg") && !(closing && name == "svg"));
+        let flat = FLAT.contains(&name.as_str()) || (shape && !closing && source[..end].ends_with("/>"));
+        let deep = depth > MAX_TAG_DEPTH;
+        if closing {
+            depth = depth.saturating_sub(usize::from(!flat));
+        } else if !flat {
+            depth += 1;
+        }
+        if deep || depth > MAX_TAG_DEPTH {
+            let (out, from) = cut.get_or_insert_with(|| (String::with_capacity(source.len()), 0));
+            out.push_str(&source[*from..open]);
+            *from = end;
+        }
+    }
+    match cut {
+        None => Cow::Borrowed(source),
+        Some((mut out, from)) => {
+            out.push_str(&source[from..]);
+            Cow::Owned(out)
+        }
+    }
+}
+
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -273,7 +348,7 @@ pub fn sanitize_html(source: &str, cid_resources: &CidResources) -> String {
         };
         keep.then_some(Cow::Borrowed(value))
     });
-    b.clean(source).to_string()
+    b.clean(&limit_depth(source)).to_string()
 }
 
 /// 富文本清洗。`data_images` 另外保留 `<img src="data:image/...;base64,...">`（HTML 附件这样带图片；邮件正文用 cid）。
@@ -314,7 +389,7 @@ pub fn sanitize_rich_html(source: &str, cid_resources: &CidResources, data_image
         ("td" | "th", "colspan" | "rowspan") => span_ok(value).then_some(Cow::Borrowed(value)),
         _ => None,
     });
-    clean_style_elements(&b.clean(source).to_string())
+    clean_style_elements(&b.clean(&limit_depth(source)).to_string())
 }
 
 #[cfg(test)]
@@ -399,5 +474,29 @@ mod tests {
     fn cid_normalization() {
         assert_eq!(normalize_cid(" <a%40b> "), "a@b");
         assert!(unsafe_css("x:EXPRESSION(1)") && unsafe_css("b:\\75 rl(x)") && !unsafe_css("color:red"));
+    }
+
+    #[test]
+    fn very_deep_html_is_flattened_quickly() {
+        let normal = "<div><p>a<p>b<br><table><tr><td>c</table><!-- <div> --><style>a<b{}</style></div>".repeat(2000);
+        assert!(matches!(limit_depth(&normal), Cow::Borrowed(_)));
+        let deep = format!("{}文字{}后面<b>粗</b>", "<div>".repeat(60_000), "</div>".repeat(60_000));
+        let started = std::time::Instant::now();
+        let clean = sanitize_rich_html(&deep, &CidResources::default(), false);
+        assert!(started.elapsed().as_secs() < 5);
+        assert_eq!(clean.matches("<div>").count(), MAX_TAG_DEPTH);
+        assert!(clean.contains("文字") && clean.ends_with("后面<b>粗</b>"));
+        assert_eq!(crate::text::html_to_text(&deep).replace('\n', ""), "文字后面粗");
+        // 深处的样式整段去掉，后面的正文还在；没写完的标签不吞掉剩下的字。
+        let (open, close) = ("<div>".repeat(600), "</div>".repeat(600));
+        let styled = format!("{open}<style>p{{color:red}}</style>你好{close}再见");
+        assert_eq!(crate::text::html_to_text(&styled).replace('\n', ""), "你好再见");
+        assert!(limit_depth(&format!("{open}keep <foo important")).ends_with("keep <foo important"));
+        // SVG 图形不算层数；普通的自结束标签算。
+        let svg = format!("<svg><g>{}</g></svg><style>a{{}}</style><b>x</b>", "<path d='M0'/>".repeat(2000));
+        assert!(matches!(limit_depth(&svg), Cow::Borrowed(_)));
+        assert!(matches!(limit_depth(&"<div/>".repeat(2000)), Cow::Owned(_)));
+        assert!(matches!(limit_depth(&format!("<svg><p>{}", "<path/>".repeat(2000))), Cow::Owned(_)));
+        assert_eq!(limit_depth("a < b <3 </").as_ref(), "a < b <3 </");
     }
 }

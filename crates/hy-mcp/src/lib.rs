@@ -6,7 +6,7 @@
 
 pub mod host;
 #[cfg(windows)]
-mod pipe;
+pub mod pipe;
 pub mod wire;
 pub mod wire_client;
 

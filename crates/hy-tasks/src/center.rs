@@ -725,13 +725,8 @@ impl TaskCenter {
 
     /// 每次导出失败记一行：时间、错误码和哪一步（不含任务内容）。
     fn log_export(&self, error: &AppError) {
-        use std::io::Write;
-        let line = format!("{} {} {}\n", Local::now().format("%Y-%m-%d %H:%M:%S"), error.code.as_str(), error.category);
-        if let Ok(mut f) =
-            std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("export-errors.log"))
-        {
-            let _ = f.write_all(line.as_bytes());
-        }
+        let line = format!("{} {}", error.code.as_str(), error.category);
+        hy_core::diagnostics::append(&self.dir.join("export-errors.log"), &line);
     }
 
     #[allow(clippy::too_many_arguments)]

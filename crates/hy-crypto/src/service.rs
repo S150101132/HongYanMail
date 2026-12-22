@@ -5,6 +5,7 @@ use crate::envelope::{self, looks_like_enveloped_data, looks_like_signed_data};
 use crate::error::{CryptoError, CryptoResult};
 use crate::signature::{SignatureReport, unwrap_signed};
 use chrono::{DateTime, Utc};
+use hy_core::text::too_many_multiparts;
 use rsa::PrivateKey;
 use serde::Serialize;
 use std::sync::{Mutex, PoisonError};
@@ -233,7 +234,7 @@ impl CryptoService {
         if self.lock_entries().is_empty() {
             return Err(CryptoError::CertLocked);
         }
-        if envelope_mime.len() > MAX_DECRYPT_ENVELOPE {
+        if envelope_mime.len() > MAX_DECRYPT_ENVELOPE || too_many_multiparts(envelope_mime) {
             return Err(CryptoError::MessageTooLarge);
         }
         let message = mailparse::parse_mail(envelope_mime).map_err(|_| CryptoError::UnsupportedEncryptionFormat)?;
@@ -272,7 +273,8 @@ impl CryptoService {
             result.format = "smime-enveloped-data+signed-data";
             result.signature = Some(report);
         }
-        if let Ok(inner) = mailparse::parse_mail(&plain)
+        if !too_many_multiparts(&plain)
+            && let Ok(inner) = mailparse::parse_mail(&plain)
             && PKCS7_TYPES.contains(&inner.ctype.mimetype.as_str())
         {
             let inner_der = inner.get_body_raw().unwrap_or_default();

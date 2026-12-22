@@ -210,6 +210,57 @@ fn prefs_keep_known_values_within_limits() {
     assert_eq!(ok(call(&s.app, "prefs", json!({})))["listWidth"], 900);
 }
 
+/// 缓存的密钥丢了：说清楚，不动原文件；用户同意后旧文件改名留着，新缓存能登录。
+#[test]
+fn a_locked_cache_is_rebuilt_only_on_request_and_kept_aside() {
+    let s = setup("rebuild");
+    let args = json!({"username": "wang@example.invalid", "password": "pw"});
+    ok(call(&s.app, "login", args.clone()));
+    assert_eq!(
+        ok(call(&s.app, "rebuildCache", json!({"server": hy_app::DEFAULT_SERVER, "username": "wang@example.invalid"}))),
+        false
+    );
+    ok(call(&s.app, "logout", json!({})));
+    let dir = s._scratch.0.join("cache");
+    let names = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .flatten()
+            .map(|f| f.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    for name in names().iter().filter(|n| n.contains("key") && !n.contains("memory") && !n.contains("archive")) {
+        std::fs::remove_file(dir.join(name)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let locked = call(&s.app, "login", args.clone()).err().map(|e| e.code);
+    assert_eq!(locked, Some(ErrorCode::CacheLocked), "{:?}", names());
+    let who = json!({"server": hy_app::DEFAULT_SERVER, "username": "wang@example.invalid"});
+    assert_eq!(ok(call(&s.app, "rebuildCache", who)), true);
+    assert!(names().iter().any(|n| n.contains(".db.locked-")));
+    ok(call(&s.app, "login", args));
+}
+
+/// 开机启动听注册表的：公司策略不许改时，界面看到的是真实状态。
+#[test]
+fn autostart_follows_the_registry_not_the_account() {
+    struct Fixed(bool);
+    impl hy_app::prefs::Autostart for Fixed {
+        fn enabled(&self) -> bool {
+            self.0
+        }
+        fn set(&self, _: bool) -> bool {
+            self.0
+        }
+    }
+    let s = setup("autostart");
+    ok(call(&s.app, "login", json!({"username": "wang@example.invalid", "password": "pw"})));
+    s.app.set_autostart(Box::new(Fixed(false)));
+    let set = ok(call(&s.app, "setPrefs", json!({"values": {"autostart": true}})));
+    assert_eq!(set["autostart"], false);
+    s.app.set_autostart(Box::new(Fixed(true)));
+    assert_eq!(ok(call(&s.app, "prefs", json!({})))["autostart"], true);
+}
+
 #[test]
 fn mail_actions_answer_in_the_shapes_the_page_expects() {
     let s = setup("actions");

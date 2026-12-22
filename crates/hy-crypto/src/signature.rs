@@ -549,6 +549,9 @@ pub fn unwrap_signed(raw: &[u8], sender: &str, now: DateTime<Utc>) -> CryptoResu
     if raw.len() > MAX_SIGNED {
         return Err(CryptoError::MessageTooLarge);
     }
+    if hy_core::text::too_many_multiparts(raw) {
+        return Ok(None); // 读信那边同样不解析，会说明原因。
+    }
     let Ok(message) = mailparse::parse_mail(raw) else { return Ok(None) };
     let kind = message.ctype.mimetype.as_str();
     let param = |name: &str| message.ctype.params.get(name).map(|v| v.to_lowercase()).unwrap_or_default();

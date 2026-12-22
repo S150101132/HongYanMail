@@ -18,7 +18,7 @@ base64 = "0.23"
 arboard = { version = "3.7.0", default-features = false }
 clipboard-win = "5.5.0"
 webview2-com = "0.39.1"
-windows = { version = "0.62.2", features = ["Data_Pdf", "Foundation", "Storage_Streams", "UI", "Win32_Globalization", "Win32_System_WinRT"] }
+windows = { version = "0.62.2", features = ["Data_Pdf", "Foundation", "Storage_Streams", "UI", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 hy-app = { version = "0.1.0", path = "../hy-app" }
 hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-mcp = { version = "0.1.0", path = "../hy-mcp" }
@@ -28,3 +28,4 @@ rfd = "0.18.0"
 serde_json = "1.0.157"
 tao = "0.38"
 wry = "0.58"
+windows-registry = "0.101.0"

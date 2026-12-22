@@ -12,6 +12,7 @@ mod assist;
 mod autosave;
 pub mod certificates;
 mod compose;
+mod daily;
 mod facts;
 mod lang;
 mod mcp;
@@ -94,6 +95,9 @@ pub struct App {
     usage: usage::UsageTracker,
     /// 问鸿雁的对话和计划（只在内存里）。
     ask: ask::AskState,
+    autostart: Mutex<Option<Box<dyn prefs::Autostart>>>,
+    /// 上次去取每日一句的时间。
+    daily_tried: Mutex<Option<std::time::Instant>>,
     /// 本机只读 MCP 的编号和使用次数。
     mcp: mcp::McpState,
 }
@@ -113,6 +117,12 @@ fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn invalid() -> AppError {
     AppError::new(ErrorCode::InvalidRequest)
+}
+
+/// 账号的本机文件名：服务器和账号的摘要。
+fn account_key(server: &str, username: &str) -> String {
+    let digest = Sha256::digest(format!("{server}\n{}", username.to_lowercase()).as_bytes());
+    digest.iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 fn stored() -> AppError {
@@ -203,6 +213,8 @@ impl App {
             events: Mutex::new(None),
             usage: usage::UsageTracker::new(data_dir.join("usage.json")),
             ask: ask::AskState::default(),
+            autostart: Mutex::new(None),
+            daily_tried: Mutex::new(None),
             mcp: mcp::McpState::default(),
         })
     }
@@ -221,6 +233,19 @@ impl App {
 
     /// 界面的一次调用。方法名就是原系统 `BACKEND_METHODS` 的键；不认识的方法拒绝。
     pub fn call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
+        let started = std::time::Instant::now();
+        let result = self.dispatch(method, params);
+        // 出了问题能查：只记方法名、固定错误码和耗时。没登录、填错内容这类日常提示不记。
+        if let Err(e) = &result
+            && !matches!(e.code, ErrorCode::NotAuthenticated | ErrorCode::InvalidRequest)
+        {
+            let line = format!("{method} {} {}ms", e.code.as_str(), started.elapsed().as_millis());
+            hy_core::diagnostics::append(&self.data_dir.join("hongyan-errors.log"), &line);
+        }
+        result
+    }
+
+    fn dispatch(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         self.usage.record_method(method, params); // 只计主动用到的功能，被动的轮询不算。
         let a = Args(params);
         let mut result = match method {
@@ -236,6 +261,7 @@ impl App {
                 a.bool_or("remember", false)?,
             )?,
             "autoLogin" => self.auto_login()?,
+            "rebuildCache" => self.rebuild_cache(&a.str_or("server", "")?, &a.str_or("username", "")?)?,
             "logout" => self.logout(a.bool_or("forget", false)?)?,
             "profile" => self.profile()?,
             "prefs" => Value::Object(self.prefs()),
@@ -397,16 +423,17 @@ impl App {
     }
 
     fn open_account(&self, server: &str, username: &str, online: bool) -> AppResult<()> {
-        let digest = Sha256::digest(format!("{server}\n{}", username.to_lowercase()).as_bytes());
-        let key: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+        let key = account_key(server, username);
         let current = self.account.read().unwrap_or_else(PoisonError::into_inner).clone();
         let account = match current.filter(|a| a.username == username) {
             Some(a) => a,
             None => {
                 let dir = self.data_dir.join("cache");
                 std::fs::create_dir_all(&dir).map_err(|_| stored())?;
-                let cache =
-                    Arc::new(MailCache::open(&dir.join(format!("{key}.db")), &*self.protector).map_err(|_| stored())?);
+                let cache = MailCache::open(&dir.join(format!("{key}.db")), &*self.protector)
+                    .map_err(|e| if e == hy_vault::VaultError::Locked { ErrorCode::CacheLocked } else { stored().code })
+                    .map_err(AppError::new)?;
+                let cache = Arc::new(cache);
                 let mail = Arc::new(Mail::new(self.online.clone(), cache.clone(), self.crypto.clone()));
                 let identity: Map<String, Value> = cache.get("identity").unwrap_or_default();
                 let names: Vec<String> = identity
@@ -431,6 +458,47 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// 缓存解不开、用户同意重建之后：把旧缓存改名留在原处（从不删除，找回密钥还能用），下次登录建新的。
+    fn rebuild_cache(&self, server: &str, username: &str) -> AppResult<Value> {
+        let saved = self.saved_login();
+        let or_saved = |given: &str, k: &str| match given.trim() {
+            "" => saved[k].as_str().unwrap_or_default().to_owned(),
+            text => text.to_owned(),
+        };
+        let key = account_key(&or_saved(server, "server"), &or_saved(username, "username"));
+        let file = self.data_dir.join("cache").join(format!("{key}.db"));
+        let key_file = hy_vault::key_path(&file);
+        if !file.exists() && !key_file.exists() {
+            return Ok(json!(false)); // 没有这个账号的缓存；不要顺手建一个空的。
+        }
+        // 只有真的解不开才动它。
+        if !matches!(MailCache::open(&file, &*self.protector), Err(hy_vault::VaultError::Locked)) {
+            return Ok(json!(false));
+        }
+        let stamp = chrono::Local::now().format("%Y%m%d%H%M%S");
+        let suffixed = |path: &Path, suffix: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        };
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for path in [file.clone(), suffixed(&file, "-wal"), suffixed(&file, "-shm"), key_file] {
+            if !path.exists() {
+                continue;
+            }
+            let aside = suffixed(&path, &format!(".locked-{stamp}"));
+            if std::fs::rename(&path, &aside).is_err() {
+                // 要么全改名，要么都不动：几个文件拆开就再也打不开了。
+                for (from, to) in moved.iter().rev() {
+                    let _ = std::fs::rename(to, from);
+                }
+                return Err(stored());
+            }
+            moved.push((path, aside));
+        }
+        Ok(json!(true))
     }
 
     /// 账号上的用例：通讯录、规则、草稿、发件箱与发送（草稿和发件箱在数据目录下，原系统同位置）。
@@ -517,14 +585,39 @@ impl App {
     // 偏好 ----------------------------------------------------------------
 
     pub fn prefs(&self) -> Map<String, Value> {
-        prefs::read(self.account().ok().and_then(|a| a.cache.get("prefs")))
+        let mut prefs = prefs::read(self.account().ok().and_then(|a| a.cache.get("prefs")));
+        if let Some(a) = guard(&self.autostart).as_ref() {
+            prefs.insert("autostart".into(), a.enabled().into());
+        }
+        prefs
     }
 
     pub fn set_prefs(&self, values: &Map<String, Value>) -> AppResult<Map<String, Value>> {
         let account = self.account()?;
-        let merged = prefs::merge(self.prefs(), values)?;
+        let mut merged = prefs::merge(self.prefs(), values)?;
+        if let Some(on) = values.get("autostart").and_then(Value::as_bool)
+            && let Some(a) = guard(&self.autostart).as_ref()
+        {
+            merged.insert("autostart".into(), a.set(on).into());
+        }
         account.cache.set("prefs", &merged).map_err(|_| stored())?;
         Ok(merged)
+    }
+
+    pub fn set_autostart(&self, autostart: Box<dyn prefs::Autostart>) {
+        *guard(&self.autostart) = Some(autostart);
+    }
+
+    /// 退出之前：还在撤销等待里的信不发，留在本机草稿，下次启动提示。
+    pub fn leave(&self) {
+        if let Ok(account) = self.account() {
+            let _ = account.sending.abandon_held();
+        }
+    }
+
+    /// 后台下载正文，打开时就不用等；返回下载了几封。
+    pub fn prefetch(&self, ids: &[String], limit: usize) -> usize {
+        self.account().map_or(0, |a| a.mail.prefetch(ids, limit))
     }
 
     // 读信 ----------------------------------------------------------------

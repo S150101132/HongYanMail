@@ -350,6 +350,16 @@ async function showLogin(message) {
   $('#login-error').textContent = message || '';
   ($('#login-user').value ? $('#login-pass') : $('#login-user')).focus();
 }
+// Sign in; when the cache on this computer cannot be unlocked, offer to start a new one (the old files are kept aside).
+async function signIn(method, args = {}) {
+  try { return await api(method, args); } catch (err) {
+    if (err.code !== 'CACHE_LOCKED') throw err;
+    const text = T('重建后会重新从服务器收信。只存在旧缓存里的内容（发件箱里还没发出的邮件、收件人分组等）在新缓存里看不到；旧文件会改名保留在数据目录，不会删除。');
+    if (!await confirmDialog(T('重建本机邮件缓存'), `${err.message}\n${text}`, T('重建缓存'))) throw err;
+    await api('rebuildCache', { server: args.server || '', username: args.username || '' });
+    return api(method, args);
+  }
+}
 bindClearInvalid($('#login-form'), $('#login-error'));
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -360,7 +370,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   const btn = $('#login-submit');
   btn.disabled = true; btn.textContent = T('正在登录…'); clearFormError(form, errEl);
   try {
-    const profile = await api('login', { server: $('#login-server').value, username: user,
+    const profile = await signIn('login', { server: $('#login-server').value, username: user,
       password: pass, remember: $('#login-remember').checked });
     $('#login-pass').value = '';
     await enterApp(profile);
@@ -691,7 +701,7 @@ function threadKey(subject) {
   let s = String(subject || '').trim();
   for (let prev = null; prev !== s;) { prev = s; s = s.replace(SUBJECT_PREFIX, '').trim(); }
   s = s.replace(/\s+/g, ' ').toLowerCase();
-  return s.length >= 6 ? s : '';  // As the backend (app/conversation.py): a short subject is a conversation of its own.
+  return [...s].length >= 6 ? s : '';  // As hy-core conversation.rs (a test compares both): a short subject is a conversation of its own.
 }
 function conversations(rows) {
   const byKey = new Map(); const items = [];
@@ -2628,6 +2638,24 @@ on('authRequired', (v) => {
   api('closeReaders').catch(() => {});
   showLogin((v && v.message) || T('会话已失效，请重新登录。'));
 });
+// The first ✕: keep running in the background, or quit (设置 › 点击关闭按钮时 remembers it).
+on('askClose', async ({ tray }) => {
+  // A dialog is open (this one, on a second ✕, or one being filled in): go to the background, nothing in it is lost.
+  if (!$('#prompt').classList.contains('hidden')) { api('closeWindow').catch(() => {}); return; }
+  const where = tray ? T('点右下角托盘里的鸿雁图标可重新打开，新邮件会弹出提醒。')
+    : T('这台电脑没有显示鸿雁的托盘图标，窗口会最小化到任务栏，点任务栏上的鸿雁即可重新打开。');
+  let remember = false;
+  const action = await promptDialog({
+    title: T('关闭鸿雁'), text: T('关闭窗口后，鸿雁要继续在后台收信吗？'), okText: T('最小化，继续收信'),
+    body: `<p class="muted">${esc(where)}</p><label class="check"><input type="checkbox" id="close-remember"> ${T('记住我的选择，不再询问')}</label>` +
+      `<p><button type="button" class="btn" id="close-quit">${T('退出鸿雁')}</button></p>`,
+    collect: () => { remember = $('#close-remember').checked; return 'tray'; },
+    onOpen: (d, done) => { $('#close-quit').onclick = () => { remember = $('#close-remember').checked; done('quit'); }; },
+  });
+  if (!action) return;
+  if (remember) await api('setPrefs', { values: { closeAction: action } }).then((p) => { S.prefs = p; }).catch(() => {});
+  if (action === 'quit') quitApp(); else api('closeWindow').catch(() => {});
+});
 on('compose', () => startCompose('new'));
 on('mailto', (addr) => startCompose('new', null, { to: [decodeURIComponent(addr || '')] }));
 on('openMessage', async (id) => {
@@ -2665,7 +2693,7 @@ function connect() {
     if (live && live.account) { await enterApp(live); return; }
     const saved = await api('savedLogin').catch(() => ({}));
     if (saved.remember) {
-      try { await enterApp(await api('autoLogin')); return; }
+      try { await enterApp(await signIn('autoLogin')); return; }
       catch (err) { showLogin(err.message); return; }
     }
     showLogin();

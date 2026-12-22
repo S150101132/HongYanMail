@@ -53,7 +53,8 @@ role = "开发工具：架构检查。不被任何 crate 依赖。"
 allowed = [
     "crates/hy-vault/src/dpapi.rs", # Win32 DPAPI 调用
     "crates/hy-mcp/src/pipe.rs", # Windows 命名管道服务端（std 只有客户端）
-    "crates/hy-desktop/src/com.rs", # WebView2 打印、导出 PDF，WinRT 套间初始化（COM）
+    "crates/hy-desktop/src/com.rs", # WebView2 打印、导出 PDF、崩溃重载，WinRT 套间，单实例互斥量，标题栏颜色
+    "crates/hy-desktop/src/tray.rs", # 托盘图标、菜单和气泡（Shell_NotifyIcon）
 ]
 
 # 允许出现只有中文的字符串的文件（目录以 / 结尾）。给人看的文字一律用 pick / say! 写两种语言；这里只登记

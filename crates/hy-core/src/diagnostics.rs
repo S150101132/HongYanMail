@@ -1,6 +1,8 @@
 //! 诊断事件的固定结构：任意 URL、载荷、身份和异常文字都不会通过。
 
 use serde_json::{Map, Value};
+use std::io::Write;
+use std::path::Path;
 
 const OPERATIONS: &[&str] = &[
     "login",
@@ -41,6 +43,21 @@ pub fn sanitize_event(event: &Value) -> Value {
         out.insert("elapsed_ms".into(), n.clone());
     }
     Value::Object(out)
+}
+
+/// 诊断记录一个文件最多多大；满了改名为 `.old`，只留上一份。
+const LOG_LIMIT: u64 = 1024 * 1024;
+
+/// 在诊断记录里加一行，前面写上时间；写不了就算了。`line` 只能有方法名、步骤、固定错误码和个数，不能有邮件内容、
+/// 地址、网址或异常文字。
+pub fn append(file: &Path, line: &str) {
+    if file.metadata().is_ok_and(|m| m.len() > LOG_LIMIT) {
+        let _ = std::fs::rename(file, file.with_extension("log.old"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+        let _ = f.write_all(format!("{now} {line}\n").as_bytes());
+    }
 }
 
 #[cfg(test)]

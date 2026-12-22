@@ -105,7 +105,7 @@ pub struct Invitation {
 
 /// 邮件里第一个日历部分：(内容, 文件名, 字符集, method 参数)。
 pub fn calendar_part(raw: &[u8]) -> Option<(Vec<u8>, String, String, String)> {
-    let message = mailparse::parse_mail(raw).ok()?;
+    let message = crate::parse::parse(raw)?;
     let mut stack = vec![&message];
     while let Some(part) = stack.pop() {
         let disposition = part.get_content_disposition();

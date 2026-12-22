@@ -1,7 +1,6 @@
 //! 打开时自动存档：文件夹右键选了本地文件夹的，打开这个文件夹里的邮件时把原文（加密的仍是加密的）存成 .eml。
 
 use crate::{Account, App};
-use std::io::Write;
 use std::path::Path;
 
 impl App {
@@ -15,14 +14,7 @@ impl App {
         Some(match save(account, mid, Path::new(&folder)) {
             Ok(done) => done,
             Err(code) => {
-                let line = format!("{} {code}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.data_dir.join("autosave-errors.log"))
-                {
-                    let _ = f.write_all(line.as_bytes());
-                }
+                hy_core::diagnostics::append(&self.data_dir.join("autosave-errors.log"), &code.to_string());
                 "failed"
             }
         })

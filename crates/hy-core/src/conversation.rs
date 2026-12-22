@@ -11,9 +11,9 @@ pub const THREAD_SKIP: &[&str] = &["trash", "spam", "virus", "drafts"];
 /// 主题少于这么多个字符时自成一个会话：「OK」「请假」这类主题会把无关邮件归到一起。
 pub const THREAD_MIN: usize = 6;
 
-static SUBJECT_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:re|fwd?|fw|回复|转发|答复)\s*(?:\[\d+\])?\s*[:：]\s*").expect("static regex")
-});
+/// 和 `app.js` 的 `SUBJECT_PREFIX` 一字不差（契约测试比较两处）。
+const PREFIX: &str = r"^\s*(?:re|fwd?|fw|回复|转发|答复)\s*(?:\[\d+\])?\s*[:：]\s*";
+static SUBJECT_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("(?i){PREFIX}")).expect("static regex"));
 
 /// 反复去掉回复/转发前缀后的主题。
 pub fn thread_subject(subject: &str) -> String {
@@ -62,6 +62,21 @@ mod tests {
         assert_eq!(conversation_key("Re: 网络割接方案"), "网络割接方案");
         assert_eq!(conversation_key("Re: 网络割接方案评审"), "网络割接方案评审");
         assert_eq!(conversation_key("Fwd: Budget plan"), "budget plan");
+    }
+
+    /// 页面分组和这里不一致时，会话计数和展开的内容就对不上。
+    #[test]
+    fn page_groups_by_the_same_rule() {
+        let page =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/app.js")).expect("web/app.js");
+        assert!(
+            page.contains(&format!("const SUBJECT_PREFIX = /{PREFIX}/i;")),
+            "app.js SUBJECT_PREFIX 要和 PREFIX 相同"
+        );
+        assert!(
+            page.contains(&format!("[...s].length >= {THREAD_MIN} ? s : ''")),
+            "app.js threadKey 的最短长度要和 THREAD_MIN 相同"
+        );
     }
 
     #[test]

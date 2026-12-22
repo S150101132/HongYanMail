@@ -49,6 +49,7 @@ pub const GENERIC_EN: &str =
 
 error_codes! {
     LocalStorageUnavailable = "LOCAL_STORAGE_UNAVAILABLE" => "无法访问本机草稿或发送记录。请关闭程序，从文件资源管理器重新启动鸿雁；本机保存和发送需要该目录的访问权限。", "Local drafts and send records cannot be accessed. Close Hongyan and start it again from File Explorer; saving and sending need access to that folder.",
+    CacheLocked = "CACHE_LOCKED" => "本机邮件缓存解不开：它的密钥丢失了，或者是另一个 Windows 用户建的。", "The mail cache on this computer cannot be unlocked: its key is missing, or another Windows user created it.",
     UnsupportedLogin = "UNSUPPORTED_LOGIN" => "服务器未返回受支持的登录表单，请确认服务器地址，或稍后重试。", "The server did not return a supported sign-in form. Check the server address or try again later.",
     AttachmentUnavailable = "ATTACHMENT_UNAVAILABLE" => "无法读取所选附件，请检查文件和权限。", "The selected attachment cannot be read. Check the file and its permissions.",
     InvalidAttachment = "INVALID_ATTACHMENT" => "附件名称或类型无效，未上传。", "The attachment name or type is not valid. It was not uploaded.",
@@ -409,7 +410,7 @@ mod tests {
             assert!(!c.text().is_empty());
             assert!(looks_like_code(c.as_str()), "{c}");
         }
-        assert_eq!(ErrorCode::ALL.len(), 197);
+        assert_eq!(ErrorCode::ALL.len(), 198);
     }
 
     #[test]

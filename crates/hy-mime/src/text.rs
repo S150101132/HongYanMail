@@ -2,6 +2,7 @@
 //! 只取看得见的文字：直接遍历 HTML5 解析树，脚本、样式等元素，以及带 `hidden` 属性或被内联样式隐藏的元素
 //! （藏指令给 AI 的常见手法），不论标签名，连同内容一起去掉。显示与 AI 共用这一个实现。
 
+use crate::sanitize::limit_depth;
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use regex::Regex;
@@ -57,7 +58,7 @@ enum Token {
 
 /// 看得见的元素和文字，按文档顺序。用显式栈，深层嵌套也不会爆栈。
 fn tokens(source: &str) -> Vec<Token> {
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(source);
+    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(limit_depth(source).as_ref());
     let mut out = Vec::new();
     // (节点, 是否是关闭事件)
     let mut stack: Vec<(Handle, Option<String>)> = vec![(dom.document.clone(), None)];

@@ -50,7 +50,13 @@ pub const NATIVE: [&str; 33] = [
 #[derive(Debug)]
 pub enum Window {
     Unread(i64),
+    /// 关窗口：读信窗口关掉，主窗口留在后台。
     Close,
+    Quit,
+    /// 标题栏颜色（`#rrggbb`）。
+    Tint(String),
+    /// 点了邮件地址：在主窗口写一封新邮件。
+    MailTo(String),
     /// 在页面里查找文字（向后找时 true）。
     Find(String, bool),
     /// 在读信窗口里打开一封邮件（已开着就切过去）。
@@ -83,6 +89,21 @@ fn save_dir(app: &App) -> PathBuf {
     let last = LAST_SAVE_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let downloads = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads"));
     last.into_iter().chain(downloads).find(|d| writable(d)).unwrap_or_else(|| app.data_dir.join("下载"))
+}
+
+/// 用默认浏览器打开网页；别的协议一律不开。
+pub fn open_url(url: &str) {
+    let lower = url.to_lowercase();
+    if (lower.starts_with("https://") || lower.starts_with("http://")) && url.len() < 4000 && !url.contains(['"', '\n'])
+    {
+        let _ = std::process::Command::new(explorer()).arg(url).spawn();
+    }
+}
+
+/// `mailto:` 链接里的地址（保持原来的百分号编码，页面解）；不是 mailto 时 None。
+pub fn mail_address(url: &str) -> Option<String> {
+    let rest = url.get(..7).filter(|s| s.eq_ignore_ascii_case("mailto:")).map(|_| &url[7..])?;
+    Some(rest.split(['?', '#']).next().unwrap_or_default().chars().take(500).collect())
 }
 
 pub fn saved(target: &Path) {
@@ -235,7 +256,11 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             crate::pdf::close();
             json!(true)
         }
-        "setTitleBar" | "allowRemoteImages" => json!(true), // 标题栏着色、远程图片拦截由页面自己的 CSP 管。
+        "setTitleBar" => {
+            window(Window::Tint(str_arg(params, "color").chars().take(20).collect()));
+            json!(true)
+        }
+        "allowRemoteImages" => json!(true), // 远程图片拦截由页面自己的 CSP 管。
         "runtimeStatus" => json!({"sandboxed": true, "dataDir": app.data_dir.display().to_string()}),
         "startSync" => {
             let seconds = params.get("seconds").and_then(Value::as_u64).unwrap_or(60);
@@ -251,13 +276,10 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             json!(true)
         }
         "openExternal" => {
-            let url = str_arg(params, "url");
-            let lower = url.to_lowercase();
-            if (lower.starts_with("https://") || lower.starts_with("http://"))
-                && url.len() < 4000
-                && !url.contains(['"', '\n'])
-            {
-                let _ = std::process::Command::new(explorer()).arg(url).spawn();
+            if let Some(address) = mail_address(str_arg(params, "url")) {
+                window(Window::MailTo(address));
+            } else {
+                open_url(str_arg(params, "url"));
             }
             json!(true)
         }
@@ -471,7 +493,11 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                 .map_err(|_| AppError::new(ErrorCode::Internal))?;
             json!(true)
         }
-        "closeWindow" | "quit" => {
+        "quit" => {
+            window(Window::Quit);
+            json!(true)
+        }
+        "closeWindow" => {
             window(Window::Close);
             json!(true)
         }

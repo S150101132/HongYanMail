@@ -19,6 +19,13 @@ pub fn squash(text: &str, limit: usize) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(limit).collect()
 }
 
+/// 一封邮件里的 multipart 头是不是多得离谱。MIME 解析对嵌套层数是平方级的：2000 层约 1 秒，再多就是故意的，不解析。
+pub fn too_many_multiparts(raw: &[u8]) -> bool {
+    const MARK: &[u8] = b"multipart/";
+    const MOST: usize = 2000;
+    raw.windows(MARK.len()).filter(|w| w[0] | 0x20 == b'm' && w.eq_ignore_ascii_case(MARK)).nth(MOST).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -196,3 +196,19 @@
 - 修正一个真实缺陷：意图护栏只认中文，英文提问“mark these as read”“reply to …”读过邮件后会被拒绝；现在中英都认，否定说法（don't / only read …）仍然拦住。
 - B16c：xtask 中文字面量检查。
 - 验证：各 crate 测试；用原系统演示后端加合成数据在浏览器里看过六个页面的英文。未验证：真实 AI 服务在英文界面下的回答、真机窗口。
+
+## 桌面常驻与打包（2026-12-22，B17）
+
+- 起因：对照原 shell.py 发现“宿主方法全部实现”漏了不经过界面方法的行为（托盘、提醒、关闭选择、开机启动、推送、预取、退出时收回等待中的信）。
+- 模块：`single.rs`（互斥量 + 管道，互斥量名和原版相同，两版不会同时写一份数据）、`tray.rs`、`startup.rs`（HKCU Run）、`poll.rs`
+  （收信节奏和提醒内容）、`com.rs`（系统调用）、hy-app `daily.rs`。推送连着时定时收信放宽到 5 分钟保底，断了马上恢复。
+- 图标没有真的显示在托盘里（注册表 NotifyIconSettings 说没登记）时不藏窗口，改为最小化到任务栏，免得找不回来。
+- 隐私：WebView2 原来默认把缓存放在 `hongyan.exe.WebView2`（程序旁边，会落盘）；现在所有页面走 `view()`：无痕 + 数据目录 `webview`。
+- 恶意邮件：multipart 头超过 2000 个不解析；HTML 标签嵌套超过 512 层时去掉更深的标签、保留文字（和 Chromium 上限一致）。
+- 诊断记录只有 `hy_core::diagnostics::append` 一处写法（原来四份），满 1 MB 换新；新增 `hongyan-errors.log`、`hongyan-push.log`。
+- 打包：`packaging/build.ps1` → `dist/Hongyan-rs` 免安装版（带启动检查）→ Inno Setup。Claude 启动的 ISCC 写 dist 被本机拒绝（错误 5，
+  文件夹权限正常，推断是终端防护），脚本用 `/O-` 检查语法通过；要用户在自己的终端里运行。
+
+### 观察（既有，不影响使用）
+
+- mailparse 按行前缀匹配分隔符（真实邮件的分隔符是长随机串）。

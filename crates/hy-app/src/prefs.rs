@@ -43,6 +43,13 @@ fn same_type(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// 开机自动启动（宿主提供：注册表说了算，不存在邮箱账号的偏好里）。
+pub trait Autostart: Send + Sync {
+    fn enabled(&self) -> bool;
+    /// 改完之后的真实状态（公司策略可能不许改）。
+    fn set(&self, on: bool) -> bool;
+}
+
 /// 存着的偏好补上默认值（只留认识的键）。
 pub fn read(stored: Option<Map<String, Value>>) -> Map<String, Value> {
     let mut prefs = defaults();

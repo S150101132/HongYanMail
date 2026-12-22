@@ -127,3 +127,16 @@ fn unlabeled_bodies_fall_back_like_the_original() {
     assert_eq!(hy_mime::decode_unlabeled(b"\xd6\xd0\xce\xc4"), "中文");
     assert!(hy_mime::decode_unlabeled(b"<meta charset=big5>\xa4\xa4\xa4\xe5").ends_with("中文"));
 }
+
+/// 上万层 multipart 的邮件不解析（解析器要算十几秒），只说明原因。
+#[test]
+fn absurdly_nested_multiparts_are_refused_quickly() {
+    let mut raw = String::from("Subject: x\r\n");
+    for i in 0..20_000 {
+        raw.push_str(&format!("Content-Type: Multipart/mixed; boundary=b{i}x\r\n\r\n--b{i}x\r\n"));
+    }
+    let started = std::time::Instant::now();
+    let doc = hy_mime::parse::parse_mime(raw.as_bytes(), "1", true);
+    assert!(started.elapsed().as_secs() < 5);
+    assert!(doc.attachments.is_empty());
+}

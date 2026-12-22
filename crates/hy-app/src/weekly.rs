@@ -226,13 +226,8 @@ impl App {
 
     /// 周报失败记在数据目录：哪部分、第几次、回答的形状，从不记文字。
     fn weekly_log(&self, part: &str, attempt: usize, reason: &str) {
-        use std::io::Write;
-        let line = format!("{} {part} #{}: {reason}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), attempt + 1);
-        if let Ok(mut f) =
-            std::fs::OpenOptions::new().create(true).append(true).open(self.data_dir.join("weekly-errors.log"))
-        {
-            let _ = f.write_all(line.as_bytes());
-        }
+        let line = format!("{part} #{}: {reason}", attempt + 1);
+        hy_core::diagnostics::append(&self.data_dir.join("weekly-errors.log"), &line);
     }
 
     pub(crate) fn weekly_action(&self, method: &str, params: &Map<String, Value>) -> AppResult<Option<Value>> {

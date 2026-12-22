@@ -199,3 +199,5 @@ weeklyGenerate
 weeklyOpen
 weeklySave
 writeFromNote
+# 新版自己的方法
+rebuildCache

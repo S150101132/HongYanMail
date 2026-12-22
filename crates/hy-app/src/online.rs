@@ -16,6 +16,7 @@ use hy_protocol::compose::{ComposeAction, ReplyKind};
 use hy_protocol::delivery::InviteAnswer;
 use hy_protocol::delivery::{DeliveryRecord, RecallResult};
 use hy_protocol::directory::{Candidate, Department, Person, PersonDetails};
+use hy_protocol::push::{Credentials, Environment, PushClient, PushError, PushState};
 use hy_protocol::settings::AutoReply;
 use hy_protocol::settings::{Tag, TagOp};
 use serde_json::{Map, Value};
@@ -44,6 +45,10 @@ pub trait Server: MailServer + ComposeServer + SentServer + DirectoryServer + Ru
     fn identities(&self) -> AppResult<Vec<String>>;
     fn display_name(&self) -> AppResult<String>;
     fn close(&self);
+    /// 实时推送要用的；没有推送的服务器是 None。
+    fn push_credentials(&self) -> AppResult<Option<Credentials>> {
+        Ok(None)
+    }
 }
 
 impl Server for Coremail {
@@ -56,12 +61,15 @@ impl Server for Coremail {
     fn close(&self) {
         Coremail::close(self);
     }
+    fn push_credentials(&self) -> AppResult<Option<Credentials>> {
+        Coremail::push_credentials(self)
+    }
 }
 
 /// 真实连接：同源 HTTPS，30 秒超时（与原客户端相同）。
 pub fn coremail() -> Connector {
     Box::new(|login: &Login| {
-        let http = Arc::new(hy_protocol::http::UreqClient::new(std::time::Duration::from_secs(30)));
+        let http = Arc::new(hy_protocol::http::UreqClient::new(TIMEOUT));
         let server: Arc<dyn Server> = Arc::new(Coremail::login(&login.server, &login.username, &login.password, http)?);
         Ok(server)
     })
@@ -93,6 +101,7 @@ fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub(crate) const REAUTH: [ErrorCode; 2] = [ErrorCode::SessionExpired, ErrorCode::NotAuthenticated];
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const REJECTED: [ErrorCode; 2] = [ErrorCode::AuthRejected, ErrorCode::AuthChallenge];
 
 impl Online {
@@ -132,6 +141,12 @@ impl Online {
 
     pub fn signed_in(&self) -> bool {
         guard(&self.state).server.is_some()
+    }
+
+    /// 推送用当前的会话；不为它登录（收信会登录）。
+    pub fn push_credentials(&self) -> AppResult<Option<Credentials>> {
+        let server = guard(&self.state).server.clone();
+        server.map_or(Ok(None), |s| s.push_credentials())
     }
 
     fn sign_in(&self, seen: Option<u64>) -> AppResult<Arc<dyn Server>> {
@@ -251,4 +266,31 @@ RuleServer {
     fn auto_reply(&self) -> AppResult<AutoReply>;
     fn set_auto_reply(&self, view: &AutoReply) -> AppResult<AutoReply>;
 }
+}
+
+impl crate::App {
+    /// 实时推送：服务器有变化时调用 `changed`，连上、断开时调用 `connected(是否连着)`。没有推送时定时收信照常。
+    pub fn push(
+        &self,
+        changed: impl Fn() + Send + Sync + 'static,
+        connected: impl Fn(bool) + Send + Sync + 'static,
+    ) -> PushClient {
+        let (online, log) = (self.online.clone(), self.data_dir.join("hongyan-push.log"));
+        let changes = log.clone();
+        PushClient::new(
+            Arc::new(move || online.push_credentials().map_err(|_| ())),
+            Arc::new(move |_| {
+                hy_core::diagnostics::append(&changes, "event -> refresh");
+                changed();
+            }),
+            Arc::new(move |state, code| {
+                hy_core::diagnostics::append(
+                    &log,
+                    format!("{} {}", state.as_str(), code.map_or("", PushError::as_str)).trim_end(),
+                );
+                connected(state == PushState::Connected);
+            }),
+            Environment::real(Arc::new(hy_protocol::http::UreqClient::new(TIMEOUT))),
+        )
+    }
 }

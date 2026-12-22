@@ -18,19 +18,19 @@
 
 | 层 | crate | 职责（一句话） | 状态 |
 | --- | --- | --- | --- |
-| 0 | `hy-core` | 领域词表与纯规则：错误码、邮件时间、会话、搜索筛选、AI 同意、地址、领域值类型。无 I/O。 | 已建 |
-| 1 | `hy-protocol` | Coremail 传输（HTTPS、同源、登录页、扩展 JSON）与类型化客户端；推送通道。 | 进行中 |
-| 1 | `hy-mime` | MIME 解析与构建、HTML 清洗（唯一清洗器）、纯文本提取（只取看得见的文字）、iCalendar。 | 已建 |
-| 1 | `hy-crypto` | CMS/X.509：S/MIME 加解密与签验、PFX 证书库。只处理字节，不碰 MIME。 | 计划 |
-| 1 | `hy-vault` | 唯一的本机加密存储：DPAPI 密钥 + AES-GCM 行加密 + SQLite；原四套加密库的唯一实现。 | 计划 |
-| 1 | `hy-llm` | OpenAI 兼容 AI 客户端（流式、重试、工具调用、错误码映射）。 | 已建 |
-| 2 | `hy-mail` | 邮件用例：同步与缓存、阅读、写信/发送/发件箱/草稿、规则标签、通讯录、存档。 | 计划 |
-| 2 | `hy-ai` | AI 用例：邮件材料（随机边界、只给名字和域名）、总结、问鸿雁护栏、JSON 校验与一次自修。不读邮箱（ADR-0007）。 | 进行中 |
-| 2 | `hy-tasks` | 任务中心：任务库、DAG、Excel/JSON 往返、周报。 | 计划 |
-| 2 | `hy-memory` | 理解层、工作记忆、关于我、资料库。 | 计划 |
-| 3 | `hy-app` | 应用门面：把 bridge 方法名分派到各用例；结果补文字；线程池语义。替代 5,818 行的 `backend.py`。 | 计划 |
-| 4 | `hy-desktop` | 桌面宿主（窗口、`hongyan://` 资源、托盘、通知、单实例、打印），承载原 web UI。 | 计划 |
-| 4 | `hy-mcp` | 本机只读 MCP 服务（命名管道 + stdio 中继）。 | 计划 |
+| 0 | `hy-core` | 领域词表与纯规则：错误码、邮件时间、会话、搜索筛选、AI 同意、地址、领域值类型。除了追加诊断记录（`diagnostics::append`）没有 I/O。 |
+| 1 | `hy-protocol` | Coremail 传输（HTTPS、同源、登录页、扩展 JSON）与类型化客户端；推送通道。 |
+| 1 | `hy-mime` | MIME 解析与构建、HTML 清洗（唯一清洗器）、纯文本提取（只取看得见的文字）、iCalendar。 |
+| 1 | `hy-crypto` | CMS/X.509：S/MIME 加解密与签验、PFX 证书库。只处理字节，不碰 MIME。 |
+| 1 | `hy-vault` | 唯一的本机加密存储：DPAPI 密钥 + AES-GCM 行加密 + SQLite；原四套加密库的唯一实现。 |
+| 1 | `hy-llm` | OpenAI 兼容 AI 客户端（流式、重试、工具调用、错误码映射）。 |
+| 2 | `hy-mail` | 邮件用例：同步与缓存、阅读、写信/发送/发件箱/草稿、规则标签、通讯录、存档。 |
+| 2 | `hy-ai` | AI 用例：邮件材料（随机边界、只给名字和域名）、总结、问鸿雁护栏、JSON 校验与一次自修。不读邮箱（ADR-0007）。 |
+| 2 | `hy-tasks` | 任务中心：任务库、DAG、Excel/JSON 往返、周报。 |
+| 2 | `hy-memory` | 理解层、工作记忆、关于我、资料库。 |
+| 3 | `hy-app` | 应用门面：把 bridge 方法名分派到各用例；结果补文字；线程池语义。替代 5,818 行的 `backend.py`。 |
+| 4 | `hy-desktop` | 桌面宿主（窗口、`hongyan://` 资源、托盘、通知、单实例、打印），承载原 web UI。 |
+| 4 | `hy-mcp` | 本机只读 MCP 服务（命名管道 + stdio 中继）。 |
 
 同层 crate 之间不互相依赖；需要协作时由上一层组合。第 0 层禁止网络、数据库、界面框架依赖（`architecture.toml [forbidden]`）。
 
@@ -43,12 +43,12 @@
 | 会话键 | `hy-core::conversation` | `conversation.py` ↔ `app.js threadKey`（契约测试保持一致） |
 | 高级搜索筛选 | `hy-core::search` | `searchfilter.py` |
 | 加密邮件交给 AI | `hy-core::consent` | `ai/consent.py` |
-| 邮箱地址解析 | `hy-core::address`（计划） | 12+ 处互不一致的正则 |
+| 邮箱地址解析 | `hy-core::address` | 12+ 处互不一致的正则 |
 | Coremail 传输 | `hy-protocol::transport` | `probe/coremail_transport.py` + `DesktopSession` 子类覆写 |
-| 读请求重试 | `hy-protocol` 一处（计划） | 适配器 3 份复制 + 连接池 + AI + 推送各自重试 |
+| 读请求重试 | `hy-protocol` 一处 | 适配器 3 份复制 + 连接池 + AI + 推送各自重试 |
 | HTTP/TLS 客户端 | `ureq` + native-tls（SChannel） | urllib、自写连接池、push 自写 TLS、netcheck 自写 |
-| 本机加密存储 | `hy-vault`（计划） | cache/tasks/memory/archive 四份复制，丢钥处理不一致 |
-| HTML 清洗 | `hy-mime::sanitize`（计划） | 5 套清洗与可见文本提取 |
+| 本机加密存储 | `hy-vault` | cache/tasks/memory/archive 四份复制，丢钥处理不一致 |
+| HTML 清洗 | `hy-mime::sanitize` | 5 套清洗与可见文本提取 |
 | LLM JSON 提取/引文裁剪 | `hy-ai::json` | 6 个 JSON 提取变体、5 处引文裁剪 |
 
 ## 4. 删除清单（不迁移）
@@ -65,7 +65,7 @@
 | 底层不得有 I/O 依赖 | `cargo xtask check`（`[forbidden]`） |
 | 不 `unwrap`、不 `unsafe`（DPAPI 等 FFI 例外需在 crate 内显式放行）、不 `print` | 工作区 clippy lint（警告即失败） |
 | 错误码只能来自 `ErrorCode` | 类型系统：`AppError` 只接受 `ErrorCode` |
-| 页面与后端会话键一致 | 契约测试（宿主批次加入） |
+| 页面与后端会话键一致 | 契约测试 `hy-core::conversation`（比较 `app.js` 的前缀规则和最短长度） |
 
 ## 双语
 

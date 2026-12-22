@@ -14,6 +14,14 @@ use std::sync::LazyLock;
 pub const MAX_RAW_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_DEPTH: usize = 30;
+/// 解析 MIME；结构损坏或嵌套多得离谱时 None。这个 crate 的读取都从这里进。
+pub(crate) fn parse(raw: &[u8]) -> Option<ParsedMail<'_>> {
+    if hy_core::text::too_many_multiparts(raw) {
+        return None;
+    }
+    mailparse::parse_mail(raw).ok()
+}
+
 /// 正文可以内嵌显示的图片类型。
 pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// 有些发件人引用时丢了文件名（reply_..._att4.blob）：这类名字换成内容本身显示的扩展名，图标、预览和打开才都正常。
@@ -115,7 +123,7 @@ pub fn leaf_names(raw: &[u8]) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
-    if let Ok(top) = mailparse::parse_mail(raw) {
+    if let Some(top) = parse(raw) {
         walk(&top, 0, &mut out);
     }
     out
@@ -283,7 +291,7 @@ pub fn parse_mime(raw: &[u8], remote_id: &str, rich: bool) -> MessageDocument {
         );
         return doc;
     }
-    let Ok(message) = mailparse::parse_mail(raw) else {
+    let Some(message) = parse(raw) else {
         note(
             &mut doc,
             pick(
