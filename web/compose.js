@@ -31,12 +31,10 @@ function dropHold(localId) {
   return h;
 }
 async function undoSend(localId) {
-  if (!(await keepOpenLetter())) return;
   try {
     const draft = await api('cancelSend', { local_id: localId });
     dropHold(localId);
-    if (!(await keepOpenLetter())) return;
-    openComposer(draft);
+    await openLetter(draft);
     toast(T('已撤销发送，邮件已回到写信窗口'));
   } catch (err) { fail(err); }
 }
@@ -66,25 +64,21 @@ function sendOutcome(res, meta = {}) {
 }
 on('sendResult', (v) => {
   const h = dropHold(v.localId);
-  // A pop-out that sent this may be gone: the main window then reports it.
-  if (h || !READER_MID) sendOutcome(v, h ? h.meta : {});
-  if (!READER_MID) showAfter(v.after);
+  sendOutcome(v, h ? h.meta : {});
+  showAfter(v.after);
 });
 // 发后跟进 (F1): what the backend did or offers once the server took a reply / forward
-// (已回复 / 已转发, closing linked tasks, the assistant's progress line). Shown in the main
-// window, where 任务 and the assistant are; a pop-out passes it on.
+// (已回复 / 已转发, closing linked tasks, the assistant's progress line).
 function showAfter(after) {
   if (!after) return;
-  if (READER_MID) { api('notifyMain', { name: 'afterSend', value: after }).catch(() => {}); return; }
   if (after.answered) ucShowAnswered(after.answered);
   tkShowClose(after.tasks || [], after.how);
   if (after.plan) assistShowProgress(after.plan);
 }
-on('afterSend', showAfter);
 
 // ---------------------------------------------------------------- 离线发件箱
 async function refreshOutbox() {
-  if (READER_MID) return;
+  if (POPOUT) return;
   try { S.outbox = await api('outbox'); } catch (e) { return; }
   renderFolders();
   if (S.outbox.abandoned.length) {
@@ -106,14 +100,13 @@ function outboxFlushed(v) {
   if (sent) toast(T`联网后已发出 ${sent} 封邮件`);
   if (still && !sent) toast(T('网络仍不可用，等待联网的邮件稍后自动重试'));
   v.results.filter((r) => !['Accepted', 'Queued'].includes(r.state)).forEach((r) => sendOutcome(r));
-  if (!READER_MID) v.results.forEach((r) => showAfter(r.after));
+  v.results.forEach((r) => showAfter(r.after));
   refreshOutbox(); refreshDraftCount();
 }
 on('outboxFlushed', outboxFlushed);
 async function outboxOpen(id) {
   const kind = id.slice(0, 2), key = id.slice(2);
   if (kind === 'q:') {
-    if (!(await keepOpenLetter())) return;
     await api('outboxRemove', { local_id: key }).catch(() => {});
     toast(T('已取消自动发送：修改后重新发送即可')); refreshOutbox();
     openLocalDraft(key);
@@ -138,14 +131,6 @@ function outboxMenu(e, id) {
 
 // ---------------------------------------------------------------- 服务器草稿箱
 function inDraftsFolder() { const f = folderById(S.folderId); return !S.local && !S.search && !!f && f.role === 'drafts' && !f.mailbox; }
-async function editServerDraft(mid) {
-  if (!(await keepOpenLetter())) return;
-  try {
-    const draft = await api('editServerDraft', { mid });
-    if (!(await keepOpenLetter())) return;
-    openComposer(draft);
-  } catch (err) { fail(err); }
-}
 // After a server save the draft has a new id there: refresh the folder if it is shown.
 function serverDraftSaved() { if (inDraftsFolder()) loadList(true); }
 function composerOpened(draft) {
@@ -170,14 +155,13 @@ function insertImageData(list, range) {
   document.execCommand('insertHTML', false, ok.map((a) => `<img src="data:${esc(a.type)};base64,${a.data}" alt="${esc(a.name)}" style="max-width:100%">`).join(''));
   C.dirty = true;
 }
-async function insertImageFiles(files, range) { const letter = C.draft, read = await Promise.all(files.map(readFile)); if (sameLetter(letter)) insertImageData(read, range); }
+async function insertImageFiles(files, range) { insertImageData(await Promise.all(files.map(readFile)), range); }
 $('#cmp-image').onmousedown = (e) => e.preventDefault();
 $('#cmp-image').onclick = async () => {
   const s = getSelection(); const range = s.rangeCount && $('#cmp-editor').contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null;
-  const letter = C.draft;
   try {
     const picked = await api('pickFiles', { images: true });
-    if (!picked.length || !sameLetter(letter)) return;
+    if (!picked.length) return;
     insertImageData(picked.filter(isBodyImage), range);
     const others = picked.filter((a) => !isBodyImage(a));
     if (others.length) { addAttachments(others); toast(T('不是图片的文件已作为附件添加')); }
@@ -359,7 +343,7 @@ $('#cmp-editor').addEventListener('contextmenu', (e) => {
 let spellAt = [0, 0];
 $('#composer').addEventListener('contextmenu', (e) => { spellAt = [e.clientX, e.clientY]; });
 on('spelling', ({ word, suggestions }) => {
-  if ($('#composer').classList.contains('hidden')) return;
+  if (!C.draft) return;
   showMenu(spellAt[0], spellAt[1], suggestions.length
     ? suggestions.map((s) => ({ label: s, run: () => { api('replaceMisspelled', { word: s }).then(() => { C.dirty = true; }).catch(fail); } }))
     : [{ label: T`没有「${word}」的拼写建议`, run: () => {} }]);

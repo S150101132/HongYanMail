@@ -63,11 +63,11 @@ tasks.js: const blockers = [rest,
 tasks.js: const on = v.date || tkToday(), line =
 tasks.js: const line = `${
 # 给 AI 的话；认“这封 / 这个任务”
-ai.js: await streamIntoComposer('draftReply'
-ai.js: await streamIntoComposer('writeFromNote'
 ai.js: const CHAT_THIS
-memory.js: await streamIntoComposer('draftReply'
 memory.js: collect: () => $('#mem-aliases')
 memory.js: `<textarea id="me-text"
 notes.js: const list = (id) =>
 notes.js: const words = $('#nt-words')
+ai.js: await startCompose(mode, m.id, {}, null, { then: { method: 'draftReply', params: { mid: m.id, idea: idea ? `${idea.label}：${idea.hint}` : '', note, allow_encrypted: !!state.allow } } });
+ai.js: const params = { note: `${idea.label}：${idea.hint}${note.trim() ? `\n${note.trim()}` : ''}`, subject,
+memory.js: idea: '跟进：这是我之前发出的邮件，对方几天没有回复。礼貌地询问进展或请对方回复，简短，不要重复原文内容', note: '', allow_encrypted: false } } } : {});

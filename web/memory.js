@@ -71,12 +71,9 @@ function memRecentOpen(open) {
 }
 
 async function memFollowup(m) {
-  const letter = await startCompose('reply_all', m.id); if (!letter) return;
-  const ai = await api('aiSettings').catch(() => null);
-  if (!ai || !ai.ready || C.draft !== letter) return;  // No AI: the reply is open for the user to write.
-  try {
-    await streamIntoComposer('draftReply', { mid: m.id, idea: '跟进：这是我之前发出的邮件，对方几天没有回复。礼貌地询问进展或请对方回复，简短，不要重复原文内容', note: '', allow_encrypted: false });
-  } catch (err) { if (err.code !== 'AI_CANCELLED') fail(err); }
+  const ai = await api('aiSettings').catch(() => null);  // No AI: the reply opens for the user to write.
+  await startCompose('reply_all', m.id, {}, null, ai && ai.ready ? { then: { method: 'draftReply', params: { mid: m.id,
+    idea: '跟进：这是我之前发出的邮件，对方几天没有回复。礼貌地询问进展或请对方回复，简短，不要重复原文内容', note: '', allow_encrypted: false } } } : {});
 }
 async function memNoFollow(mid) {
   const set = async (undo) => {

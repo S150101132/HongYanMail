@@ -1569,6 +1569,7 @@ dependencies = [
  "hy-mail",
  "hy-mcp",
  "hy-vault",
+ "raw-window-handle",
  "rfd",
  "serde_json",
  "tao",

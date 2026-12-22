@@ -32,3 +32,12 @@ startSync
 syncNow
 unlockCertificate
 usageExport
+# Rust 版新增：写信窗口（B21）。
+attachmentFile
+closeLetters
+discardLetter
+frontLetter
+keepLetter
+letterJob
+letterServerId
+openLetter

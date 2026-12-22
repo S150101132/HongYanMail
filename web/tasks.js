@@ -948,7 +948,7 @@ renderMessage = function (m) { const r = _tkRenderMessage(m); decorateReaderChip
 document.addEventListener('click', async (e) => {
   const chip = e.target.closest('.tk-chip[data-task]'); if (!chip) return;
   e.stopPropagation(); e.preventDefault();
-  if (READER_MID) return;
+  if (POPOUT) return;
   clearTaskFilter(); TK.view = 'all'; TK.selected = Number(chip.dataset.task); TK.tab = 'story';
   await openTasks();
 }, true);
@@ -1117,7 +1117,7 @@ let tkAutoBusy = false;
 async function autoMail() {
   let agreed = false;
   try { agreed = localStorage.getItem('hy-tk-ai') === '1'; } catch (e) { /* optional */ }
-  if (tkAutoBusy || !agreed || READER_MID) return;
+  if (tkAutoBusy || !agreed || POPOUT) return;
   tkAutoBusy = true;
   const applied = [], suggested = [];
   try {

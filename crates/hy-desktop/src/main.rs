@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
@@ -33,9 +33,11 @@ const APP_ORIGIN: &str = "https://hongyan.app/";
 const APP_URL: &str = "hongyan://app/index.html";
 #[cfg(windows)]
 mod com;
+mod letters;
 mod natives;
 #[cfg(windows)]
 mod pdf;
+mod place;
 mod poll;
 #[cfg(windows)]
 mod single;
@@ -96,6 +98,10 @@ enum UserEvent {
     Printable(u64),
     /// 导出 PDF 写完了（成功与否）。
     Printed(u64, bool),
+    /// 弹出的窗口的页面换了标题（任务栏上靠它分清哪封信）。
+    Named(u64, String),
+    /// 等写信窗口存好等得够久了（第几次）。
+    Late(u64),
 }
 
 /// 界面文件夹：`HONGYAN_WEB_DIR`，否则程序旁的 `web`，开发时是仓库里的 `web`。
@@ -438,6 +444,10 @@ fn main() -> wry::Result<()> {
         com::reload_after_crash(&webview.webview());
     }
     let mut readers: Vec<Reader> = Vec::new();
+    let mut places = place::Places::open(&shared.app.data_dir);
+    // 正在关全部写信窗口：都存好关掉之后要做的事，和这是第几次。
+    let mut settling: Option<(After, u64)> = None;
+    let mut settles = 0u64;
     let mut printing: Vec<Printing> = Vec::new();
     let mut next_reader = 0u64;
     // 已登录：.eml 可以打开了。
@@ -467,7 +477,33 @@ fn main() -> wry::Result<()> {
                 format!("{name}　　{line}")
             });
         };
+        let mut settle = |after: After, readers: &[Reader], settling: &mut Option<(After, u64)>| {
+            settles += 1;
+            for r in readers.iter().filter(|r| r.letter.is_some()) {
+                r.tell("letterClose", &json!({"all": true}));
+            }
+            *settling = Some((after, settles));
+            let (proxy, turn) = (shared.proxy.clone(), settles);
+            std::thread::spawn(move || {
+                std::thread::sleep(SETTLE_WAIT);
+                let _ = proxy.send_event(UserEvent::Late(turn));
+            });
+        };
         match event {
+            Event::UserEvent(UserEvent::Named(win, name)) => {
+                if let Some(r) = readers.iter().find(|r| r.key == win) {
+                    r.window.set_title(&name);
+                }
+            }
+            // 页面没有回应：退出照常（排着的存草稿在退出时做完），其余作罢。
+            Event::UserEvent(UserEvent::Late(turn)) => {
+                if settling.as_ref().is_some_and(|(_, t)| *t == turn) {
+                    match settling.take() {
+                        Some((After::Quit, _)) => *control_flow = ControlFlow::Exit,
+                        _ => to_page("lettersClosed", json!(false)),
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::Tray(act)) => match act {
                 Act::Open => front(),
                 Act::Compose => {
@@ -475,7 +511,7 @@ fn main() -> wry::Result<()> {
                     to_page("compose", Value::Null);
                 }
                 Act::Sync => ask_poll(&loop_serial),
-                Act::Quit => *control_flow = ControlFlow::Exit,
+                Act::Quit => settle(After::Quit, &readers, &mut settling),
                 Act::Notice => {
                     front();
                     if !latest.is_empty() {
@@ -568,7 +604,7 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Event(name, payload)) => {
                 let script = format!("window.__hyEvent({},{})", json!(name), Value::String(payload));
                 let _ = webview.evaluate_script(&script);
-                // 发信结果各窗口都要知道：信可能是从读信窗口发的。
+                // AI 的文字写给提问的那个窗口：都发，各认各的编号。
                 if FOR_ALL.contains(&name.as_str()) {
                     for r in &readers {
                         let _ = r.webview.evaluate_script(&script);
@@ -577,7 +613,15 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Window(win, w)) if win != 0 => match w {
                 // 读信窗口：关的是它自己；查找在它自己的页面里。
-                natives::Window::Close => readers.retain(|r| r.key != win),
+                natives::Window::Close => close(&mut readers, &mut places, target, |r| r.key == win),
+                natives::Window::KeepLetter => {
+                    if let Some(r) = readers.iter().find(|r| r.key == win) {
+                        r.front();
+                    }
+                    if let Some((After::Tell, _)) = settling.take() {
+                        to_page("lettersClosed", json!(false));
+                    }
+                }
                 natives::Window::Find(text, backward) => {
                     if let Some(r) = readers.iter().find(|r| r.key == win) {
                         let _ = r.webview.evaluate_script(&find_script(&text, backward));
@@ -589,9 +633,13 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 natives::Window::Unread(_) => {} // 未读数归主窗口。
-                natives::Window::MailTo(address) => {
+                natives::Window::MailTo(address) => to_page("mailto", json!(address)),
+                natives::Window::Notify(name, value) if name == "openSettings" => {
                     front();
-                    to_page("mailto", json!(address));
+                    to_page("openSettings", serde_json::from_str(&value).unwrap_or_default());
+                }
+                natives::Window::OpenLetter(token) => {
+                    open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                 }
                 other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
@@ -603,7 +651,8 @@ fn main() -> wry::Result<()> {
                     title(unread);
                     tray_tip(tray.as_ref(), unread);
                 }
-                natives::Window::Quit => *control_flow = ControlFlow::Exit,
+                natives::Window::Quit => settle(After::Quit, &readers, &mut settling),
+                natives::Window::CloseLetters => settle(After::Tell, &readers, &mut settling),
                 // 页面里选了“最小化，继续收信”。
                 natives::Window::Close => {
                     to_background(&window, tray.as_ref().filter(|_| tray_shown(&tray)), &mut told_tray);
@@ -627,16 +676,24 @@ fn main() -> wry::Result<()> {
                     }
                     ask_poll(&loop_serial);
                 }
+                natives::Window::OpenLetter(token) => {
+                    open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
+                }
                 other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } if window_id != window.id() => {
-                readers.retain(|r| r.window.id() != window_id);
+                match readers.iter().find(|r| r.window.id() == window_id && r.letter.is_some()) {
+                    // 写信窗口：页面先存好草稿，再自己来关。页面还没起来时不关（信还在它手里），一直起不来才关。
+                    Some(r) if r.ready() => r.tell("letterClose", &json!({"all": false})),
+                    Some(r) if r.since.elapsed() < STUCK => {}
+                    _ => close(&mut readers, &mut places, target, |r| r.window.id() == window_id),
+                }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 // 没登录或演示时后台没有事做，直接退出。
                 let choice = (!demo && shared.app.account().is_ok()).then(|| shared.app.prefs()["closeAction"].clone());
                 match choice.as_ref().map(|c| c.as_str().unwrap_or_default()) {
-                    None | Some("quit") => *control_flow = ControlFlow::Exit,
+                    None | Some("quit") => settle(After::Quit, &readers, &mut settling),
                     Some("") => to_page("askClose", json!({"tray": tray_shown(&tray)})),
                     Some(_) => {
                         to_background(&window, tray.as_ref().filter(|_| tray_shown(&tray)), &mut told_tray);
@@ -644,6 +701,7 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::LoopDestroyed => {
+                remember(&readers, &mut places, &screens(target).0);
                 tray = None; // 先拿走图标和窗口，不留点不动的。
                 window.set_visible(false);
                 readers.clear();
@@ -660,8 +718,27 @@ fn main() -> wry::Result<()> {
             }
             _ => {}
         }
+        // 写信窗口都关好了（或本来就没有）。
+        if settling.is_some() && readers.iter().all(|r| r.letter.is_none()) {
+            match settling.take() {
+                Some((After::Quit, _)) => *control_flow = ControlFlow::Exit,
+                _ => to_page("lettersClosed", json!(true)),
+            }
+        }
     });
 }
+
+/// 写信窗口都关好以后：退出，或告诉主窗口（退出登录、换账号）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum After {
+    Quit,
+    Tell,
+}
+
+/// 写信窗口存草稿最多等这么久。
+const SETTLE_WAIT: Duration = Duration::from_secs(20);
+/// 写信窗口的页面这么久还没起来，点 ✕ 就直接关。
+const STUCK: Duration = Duration::from_secs(8);
 
 /// 正在退出：排着的收信不做了。
 static LEAVING: AtomicBool = AtomicBool::new(false);
@@ -669,7 +746,7 @@ static LEAVING: AtomicBool = AtomicBool::new(false);
 const EXIT_WAIT: Duration = Duration::from_secs(20);
 
 /// 每个窗口都要收到的事件。
-const FOR_ALL: [&str; 2] = ["sendResult", "outboxFlushed"];
+const FOR_ALL: [&str; 1] = ["aiStream"];
 
 /// 主窗口的大小：屏幕放得下 1360×860 就用它，小屏幕或放大过的屏幕直接最大化，不会伸到任务栏下面。
 fn fit(builder: WindowBuilder, monitor: Option<tao::monitor::MonitorHandle>) -> WindowBuilder {
@@ -781,12 +858,109 @@ struct Shared {
     web: PathBuf,
 }
 
-/// 一个读信窗口（双击弹出）：同一个界面的只读信布局，和主窗口共用邮件线程。
+/// 一个弹出的窗口：读信（双击弹出）或写信。同一个界面的另一种布局，和主窗口共用邮件线程。
 struct Reader {
     key: u64,
+    /// 读的那封邮件；写信窗口是空的。
     mid: String,
-    window: tao::window::Window,
+    letter: Option<letters::Ticket>,
+    since: Instant,
     webview: wry::WebView,
+    window: tao::window::Window,
+}
+
+impl Reader {
+    fn front(&self) {
+        self.window.set_minimized(false);
+        self.window.set_focus();
+    }
+
+    fn tell(&self, name: &str, value: &Value) {
+        let script = format!("window.__hyEvent({},{})", json!(name), Value::String(value.to_string()));
+        let _ = self.webview.evaluate_script(&script);
+    }
+
+    /// 写信窗口的页面已经拿到它的信。
+    fn ready(&self) -> bool {
+        self.letter.as_ref().is_some_and(|t| letters::letters().taken(t.0))
+    }
+
+    fn place(&self) -> Option<place::Place> {
+        if self.letter.is_none() || self.window.is_minimized() {
+            return None;
+        }
+        let (at, size) = (self.window.outer_position().ok()?, self.window.inner_size().cast::<i32>());
+        Some(place::Place { x: at.x, y: at.y, w: size.width, h: size.height, max: self.window.is_maximized() })
+    }
+}
+
+type Target = tao::event_loop::EventLoopWindowTarget<UserEvent>;
+
+/// 接着的屏幕，和它们的句柄（同一个顺序）。
+fn screens(target: &Target) -> (Vec<place::Screen>, Vec<tao::monitor::MonitorHandle>) {
+    let all: Vec<_> = target.available_monitors().collect();
+    let of = |m: &tao::monitor::MonitorHandle| {
+        let (at, size) = (m.position(), m.size().cast::<i32>());
+        place::Screen { x: at.x, y: at.y, w: size.width, h: size.height, scale: m.scale_factor() }
+    };
+    (all.iter().map(of).collect(), all)
+}
+
+/// 记下写信窗口现在的位置和大小（最后开的那个为准）。
+fn remember(readers: &[Reader], places: &mut place::Places, screens: &[place::Screen]) {
+    if let Some(now) = readers.iter().rev().find_map(Reader::place) {
+        places.set(screens, place::note(now, places.get(screens), screens));
+    }
+}
+
+fn close(readers: &mut Vec<Reader>, places: &mut place::Places, target: &Target, which: impl Fn(&Reader) -> bool) {
+    let gone: Vec<Reader> = readers.extract_if(.., |r| which(r)).collect();
+    remember(&gone, places, &screens(target).0);
+}
+
+/// 打开一个写信窗口：放在上次的位置；没记过时放到主窗口不在的那个屏幕。
+fn open_letter(
+    token: u64,
+    readers: &mut Vec<Reader>,
+    next: &mut u64,
+    places: &mut place::Places,
+    shared: &Shared,
+    target: &Target,
+    main: &tao::window::Window,
+) {
+    let ticket = letters::Ticket(token);
+    let (screens, monitors) = screens(target);
+    remember(readers, places, &screens);
+    let here = main.current_monitor().and_then(|m| monitors.iter().position(|o| *o == m)).unwrap_or(0);
+    let others: Vec<(i32, i32)> = readers.iter().filter_map(Reader::place).map(|p| (p.x, p.y)).collect();
+    let mut builder = WindowBuilder::new()
+        .with_title(pick("鸿雁 · 写邮件", "Hongyan · New message"))
+        .with_window_icon(icon())
+        .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 420.0));
+    let place = place::choose(places.get(&screens), &screens, here, &others);
+    if let Some(p) = place {
+        builder = builder
+            .with_position(tao::dpi::PhysicalPosition::new(p.x, p.y))
+            .with_inner_size(tao::dpi::PhysicalSize::new(p.w, p.h))
+            .with_maximized(p.max);
+    }
+    let failed = || notice(pick("鸿雁", "Hongyan"), user_message(ErrorCode::Internal.as_str()));
+    let Ok(window) = builder.build(target) else { return failed() };
+    *next += 1;
+    let Ok(webview) = page(shared, *next, &format!("{APP_URL}#letter={token}"), &window) else { return failed() };
+    {
+        use wry::WebViewExtWindows;
+        com::reload_after_crash(&webview.webview());
+    }
+    let _ = webview.focus();
+    readers.push(Reader {
+        key: *next,
+        mid: String::new(),
+        letter: Some(ticket),
+        since: Instant::now(),
+        webview,
+        window,
+    });
 }
 
 /// WebView2 没有查找接口：用页面的 window.find（不区分大小写、循环找）。
@@ -807,6 +981,7 @@ fn view(
 /// 一个窗口的页面：`win` 标出调用从哪个窗口来，回复和窗口操作都回到它。
 fn page(shared: &Shared, win: u64, url: &str, window: &tao::window::Window) -> wry::Result<wry::WebView> {
     let web = shared.web.clone();
+    let named = shared.proxy.clone();
     let (ipc_app, ipc_proxy, serial) = (shared.app.clone(), shared.proxy.clone(), shared.serial.clone());
     view(&shared.app, window, move |builder| {
         builder
@@ -845,6 +1020,11 @@ fn page(shared: &Shared, win: u64, url: &str, window: &tao::window::Window) -> w
                     let _ = serial.send(Job::Page(win, id, method, args));
                 }
             })
+            .with_document_title_changed_handler(move |name| {
+                if win != 0 && !name.is_empty() {
+                    let _ = named.send_event(UserEvent::Named(win, name));
+                }
+            })
             // 页面只有鸿雁自己的；邮件里的链接和新窗口一律交给默认浏览器。
             .with_navigation_handler(|url| {
                 let own = url.starts_with(APP_ORIGIN) || url.starts_with("about:") || url.starts_with("data:");
@@ -872,13 +1052,12 @@ fn main_window(
 ) {
     match w {
         natives::Window::OpenReader(mid) => {
-            if let Some(r) = readers.iter().find(|r| r.mid == mid) {
-                r.window.set_minimized(false);
-                r.window.set_focus();
-                return;
+            if let Some(r) = readers.iter().find(|r| r.letter.is_none() && r.mid == mid) {
+                return r.front();
             }
             let Ok(window) = WindowBuilder::new()
                 .with_title(pick("鸿雁 · 邮件", "Hongyan · Message"))
+                .with_window_icon(icon())
                 .with_inner_size(tao::dpi::LogicalSize::new(980.0, 820.0))
                 .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 420.0))
                 .build(target)
@@ -888,9 +1067,19 @@ fn main_window(
             *next += 1;
             let url = format!("{APP_URL}#reader={}", encode(&mid));
             let Ok(webview) = page(shared, *next, &url, &window) else { return };
-            readers.push(Reader { key: *next, mid, window, webview });
+            readers.push(Reader { key: *next, mid, letter: None, since: Instant::now(), webview, window });
         }
-        natives::Window::CloseReaders => readers.clear(),
+        natives::Window::CloseReaders => readers.retain(|r| r.letter.is_some()),
+        natives::Window::FrontLetter(token) => {
+            if let Some(r) = readers.iter().find(|r| r.letter.as_ref().is_some_and(|t| t.0 == token)) {
+                r.front();
+            }
+        }
+        natives::Window::TellLetter(token, name) => {
+            if let Some(r) = readers.iter().find(|r| r.letter.as_ref().is_some_and(|t| t.0 == token)) {
+                r.tell(name, &Value::Null);
+            }
+        }
         natives::Window::Notify(name, value) => {
             let script = format!("window.__hyEvent({},{})", Value::String(name), Value::String(value));
             let _ = main.evaluate_script(&script);

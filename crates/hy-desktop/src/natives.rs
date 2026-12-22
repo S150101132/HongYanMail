@@ -1,6 +1,7 @@
 //! 宿主处理的方法（原 shell.py 的 native_*）：对话框、剪贴板、打开链接和文件、定时收信、窗口。
 //! 只回固定结果或固定错误码；路径只在用户自己选的时候才回给界面。
 
+use crate::letters::letters;
 use hy_app::App;
 use hy_core::error::{AppError, AppResult, ErrorCode};
 use hy_core::i18n::pick;
@@ -9,8 +10,8 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// 宿主方法（与原系统契约快照一一对应），其余名字交给后端。
-pub const NATIVE: [&str; 33] = [
+/// 宿主方法（契约快照：原系统的，加上写信窗口的），其余名字交给后端。
+pub const NATIVE: [&str; 41] = [
     "previewPdfPage",
     "closePreview",
     "copyImage",
@@ -44,6 +45,14 @@ pub const NATIVE: [&str; 33] = [
     "noteImport",
     "noteExport",
     "usageExport",
+    "openLetter",
+    "letterJob",
+    "letterServerId",
+    "frontLetter",
+    "discardLetter",
+    "closeLetters",
+    "keepLetter",
+    "attachmentFile",
 ];
 
 /// 宿主要在窗口线程上做的事。
@@ -62,7 +71,16 @@ pub enum Window {
     /// 在读信窗口里打开一封邮件（已开着就切过去）。
     OpenReader(String),
     CloseReaders,
-    /// 读信窗口转给主窗口的事件（名字，JSON）。
+    /// 打开登记好的这封信的写信窗口。
+    OpenLetter(u64),
+    /// 切到这封信的窗口；它的页面做这件事（事件名）。
+    FrontLetter(u64),
+    TellLetter(u64, &'static str),
+    /// 关掉全部写信窗口（各自先存好），完了告诉主窗口。
+    CloseLetters,
+    /// 这封信没能存下，窗口要留着：正在进行的退出作罢。
+    KeepLetter,
+    /// 读信、写信窗口转给主窗口的事件（名字，JSON）。
     Notify(String, String),
     /// 打印（系统打印对话框）或导出 PDF 到这个路径：要打印的独立文档。
     Print(String, Option<PathBuf>),
@@ -70,8 +88,14 @@ pub enum Window {
     SyncNow,
 }
 
-/// 读信窗口可以转给主窗口的事件（afterSend：发后跟进显示在主窗口）。
-const POPOUT_EVENTS: [&str; 3] = ["mailChanged", "authRequired", "afterSend"];
+/// 读信、写信窗口可以转给主窗口的事件（撤销发送、发送结果、草稿存好了、丢弃后的撤销都显示在主窗口）。
+const POPOUT_EVENTS: [&str; 7] =
+    ["mailChanged", "authRequired", "letterSent", "letterSaved", "letterKept", "letterDiscarded", "openSettings"];
+
+/// 写信窗口的编号（网址里带着，是文字）。
+fn token(params: &Map<String, Value>) -> AppResult<u64> {
+    str_arg(params, "token").parse().map_err(|_| ErrorCode::InvalidRequest.into())
+}
 
 static LAST_SAVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -89,6 +113,11 @@ fn save_dir(app: &App) -> PathBuf {
     let last = LAST_SAVE_DIR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let downloads = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads"));
     last.into_iter().chain(downloads).find(|d| writable(d)).unwrap_or_else(|| app.data_dir.join("下载"))
+}
+
+/// 选文件的对话框：归用户正在用的那个窗口所有，出现在它那个屏幕上，选完之前那个窗口不能关。
+fn dialog() -> rfd::FileDialog {
+    crate::com::active_window().map_or_else(rfd::FileDialog::new, |w| rfd::FileDialog::new().set_parent(&w))
 }
 
 /// 用默认浏览器打开网页；别的协议一律不开。
@@ -174,7 +203,7 @@ fn bool_arg(params: &Map<String, Value>, key: &str) -> bool {
 
 /// 问存到哪里，写成 UTF-8 文字；取消时 false。
 fn save_text(app: &App, title: &str, name: &str, text: &str, failed: ErrorCode) -> AppResult<Value> {
-    let picked = rfd::FileDialog::new()
+    let picked = dialog()
         .set_title(title)
         .set_directory(save_dir(app))
         .set_file_name(name)
@@ -287,11 +316,11 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "pickFolder" => {
             let title: String = str_arg(params, "title").chars().take(60).collect();
             let title = if title.is_empty() { pick("选择文件夹", "Choose folder").to_owned() } else { title };
-            let picked = rfd::FileDialog::new().set_title(title).pick_folder();
+            let picked = dialog().set_title(title).pick_folder();
             json!(picked.map(|p| p.display().to_string()).unwrap_or_default())
         }
         "pickReference" => {
-            let picked = rfd::FileDialog::new()
+            let picked = dialog()
                 .set_title(pick("选择参考资料", "Choose reference"))
                 .add_filter(pick("文本", "Text"), &["md", "markdown", "txt"])
                 .pick_file();
@@ -299,11 +328,11 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         }
         "pickFiles" => {
             let dialog = if bool_arg(params, "images") {
-                rfd::FileDialog::new()
+                dialog()
                     .set_title(pick("插入图片", "Insert image"))
                     .add_filter(pick("图片", "Images"), &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
             } else {
-                rfd::FileDialog::new().set_title(pick("添加附件", "Add attachments"))
+                dialog().set_title(pick("添加附件", "Add attachments"))
             };
             let mut out = Vec::new();
             for path in dialog.pick_files().unwrap_or_default() {
@@ -331,7 +360,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                     })
                 })
                 .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-            let mut dialog = rfd::FileDialog::new()
+            let mut dialog = dialog()
                 .set_title(pick("选择个人证书", "Choose personal certificate"))
                 .add_filter(pick("证书", "Certificates"), &["pfx", "p12"]);
             if let Some(dir) = start {
@@ -347,7 +376,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             }
         }
         "noteImport" => {
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = dialog()
                 .set_title(pick("导入资料", "Import note"))
                 .add_filter(pick("文本", "Text"), &["md", "markdown", "txt"])
                 .pick_file()
@@ -379,7 +408,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "saveAttachment" => {
             let account = app.account()?;
             let attachment = account.mail.attachment(str_arg(params, "mid"), str_arg(params, "part"))?;
-            let picked = rfd::FileDialog::new()
+            let picked = dialog()
                 .set_title(pick("保存附件", "Save attachment"))
                 .set_directory(save_dir(app))
                 .set_file_name(safe_file_name(&attachment.name))
@@ -396,7 +425,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "saveAllAttachments" => {
             let account = app.account()?;
             let doc = account.mail.document(str_arg(params, "mid"))?;
-            let Some(folder) = rfd::FileDialog::new()
+            let Some(folder) = dialog()
                 .set_title(pick("保存全部附件到", "Save all attachments to"))
                 .set_directory(save_dir(app))
                 .pick_folder()
@@ -431,7 +460,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "exportPdf" => {
             let mid = str_arg(params, "mid");
             let html = app.account()?.mail.print_html(mid, bool_arg(params, "remote"))?;
-            let picked = rfd::FileDialog::new()
+            let picked = dialog()
                 .set_title(pick("导出为 PDF", "Export as PDF"))
                 .set_directory(save_dir(app))
                 .set_file_name(format!("{}.pdf", app.file_stem(mid)?))
@@ -458,6 +487,45 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             window(Window::OpenReader(mid));
             json!(true)
         }
+        "openLetter" => {
+            let job = params.get("job").filter(|j| j["draft"].is_object()).ok_or(ErrorCode::InvalidRequest)?;
+            let (token, new) = letters().open(job);
+            window(if new { Window::OpenLetter(token) } else { Window::FrontLetter(token) });
+            json!(new)
+        }
+        "letterJob" => letters().take(token(params)?).ok_or(ErrorCode::InvalidRequest)?,
+        "letterServerId" => {
+            letters().set_server_id(token(params)?, str_arg(params, "id"));
+            json!(true)
+        }
+        "frontLetter" | "discardLetter" => {
+            let found = letters().find(str_arg(params, "id"));
+            if let Some(t) = found {
+                window(if method == "frontLetter" {
+                    Window::FrontLetter(t)
+                } else {
+                    Window::TellLetter(t, "letterDiscard")
+                });
+            }
+            json!(found.is_some())
+        }
+        "closeLetters" => {
+            window(Window::CloseLetters);
+            json!(true)
+        }
+        "keepLetter" => {
+            window(Window::KeepLetter);
+            json!(true)
+        }
+        // 从邮件里拖到写信窗口的附件。
+        "attachmentFile" => {
+            let a = app.account()?.mail.attachment(str_arg(params, "mid"), str_arg(params, "part"))?;
+            if a.data.len() > 10 * 1024 * 1024 {
+                return Err(ErrorCode::AttachmentTooLarge.into());
+            }
+            json!({"name": a.name, "type": media_type(&a.name), "size": a.data.len(),
+                "data": base64::engine::general_purpose::STANDARD.encode(&a.data)})
+        }
         "closeReaders" => {
             window(Window::CloseReaders);
             json!(true)
@@ -472,7 +540,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             json!(true)
         }
         "pickPst" => {
-            let picked = rfd::FileDialog::new()
+            let picked = dialog()
                 .set_title(pick("选择 Outlook 数据文件", "Choose Outlook data file"))
                 .add_filter(pick("Outlook 数据文件", "Outlook data files"), &["pst"])
                 .pick_file();
@@ -510,7 +578,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
 mod tests {
     use super::NATIVE;
 
-    /// 宿主方法与原系统契约快照一一对应，全部接入。
+    /// 宿主方法与契约快照一一对应，全部接入。
     #[test]
     fn native_names_follow_the_contract() {
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../hy-app/tests/fixtures/native_methods.txt");

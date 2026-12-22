@@ -47,7 +47,9 @@ use hy_vault::Protector;
 use online::{Connector, Login, Online};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 pub const DEFAULT_SERVER: &str = "https://newmail.inspur.com/coremail/";
@@ -90,8 +92,8 @@ pub struct App {
     ai_lock: Mutex<()>,
     /// 网络检查用的探测。
     probe: Mutex<Arc<dyn hy_protocol::netcheck::Probe>>,
-    /// cancelAi：停下正在流式输出的回答。
-    ai_cancel: std::sync::atomic::AtomicBool,
+    /// 正在流式输出的回答（req → 要不要停）：几个写信窗口可以同时起草，各停各的。
+    ai_running: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     /// 改资料时一次一个。
     notes_lock: Mutex<()>,
     /// 宿主给页面发事件（流式文字、进度）。
@@ -213,7 +215,7 @@ impl App {
             ai: Mutex::new(ai::AiState::new(Arc::new(hy_llm::UreqHttp::new(std::time::Duration::from_secs(60))))),
             ai_lock: Mutex::new(()),
             probe: Mutex::new(Arc::new(hy_protocol::netcheck::SystemProbe::default())),
-            ai_cancel: std::sync::atomic::AtomicBool::new(false),
+            ai_running: Mutex::default(),
             notes_lock: Mutex::new(()),
             events: Mutex::new(None),
             usage: usage::UsageTracker::new(data_dir.join("usage.json")),

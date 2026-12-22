@@ -7,7 +7,7 @@ use hy_llm::Http;
 use hy_llm::{ChatClient, DEFAULT_BASE_URL, DEFAULT_MODEL, Usage, check_base_url, check_key, check_model};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const AI_METHODS: [&str; 7] =
     ["aiSettings", "setAiSettings", "aiModels", "aiTest", "aiEncrypted", "setAiEncrypted", "cancelAi"];
@@ -168,11 +168,12 @@ impl App {
         result.map(|(text, _)| text)
     }
 
-    /// 流式调用：文字按段以 aiStream 事件 {req, delta} 发给页面（最多每 30 毫秒一次）；cancelAi 停下。返回整段文字。
+    /// 流式调用：文字按段以 aiStream 事件 {req, delta} 发给页面（最多每 30 毫秒一次）；cancelAi 停下这一个。返回整段文字。
     pub(crate) fn ai_stream(&self, messages: &[Value], req: &str, max_tokens: u32) -> AppResult<String> {
         let client = self.ai_client()?;
-        self.ai_cancel.store(false, Ordering::SeqCst);
         let req: String = req.chars().take(40).collect();
+        let stop = Arc::new(AtomicBool::new(false));
+        guard(&self.ai_running).insert(req.clone(), stop.clone());
         let mut buffer = String::new();
         let mut last = std::time::Instant::now();
         let flush = |buffer: &mut String| {
@@ -180,7 +181,7 @@ impl App {
                 self.emit("aiStream", json!({"req": req, "delta": std::mem::take(buffer)}));
             }
         };
-        let cancelled = || self.ai_cancel.load(Ordering::SeqCst);
+        let cancelled = || stop.load(Ordering::SeqCst);
         let result = {
             let mut on_delta = |piece: &str| {
                 buffer.push_str(piece);
@@ -191,6 +192,7 @@ impl App {
             };
             client.stream(messages, &mut on_delta, &cancelled, max_tokens)
         };
+        guard(&self.ai_running).remove(&req);
         flush(&mut buffer);
         self.count_ai(result.as_ref().map_or(0, |(_, t)| *t), None);
         result.map(|(text, _)| text)
@@ -261,7 +263,13 @@ impl App {
             "aiEncrypted" => self.ai_encrypted(),
             "setAiEncrypted" => self.set_ai_encrypted(params)?,
             "cancelAi" => {
-                self.ai_cancel.store(true, Ordering::SeqCst);
+                // 给了编号的只停那几个；没给的全停。
+                let only = params.get("reqs").and_then(Value::as_array);
+                for (req, stop) in guard(&self.ai_running).iter() {
+                    if only.is_none_or(|l| l.iter().any(|r| r.as_str() == Some(req))) {
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                }
                 json!(true)
             }
             _ => return Ok(None),

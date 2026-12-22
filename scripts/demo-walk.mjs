@@ -13,29 +13,52 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const app = spawn(exe, ['--demo'], { env: { ...process.env, HONGYAN_DATA_DIR: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } });
 const gone = new Promise((r) => app.on('exit', r));
 const errors = [];
-try {
-  let page;
-  for (let i = 0; i < 40 && !page; i++) {
-    await sleep(500);
-    page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => null);
-  }
-  if (!page) throw new Error('程序的页面没有打开（调试端口连不上）');
-  const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
+const pages = () => fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.filter((t) => t.type === 'page')).catch(() => []);
+// 连上一个窗口的页面：主窗口，或一个写信窗口。
+async function attach(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r; });
   const waiting = new Map(); let n = 0;
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.id) { waiting.get(m.id)(m.result); waiting.delete(m.id); }
+    if (m.id) { waiting.get(m.id)(m.result ?? {}); waiting.delete(m.id); }
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   };
-  const cmd = (method, params = {}) => new Promise((r) => { waiting.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
-  const step = async (name, js, wait = 900) => {
-    const out = await cmd('Runtime.evaluate', { expression: js, returnByValue: true });
-    if (out.exceptionDetails || out.result.value === 'missing') errors.push(`${name}：找不到要点的东西`);
-    await sleep(wait);
-    writeFileSync(join(shots, `${name}.png`), Buffer.from((await cmd('Page.captureScreenshot')).data, 'base64'));
+  ws.onclose = () => { for (const f of waiting.values()) f({}); waiting.clear(); };
+  const cmd = (method, params = {}) => new Promise((r) => { if (ws.readyState !== 1) { r({}); return; } waiting.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+  const js = async (expression) => { const out = await cmd('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); return out.exceptionDetails ? `出错：${out.exceptionDetails.exception?.description}` : out.result?.value; };
+  const shot = async (name) => { const { data: png } = await cmd('Page.captureScreenshot'); if (png) writeFileSync(join(shots, `${name}.png`), Buffer.from(png, 'base64')); };
+  const step = async (name, code, wait = 900) => {
+    const out = await cmd('Runtime.evaluate', { expression: code, returnByValue: true });
+    if (out.exceptionDetails || out.result?.value === 'missing') errors.push(`${name}：找不到要点的东西`);
+    await sleep(wait); await shot(name);
   };
-  const click = (sel) => `(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return 'missing'; e.click(); return 'ok'})()`;
+  const check = async (name, code) => { const v = await js(code); if (v !== true) errors.push(`${name}：${v}`); };
   await cmd('Runtime.enable'); await cmd('Page.enable');
+  return { id: target.id, cmd, js, step, check, shot, close: () => ws.close() };
+}
+const until = async (what, test, ms = 8000) => { for (let t = 0; t < ms; t += 100) { const v = await test(); if (v) return v; await sleep(100); } errors.push(`等不到：${what}`); return null; };
+const seen = new Set();
+const letterPages = async () => (await pages()).filter((t) => t.url.includes('#letter='));
+// 刚打开的那个写信窗口。
+async function letter(what) {
+  const t = await until(`${what}的写信窗口`, async () => (await letterPages()).find((x) => !seen.has(x.id)));
+  if (!t) throw new Error(`${what}：写信窗口没有打开`);
+  seen.add(t.id);
+  const w = await attach(t);
+  await until(`${what}的写信窗口里的信`, () => w.js(`typeof C !== 'undefined' && !!C.draft`));
+  await w.js(`window.real = api; window.pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    window.type = (t) => { const ed = $('#cmp-editor'); ed.focus(); getSelection().selectAllChildren(ed); getSelection().collapseToStart(); document.execCommand('insertText', false, t); };
+    window.body = () => $('#cmp-editor').innerText; localStorage.setItem('hy-ai-write', '1'); 1`);
+  return w;
+}
+const closed = (what, w) => until(`${what}：写信窗口没有关上`, async () => !(await letterPages()).some((t) => t.id === w.id));
+try {
+  let first;
+  for (let i = 0; i < 40 && !first; i++) { await sleep(500); first = (await pages())[0]; }
+  if (!first) throw new Error('程序的页面没有打开（调试端口连不上）');
+  const main = await attach(first);
+  const { cmd, step, check } = main;
+  const click = (sel) => `(()=>{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return 'missing'; e.click(); return 'ok'})()`;
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1500, height: 900, deviceScaleFactor: 1, mobile: false });
   await sleep(1500);
   // 快速连着切换：迟到的计时器不能碰已经移走的正文。
@@ -44,58 +67,99 @@ try {
   for (const id of ['nav-scheduled', 'nav-tasks', 'nav-contacts']) await step(id, click(`#${id}`));
   await step('settings', click('#btn-account'));
   for (const tab of ['compose', 'security', 'account', 'ai', 'me', 'archive', 'tasks', 'general']) await step(`settings-${tab}`, click(`#settings [data-tab="${tab}"]`));
-  await step('compose', click('#btn-compose'), 1500);
-  // 1080p 屏幕放大到 150% 时只有这么宽：写信、问鸿雁时列表和正文都要看得见，写了一半的话不能丢。
-  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, deviceScaleFactor: 1, mobile: false });
-  const check = async (name, js) => { const out = await cmd('Runtime.evaluate', { expression: js, returnByValue: true, awaitPromise: true }); if (out.result.value !== true) errors.push(`${name}：${out.exceptionDetails?.exception?.description ?? out.result.value}`); };
+  await main.js(`document.querySelector('#settings [data-close]').click(); document.querySelector('#folder-list .folder').click()`); await sleep(1200);
+  const drafts = (id) => `api('restoreDraft', { local_id: ${JSON.stringify(id)} }).then((d) => d.html, () => '')`;
   const clear = (sel) => `(()=>{const r=document.querySelector('${sel}').getBoundingClientRect(); return r.width > 200 && [0.1,0.5,0.9].every((x)=>{const e=document.elementFromPoint(r.left+r.width*x, r.top+r.height/2); return e && !!e.closest('${sel}')})})()`;
-  await step('beside-close', `(()=>{document.querySelector('#settings [data-close]').click(); document.querySelector('#cmp-close').click(); document.querySelector('#folder-list .folder').click()})()`, 1500);
-  await step('beside-open', click('#mail-list .row[data-id="demo1"]'), 1200);
-  await step('beside-reply', click('#reader-body [data-act="reply"]'), 1500);
-  await step('beside-type', `document.querySelector('#cmp-editor').focus(); document.execCommand('insertText', false, '写到一半的话')`, 300);
+  // 1080p 屏幕放大到 150% 时只有这么宽：问鸿雁时列表和正文都要看得见。
+  await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, deviceScaleFactor: 1, mobile: false });
+  await step('mail', click('#mail-list .row[data-id="demo1"]'), 1200);
+  await step('ask', click('#btn-ask'));
+  await check('问鸿雁时列表被挡住', clear('.list-pane')); await check('问鸿雁时正文被挡住', clear('#reader'));
+  await main.js(`hideAsk()`); await sleep(500);
+
+  // 每封信一个窗口；主窗口照常能用。
+  await main.js(`$('#reader-body [data-act="reply"]').click()`);
+  const a = await letter('回复');
+  await a.check('回复没有写在自己的窗口里', `!$('#composer').classList.contains('hidden') && getComputedStyle($('#app')).display === 'none' && chipsValue('to').length === 1 && !!$('#cmp-subject').value`);
+  await a.js(`type('第一封')`); await a.shot('letter-reply');
   await step('beside-other', click('#mail-list .row[data-id="demo3"]'), 1200);
-  await check('写信时列表被挡住', clear('.list-pane')); await check('写信时正文被挡住', clear('#reader'));
-  await check('换一封看以后，写了一半的话丢了', `document.querySelector('#cmp-editor').innerText.includes('写到一半的话')`);
-  await step('beside-save', click('#cmp-save'));
+  await check('写信时主窗口的列表或正文被挡住', `${clear('.list-pane')} && ${clear('#reader')} && $('#composer').classList.contains('hidden')`);
+  await main.js(`$('#btn-compose').click(); $('#btn-compose').click()`);  // 连点两次只开一封。
+  const b = await letter('新邮件'); await sleep(1500);
+  if ((await letterPages()).length !== 2) errors.push('连点两次“写邮件”开了两封');
+  await b.js(`type('第二封')`);
+  await a.check('两封信串了', `body().includes('第一封') && !body().includes('第二封')`); await b.check('两封信串了', `body().includes('第二封') && !body().includes('第一封')`);
+  await b.shot('letter-new');
+  // 开着的草稿再打开一次：还是那个窗口。
+  const idA = await a.js(`saveDraft(true).then(() => C.draft.localId)`), idB = await b.js(`C.draft.localId`);
+  await main.js(`openLocalDraft(${JSON.stringify(idA)})`); await sleep(1200);
+  if ((await letterPages()).length !== 2) errors.push('同一封草稿开了两个窗口');
   await step('drafts', `document.querySelectorAll('#folder-list .folder')[1].click()`, 1500);
   await check('本机草稿没有出现在草稿箱里', `!!document.querySelector('#mail-list .row[data-local="draft"]')`);
   await step('draft-menu', `document.querySelector('#mail-list .row[data-local="draft"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))`, 400);
   await check('本机草稿的右键菜单混进了服务器邮件的操作', `(()=>{const n=document.querySelectorAll('#menu button').length; hideMenu(); return n === 2 || n + ' 项'})()`);
-  await step('beside-fold', click('#cmp-min')); await check('收起后正文被挡住', clear('#reader'));
-  await step('beside-unfold', click('#composer .cmp-head'));
-  await check('展开后，写了一半的话丢了', `document.querySelector('#cmp-editor').innerText.includes('写到一半的话') && document.activeElement.id === 'cmp-editor'`);
-  await step('beside-ask', click('#btn-ask'));
-  await check('问鸿雁时列表被挡住', clear('.list-pane')); await check('问鸿雁时正文被挡住', clear('#reader'));
-  // 信不能丢、不能写错地方：保存慢、保存失败、边写边换、边写边删。
-  const letters = (name, js) => check(name, `(async()=>{const real=api, wait=(ms)=>new Promise((r)=>setTimeout(r,ms)), ed=$('#cmp-editor');
-    const type=(t)=>{ed.focus(); getSelection().selectAllChildren(ed); getSelection().collapseToStart(); document.execCommand('insertText',false,t)};
-    localStorage.setItem('hy-ai-write','1');
-    try { return await (async()=>{${js}})() } finally { api=real; await wait(300) }})()`);
-  await letters('保存失败时，AI 的回复写进了另一封信', `await startCompose('new'); type('甲'); const mine=C.draft;
-    api=(m,...a)=>m==='saveDraft'?Promise.reject({message:'x'}):m==='draftReply'?Promise.resolve({text:'AI 写的'}):real(m,...a);
-    await writeReply(S.message,{label:'同意',hint:''}); return C.draft===mine && C.dirty && !ed.innerText.includes('AI 写的')`);
-  await letters('关闭时保存失败，信没有回来', `api=(m,...a)=>m==='saveDraft'?Promise.reject({message:'x'}):real(m,...a);
-    closeComposer(false); await wait(200); return !$('#composer').classList.contains('hidden') && C.dirty && ed.innerText.includes('甲')`);
-  await letters('前一封保存得慢，把后一封当成已保存', `api=async(m,...a)=>{ if(m==='saveDraft') await wait(600); return real(m,...a)};
-    const old=C.draft; closeComposer(false); await startCompose('new'); type('乙'); await wait(900); const now=C.draft;
-    return now!==old && now.localId!==old.localId && C.dirty && ed.innerText.includes('乙') && !ed.innerText.includes('甲')`);
-  await letters('保存期间又写的话没有算作未保存', `api=async(m,...a)=>{ const r=await real(m,...a); if(m==='saveDraft') await wait(400); return r};
-    const p=saveDraft(true); await wait(50); type('丙'); await p; return C.dirty`);
-  await letters('AI 写信的要点在换信时丢了', `await startCompose('new'); const id=C.draft.localId; C.dirty=false; writeFromNote(); await wait(200); $('#ai-note').value='周四上线';
-    await startCompose('new'); const kept=await real('restoreDraft',{local_id:id}); return kept.html.includes('周四上线') && !C.ai && !ed.innerText.includes('周四上线')`);
-  await letters('AI 起草到一半换信，已写的没有留下，或写进了新的信', `await startCompose('new'); const id=C.draft.localId; api=(m,p)=>{ if(m==='slow'){ S.streams.get(p.req)('写了一半'); return wait(700).then(()=>({text:'写了一半，写完了'})) } return real(m,p)};
-    const run=streamIntoComposer('slow',{}); await wait(100); await startCompose('new'); await run; const kept=await real('restoreDraft',{local_id:id});
-    return kept.html.includes('写了一半') && !kept.html.includes('ai-draft') && !ed.innerText.includes('写了一半')`);
-  await letters('连点两次写邮件卡住，或没存下正在写的', `await startCompose('new'); type('戊'); const id=C.draft.localId; let n=0; api=async(m,...a)=>{ if(m==='saveDraft'){ n++; await wait(150) } return real(m,...a)};
-    const both=await Promise.race([Promise.all([startCompose('new'),startCompose('new')]),wait(4000)]); const kept=await real('restoreDraft',{local_id:id}); return !!both && n===1 && !C.saving && kept.html.includes('戊')`);
-  await letters('存着的时候点发送，信被换掉了', `type('己'); const mine=C.draft; api=async(m,...a)=>{ if(m==='saveDraft') await wait(200); if(m==='precheck'||m==='send'){ await wait(400); return Promise.reject({message:'x'}) } return real(m,...a)};
-    setChips('to',['demo@example.invalid']); $('#cmp-subject').value='x'; const other=startCompose('new'); await wait(50); const sent=sendMail(); const got=await other; const same=C.draft===mine; await sent; return got===null && same`);
-  await letters('关窗后马上重开同一封，拿到了旧内容', `type('庚'); const id=C.draft.localId; await saveDraft(true); type('辛'); api=async(m,...a)=>{ if(m==='saveDraft') await wait(300); return real(m,...a)};
-    closeComposer(false); await openLocalDraft(id); return ed.innerText.includes('辛') && C.draft.localId===id`);
-  await letters('关窗后 AI 的字还写进关掉的信', `await startCompose('new'); api=(m,p)=>m==='slow'?wait(300).then(()=>({text:'迟到'})):real(m,p); const run=streamIntoComposer('slow',{}); closeComposer(false); await run; return C.draft===null && !C.dirty`);
-  await letters('打开写信窗口失败', `return !!(await startCompose('new'))`);
-  await letters('发送途中能换成另一封信', `C.sending=true; const mine=C.draft; const got=await startCompose('new'); C.sending=false; return got===null && C.draft===mine`);
-  await letters('删掉正开着的草稿以后，信还开着', `type('丁'); await saveDraft(true); await deleteLocalDraft(C.draft.localId); await wait(100); return $('#composer').classList.contains('hidden') && C.draft===null`);
+
+  // 信不能丢：保存慢、保存失败、边写边关。
+  await a.check('保存期间又写的话没有算作未保存', `(async()=>{ api=async(m,...x)=>{ const r=await real(m,...x); if(m==='saveDraft') await pause(400); return r}; const p=saveDraft(true); await pause(50); type('保存时写的'); await p; api=real; return C.dirty })()`);
+  await a.js(`api=(m,...x)=>m==='saveDraft'?Promise.reject({message:'x'}):real(m,...x); closeLetter(false)`); await sleep(600);
+  await a.check('保存失败时窗口还是关了，或没有提示', `!$('#prompt').classList.contains('hidden') && body().includes('保存时写的') && C.dirty`); await a.shot('letter-unsaved');
+  const told = await main.js(`closeLetters()`);
+  if (told !== false) errors.push(`有一封没存下，却说都关好了：${told}`);
+  if (!(await letterPages()).some((t) => t.id === a.id)) errors.push('没存下的信，窗口被关掉了');
+  await closed('都存好关掉', b);
+  await check('关全部写信窗口时，写着的话丢了', `${drafts(idB)}.then((h) => h.includes('第二封'))`);
+  await a.js(`$('#prompt [data-close]').click(); api=real; 1`); await sleep(300);
+  a.js(`api=async(m,...x)=>{ if(m==='saveDraft') await pause(500); return real(m,...x)}; type('最后一句'); closeLetter(false)`);
+  await closed('关窗', a);
+  await check('关窗时写着的话丢了', `${drafts(idA)}.then((h) => h.includes('最后一句') && h.includes('保存时写的'))`);
+  await main.js(`openLocalDraft(${JSON.stringify(idA)})`);
+  const c = await letter('重开草稿');
+  await c.check('重开草稿，内容不对', `body().includes('最后一句')`);
+
+  // AI 起草：写进自己那封；写到一半关窗，写出来的留下；要点也留下。
+  await c.js(`api=(m,p)=>{ if(m==='slow'){ setTimeout(()=>{ const f=S.streams.get(p.req); if(f) f('AI 写了一半'); },50); return pause(3000).then(()=>({text:'AI 写了一半，写完了'})) } return real(m,p)}; window.run=streamIntoComposer('slow',{}); 1`); await sleep(400);
+  c.js(`closeLetter(false)`); await closed('AI 起草到一半关窗', c);
+  await check('AI 起草到一半关窗，已写的没有留下', `${drafts(idA)}.then((h) => h.includes('AI 写了一半') && !h.includes('ai-draft') && h.includes('最后一句'))`);
+  await main.js(`document.querySelector('#folder-list .folder').click()`); await sleep(1200);
+  await main.js(`document.querySelector('#mail-list .row[data-id="demo1"]').click()`); await sleep(1200);
+  await main.js(`writeReply(S.message, { label: '同意', hint: '' })`);
+  const d = await letter('AI 起草回复'); await sleep(1500); await d.shot('letter-ai');
+  await d.check('AI 连不上时，回复没有留下可以自己写', `!$('.ai-draft') && !!$('#cmp-editor .hy-quote') && !!$('.toast.err')`);
+  const idD = await d.js(`C.draft.localId`);
+  await d.js(`C.dirty=false; writeFromNote(); pause(300).then(()=>{ $('#ai-note').value='周四上线'; })`); await sleep(500);
+  d.js(`closeLetter(false)`); await closed('要点没用就关窗', d);
+  await check('AI 写信的要点在关窗时丢了', `${drafts(idD)}.then((h) => h.includes('周四上线'))`);
+
+  // 发送：窗口关掉，主窗口倒数，撤销回到新窗口；只发一次；没问完就关窗的不发。
+  await main.js(`startCompose('new', null, { to: ['demo@example.invalid'], subject: '撤销试验' })`);
+  const e = await letter('要发送的信'); const idE = await e.js(`C.encrypt=false; C.sign=false; type('要发出去的话'); C.draft.localId`);
+  e.js(`Promise.all([sendMail(), sendMail()])`); await closed('发送后', e);
+  await until('撤销发送的倒数', () => main.js(`document.querySelectorAll('.toast.hold').length === 1`)); await main.shot('held');
+  await main.js(`document.querySelector('.toast.hold button').click()`);
+  const f = await letter('撤销发送');
+  await f.check('撤销发送回来的信不对', `body().includes('要发出去的话') && C.draft.localId === ${JSON.stringify(idE)}`);
+  await f.js(`C.encrypt=false; C.sign=false; $('#cmp-subject').value=''; sendMail(); 1`); await sleep(500);
+  await f.check('没有主题时没有问', `!$('#prompt').classList.contains('hidden')`);
+  f.js(`closeLetter(false)`); await closed('问题没答就关窗', f);
+  await check('问题没答就关窗，信发出去了或草稿没了', `Promise.all([api('heldSends'), ${drafts(idE)}]).then(([h, t]) => h.length === 0 && t.includes('要发出去的话'))`);
+  // 邮件的附件拖进写信窗口。
+  await main.js(`openLocalDraft(${JSON.stringify(idE)})`); const at = await letter('拖附件');
+  const drag = await main.js(`(()=>{const el=document.querySelector('.att[data-part]'), d=new DataTransfer(); el.dispatchEvent(new DragEvent('dragstart',{dataTransfer:d,bubbles:true})); return d.getData('text/x-hongyan-attachment')})()`);
+  await at.js(`(()=>{const d=new DataTransfer(); d.setData('text/x-hongyan-attachment', ${JSON.stringify(drag)}); $('#cmp-editor').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()`); await sleep(800);
+  await at.check('附件没有拖进写信窗口', `C.draft.attachments.length === 1 && C.draft.attachments[0].size > 0 && !!$('#cmp-atts .cmp-att')`);
+  at.js(`closeLetter(false)`); await closed('拖附件后关窗', at);
+  // 丢弃：撤销能原样回来；从列表里删开着的草稿也一样。
+  await main.js(`openLocalDraft(${JSON.stringify(idE)})`);
+  const g = await letter('再开草稿'); await g.js(`type('还没存的'); 1`);
+  await main.js(`deleteLocalDraft(${JSON.stringify(idE)})`); await closed('丢弃', g); await sleep(300);
+  await main.js(`[...document.querySelectorAll('.toast button')].at(-1).click()`);
+  const h = await letter('撤销丢弃'); await h.check('撤销丢弃，信不完整', `body().includes('还没存的') && C.dirty`);
+  // 页面崩溃：从最后一次保存接着写。
+  await h.js(`saveDraft(true)`); h.cmd('Page.crash'); await sleep(3500); h.close();
+  const back = await until('崩溃后重新载入', async () => (await letterPages())[0]);
+  const i = await attach(back); await until('崩溃后的信', () => i.js(`typeof C !== 'undefined' && !!C.draft`));
+  await i.check('页面崩溃后，存过的话丢了', `document.querySelector('#cmp-editor').innerText.includes('还没存的')`);
+  await i.js(`C.dirty=true; 1`);
   // Ctrl+K 找得到具体的设置，点了就跳到那一项。
   for (const [word, id] of [['通知', 'pref-notify'], ['开机启动', 'pref-autostart'], ['撤销发送', 'pref-undo'], ['语言', 'pref-lang'], ['标为已读', 'pref-markread'], ['API Key', 'ai-key'], ['签名', 'pref-signature-head'], ['正文大小', 'pref-zoom']]) {
     await step(`find-${id}`, `(()=>{CP.open('${word}'); const i=[...document.querySelectorAll('#cp-list .cp-item')].find((x)=>/设置 ·/.test(x.textContent)); if(!i) return 'missing'; i.click()})()`, 500);
@@ -105,7 +169,9 @@ try {
   await cmd('Runtime.evaluate', { expression: `document.querySelector('.reader-scroll').dispatchEvent(new WheelEvent('wheel', { deltaY: -1, ctrlKey: true, cancelable: true }))` });
   await step('zoom', '1', 900);
   await check('Ctrl+滚轮没有放大正文并记住', `api('prefs').then((p)=>p.bodyZoom === 110 && getComputedStyle(document.querySelector('#r-frame')).zoom === '1.1')`);
-  ws.close();
+  await main.js(`api('quit'); 1`);  // 还有没存的信：存好、关窗，然后退出。
+  if (await Promise.race([gone.then(() => false), sleep(12000).then(() => true)])) errors.push('写着信退出，没有退出');
+  main.close();
 } catch (e) { errors.push(e.message); }
 if (app.exitCode === null) { try { execFileSync('taskkill', ['/PID', String(app.pid)]); } catch { /* 已经退出 */ } } // 相当于点 ✕
 if (await Promise.race([gone.then(() => false), sleep(25000).then(() => true)])) { app.kill(); errors.push('关窗后没有退出'); }

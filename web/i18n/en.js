@@ -473,7 +473,6 @@ const HY_EN = {
   "已保存到服务器草稿箱": "Saved to the server's Drafts",
   "已保存到本机草稿": "Saved to local drafts",
   "继续写": "Keep writing",
-  "正在写的邮件没能保存，先保存或关闭它再试": "The message you're writing couldn't be saved. Save or close it first, then try again.",
   "已丢弃草稿": "Draft discarded",
   "邮件文件夹": "Mail folders",
   "本机": "On this computer",
@@ -1423,13 +1422,7 @@ const HY_EN = {
   "语言": "language",
   "界面主题": "Theme",
   "正在发送这封邮件，请稍等": "This message is being sent, please wait",
-  "写信窗口换了一封，文件没有添加": "Another message was opened, so the files were not added",
-  "草稿保存失败，邮件还在写信窗口里": "The draft could not be saved; the message is still in the compose window",
-  "最大化": "Maximize",
-  "收起到右下角（内容不变，点一下展开）": "Fold to the corner (nothing is lost; click to open it again)",
-  "正在写的那封已存为草稿": "The message you were writing is saved as a draft",
   "邮件要点": "Points to cover",
-  "关闭（自动保存草稿）": "Close (the draft is saved automatically)",
   "密送": "Bcc",
   "一键添加收件人组的成员；也可以把当前收件人存为组": "Add everyone in a recipient group, or save the current recipients as a group",
   "字号": "Font size",
@@ -2381,5 +2374,10 @@ const HY_EN = {
   "《{0}》": "“{0}”",
   "（@{0}）": " (@{0})",
   "（{0} – {1}）": " ({0} – {1})",
-  "：「{0}」": ": “{0}”"
+  "：「{0}」": ": “{0}”",
+  "{0}（可以拖到写信窗口）": "{0} (drag it into a message you are writing)",
+  "不保存，直接关闭": "Close without saving",
+  "有一封正在写的邮件没能保存，请先处理它的写信窗口": "A message you are writing could not be saved. See to its window first.",
+  "现在关闭，没有保存的内容会丢失。可以留在这里再试一次，或者先把内容复制出来。": "If you close now, what is not saved is lost. You can stay and try again, or copy the text first.",
+  "草稿没有保存成功": "The draft was not saved"
 };

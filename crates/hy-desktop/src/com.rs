@@ -2,6 +2,9 @@
 //! 读系统界面语言，单实例互斥量，标题栏颜色（登记在 architecture.toml [unsafe_code]）。
 #![allow(unsafe_code)]
 
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::Path;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -63,6 +66,36 @@ pub fn let_others_take_focus() {
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     // SAFETY: 只有一个常量参数。
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
+/// 用户正在用的、属于本程序的窗口，给对话框当主人。
+pub struct Owner(std::num::NonZeroIsize);
+
+pub fn active_window() -> Option<Owner> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut process = 0;
+    // SAFETY: 句柄由系统刚给出，写到本地变量；窗口已关掉时编号是 0。
+    let window = unsafe {
+        let window = GetForegroundWindow();
+        GetWindowThreadProcessId(window, Some(&raw mut process));
+        window
+    };
+    std::num::NonZeroIsize::new(window.0.expose_provenance().cast_signed())
+        .filter(|_| process == std::process::id())
+        .map(Owner)
+}
+
+impl HasWindowHandle for Owner {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        // SAFETY: 只在紧接着打开对话框时用；窗口这时关掉了，系统会拒绝，对话框打不开，不会有别的后果。
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(self.0))) })
+    }
+}
+
+impl HasDisplayHandle for Owner {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::windows())
+    }
 }
 
 /// 任务栏和系统通知按这个编号认程序（和原来的 Python 版不同，两版的窗口不混在一起）。

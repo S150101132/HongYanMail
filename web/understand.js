@@ -220,7 +220,7 @@ async function ucRuleDialog(info, kind) {
 // ---------------------------------------------------------------- background rounds
 // Like 任务中心's 自动更新: bodies come down first (not marked read), then one AI call each.
 async function ucRound() {
-  if (UC.busy || READER_MID || !ucOn()) return;
+  if (UC.busy || POPOUT || !ucOn()) return;
   UC.busy = true;
   let done = 0, left = 0;
   try {
@@ -253,7 +253,7 @@ setInterval(ucRound, 3 * 60 * 1000);
 // First start with AI set up: ask once (the design's Q1 and Q5).
 async function ucAsk() {
   // Not while writing, typing or in another dialog: try again a little later.
-  const busy = !$('#composer').classList.contains('hidden') || isTyping(document.activeElement) || $$('.modal').some((m) => !m.classList.contains('hidden'));
+  const busy = isTyping(document.activeElement) || $$('.modal').some((m) => !m.classList.contains('hidden'));
   if (busy) { setTimeout(ucAsk, 30000); return; }
   const ai = await api('aiSettings').catch(() => null);
   if (!ai || !ai.ready || S.prefs.understand) return;
@@ -274,7 +274,7 @@ async function ucAsk() {
 const _ucEnterApp = enterApp;
 enterApp = async function (...args) {
   const r = await _ucEnterApp(...args);
-  if (READER_MID) return r;
+  if (POPOUT) return r;
   ucRefreshStatus().then((st) => {
     if (!st || !st.available) return;
     if (!st.state) setTimeout(ucAsk, 6000);

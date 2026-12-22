@@ -24,6 +24,7 @@ hy-core = { version = "0.1.0", path = "../hy-core" }
 hy-mcp = { version = "0.1.0", path = "../hy-mcp" }
 hy-mail = { version = "0.1.0", path = "../hy-mail" }
 hy-vault = { version = "0.1.0", path = "../hy-vault" }
+raw-window-handle = "0.6"
 rfd = "0.18.0"
 serde_json = "1.0.157"
 tao = "0.38"
