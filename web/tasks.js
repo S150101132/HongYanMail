@@ -75,12 +75,13 @@ function renderTaskList() {
     $('#tk-setup').onclick = openTaskSettings; $('#tk-foot').innerHTML = '';
     return;
   }
-  $('#tk-list').innerHTML = TK.rows.length ? TK.rows.map((r) => `
+  const rows = TK.rows.length ? TK.rows.map((r) => `
     <div class="tk-row${r.id === TK.selected ? ' sel' : ''}" data-id="${r.id}" role="option">
       <div class="tk-line1"><b class="tk-id">#${r.id}</b><span class="tk-sys">${esc(r.system)}</span>${r.priority ? `<span class="tk-pri">${esc(tkWord(r.priority))}</span>` : ''}<span class="spacer"></span>${tkStatus(r.status)}</div>
       <div class="tk-content">${esc(r.content)}</div>
       <div class="tk-meta">${r.pending ? `<span class="tk-newmail">${T`待确认 ${r.pending}`}</span>` : ''}${r.newMail ? `<span class="tk-newmail">${T`有新邮件 ${r.newMail}`}</span>` : ''}${r.due ? `<span class="${r.overdue ? 'tk-overdue' : ''}">${T`计划 ${esc(r.due)}${r.overdue ? T(' · 已逾期') : ''}`}</span>` : ''}${r.end ? `<span>${T`结束 ${esc(r.end)}`}</span>` : ''}${r.updated ? `<span>${T`更新 ${esc(r.updated)}`}</span>` : ''}</div>
     </div>`).join('') : `<div class="list-foot">${TK.query || TK.ids ? T('没有符合条件的任务') : TK.view === 'open' ? T('当前无未完成任务') : T('没有任务')}</div>`;
+  MOTION.list($('#tk-list'), () => MOTION.patch($('#tk-list'), rows));
   const ex = st.export || {};
   const where = st.mode === 'live' ? T('任务文件夹') : T('演练文件夹');
   const whereLink = st.mode === 'live' && st.folder ? `<a class="path-link" data-path="${esc(st.folder)}" title="${T('点击在资源管理器中打开')}">${where}</a>` : where;
@@ -101,8 +102,9 @@ function renderTaskBanner() {
   else if (ex.state === 'in_use') parts.push(`<span>${T('任务文件被其他程序占用（如资源管理器预览窗格、WPS、同步软件），修改已保存在鸿雁，还没有导出。关闭占用的程序后重试。')}</span><button class="btn sm" data-tk="export">${T('立即导出')}</button>`);
   else if (ex.state === 'denied') parts.push(`<span>${T('鸿雁没有权限写入任务文件夹（可能被安全软件拦截），修改已保存在鸿雁，任务文件夹没有改动。')}</span><button class="btn sm" data-tk="export">${T('重试导出')}</button>`);
   else if (ex.state === 'failed') parts.push(`<span>${T('导出没有成功，修改已保存在鸿雁中。')}</span><button class="btn sm" data-tk="export">${T('重试导出')}</button>`);
-  $('#tk-banner').classList.toggle('hidden', !parts.length);
-  $('#tk-banner').innerHTML = parts.map((p) => `<div class="tk-banner-row">${p}</div>`).join('');
+  const bar = $('#tk-banner'), html = parts.map((p) => `<div class="tk-banner-row">${p}</div>`).join('');
+  if (parts.length) MOTION.shift(bar.parentElement, () => MOTION.patch(bar, html));
+  MOTION.toggle(bar, parts.length > 0);
 }
 $('#tk-banner').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-tk]'); if (!b) return;
@@ -348,11 +350,11 @@ $('#tk-detail').addEventListener('click', async (e) => {
     const open = !tkFieldsOpen();
     try { localStorage.setItem('hy-tk-fields', open ? '1' : '0'); } catch (err) { /* optional */ }
     const fields = $('#tk-detail .tk-fields'), btn = $('#tk-fields-toggle');
-    if (fields) fields.classList.toggle('hidden', !open);
+    MOTION.toggle(fields, open);
     if (btn) btn.textContent = open ? T('收起详细信息') : T('详细信息');
     return;
   }
-  const step = e.target.closest('.tk-step-main'); if (step) { step.closest('.tk-step').classList.toggle('open'); return; }
+  const step = e.target.closest('.tk-step-main'); if (step) { MOTION.shift(step.parentElement, () => step.closest('.tk-step').classList.toggle('open')); return; }
   const opener = e.target.closest('[data-open]'); if (opener) { api('openReader', { mid: opener.dataset.open }).catch(fail); return; }
   const use = e.target.closest('[data-use]'); if (use) { mailToTask([use.dataset.use], { target: TK.detail.task.id }); return; }
   const undo = e.target.closest('[data-undo]');
@@ -986,8 +988,9 @@ async function loadMailIndex() {
 const tkChips = (mid) => (TK.mailIndex[mid] || []).map((id) => `<span class="tk-chip" data-task="${id}" title="${T`已关联任务 #${id}，点击打开`}">#${id}</span>`).join('');
 function decorateMailChips() {
   $$('#mail-list .row[data-id]').forEach((row) => {
-    const old = $('.tk-chips', row); if (old) old.remove();
-    const chips = tkChips(row.dataset.id), line = $('.line1', row);
+    const old = $('.tk-chips', row), chips = tkChips(row.dataset.id), line = $('.line1', row);
+    if (!old && !chips) return;
+    if (old) old.remove();
     if (chips && line) line.insertAdjacentHTML('beforeend', `<span class="tk-chips">${chips}</span>`);
   });
 }

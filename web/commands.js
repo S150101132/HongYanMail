@@ -251,11 +251,10 @@ if (typeof document !== 'undefined') {
 
   function render() {
     const out = $('#cp-list');
-    out.innerHTML = P.items.map((c, i) => `<div class="cp-item${i === P.index ? ' on' : ''}" data-i="${i}"><i data-icon="${esc(c.icon || 'spark')}"></i>` +
+    MOTION.patch(out, P.items.map((c, i) => `<div class="cp-item${i === P.index ? ' on' : ''}" data-i="${i}"><i data-icon="${esc(c.icon || 'spark')}"></i>` +
       `<span class="cp-title">${c.hint ? `<b>${esc(c.hint)}${T('：')}</b>` : ''}${esc(c.title)}</span>` +
       `<span class="cp-meta">${c.key ? `<kbd>${esc(c.key)}</kbd>` : ''}<span>${esc(c.group)}</span></span></div>`).join('') ||
-      `<div class="cp-none muted small">${T('没有可用的命令')}</div>`;
-    renderIcons(out);
+      `<div class="cp-none muted small">${T('没有可用的命令')}</div>`);
     const on = out.querySelector('.cp-item.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   }
   function update() { P.items = rank($('#cp-input').value); P.index = 0; render(); }

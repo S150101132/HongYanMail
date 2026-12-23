@@ -27,8 +27,8 @@ async function showToday(sub, quiet) {
     S.rows = []; S.more = false; S.total = null; $('#search').value = '';
     TD.sub = sub; TD.data = TD.waiting = TD.confirm = null;
     tdHideTask(); renderSelection();
-    $('#list-title').textContent = TD_SUB[sub];
-    $('#list-sub').textContent = '';
+    MOTION.text($('#list-title'), TD_SUB[sub]);
+    MOTION.text($('#list-sub'), '');
     $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(4);
     quiet = false;
   }

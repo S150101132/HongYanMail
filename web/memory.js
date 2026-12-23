@@ -16,7 +16,8 @@ function memRecent(project) {
 
 // ---------------------------------------------------------------- the reader: 这个项目最近, task candidate, 催办
 const _memRenderUcStrip = renderUcStrip;
-renderUcStrip = function (m) {
+renderUcStrip = function (m) { MOTION.shift($('#r-banners').parentElement, () => drawMemStrip(m)); };
+function drawMemStrip(m) {
   _memRenderUcStrip(m);
   const old = $('#mem-strip'); if (old) old.remove();
   if (!ucOn() || !m || m.imported) return;
@@ -50,9 +51,11 @@ renderUcStrip = function (m) {
     const extra = recent && recent.facts.length ? `<div class="mem-line recent" data-mem="timeline" title="${T`点击查看「${esc(recent.project)}」的全部记忆`}"><i data-icon="spark"></i>` +
       `<span class="uc-text"><b>${T('这个项目最近：')}</b>${recent.facts.map((f) => esc(f.text)).join(T('；'))}</span>` +
       (recent.pending ? `<span class="uc-due late">${T`${recent.pending} 条待确认`}</span>` : '') + '</div>' : '';
-    box.innerHTML = lines.join('') + extra;
-    if (!box.innerHTML) box.remove();
-    else if (!box.isConnected) ($('#uc-strip') || $('#r-banners')).after(box);
+    MOTION.shift($('#r-banners').parentElement, () => {
+      box.innerHTML = lines.join('') + extra;
+      if (!box.innerHTML) box.remove();
+      else if (!box.isConnected) ($('#uc-strip') || $('#r-banners')).after(box);
+    });
     renderIcons(box);
     $$('[data-mem]', box).forEach((b) => (b.onclick = () => ({
       follow: () => memFollowup(m), nofollow: () => memNoFollow(m.id),
@@ -64,7 +67,7 @@ renderUcStrip = function (m) {
   if (strip) $$('[data-mem="link"]', strip).forEach((b) => (b.onclick = () =>
     api('taskLink', { id: c.task, mid: m.id }).then(() => { toast(T`已关联到任务 #${c.task}`); if (typeof loadMailIndex === 'function') loadMailIndex(); renderUcStrip(m); }).catch(fail)));
   if (c && c.project && S.prefs.memoryFacts && memRecentOpen()) memRecent(c.project).then(draw);
-};
+}
 function memRecentOpen(open) {
   try { if (open !== undefined) localStorage.setItem('hy-mem-recent', open ? '1' : '0'); return localStorage.getItem('hy-mem-recent') === '1'; }
   catch (e) { return MEM.recentOpen = open === undefined ? !!MEM.recentOpen : open; }
@@ -527,11 +530,11 @@ async function meWhy(mid, c) {
 // 批量删除: tick entries (or 全选 a group), then 删除所选 once.
 function meBulk() {
   const bar = $('#me-bulk'), n = ME.picked.size;
-  bar.classList.toggle('hidden', !n);
-  if (!n) { bar.innerHTML = ''; return; }
+  if (!n) { MOTION.toggle(bar, false); return; }
   bar.innerHTML = `<span>${T`已选 ${n} 条`}</span><span class="spacer"></span><button class="btn ghost sm" id="me-bulk-none">${T('取消选择')}</button>` +
     `<button class="btn ghost sm" id="me-bulk-note" title="${T('名单类内容（某个客户的组织、各模块负责人）放进资料：处理相关邮件时才带给 AI')}">${T('移到资料…')}</button>` +
     `<button class="btn sm danger" id="me-bulk-del">${T('删除所选')}</button>`;
+  MOTION.toggle(bar, true);
   $('#me-bulk-note').onclick = () => meToNote([...ME.picked]);
   $('#me-bulk-none').onclick = () => { ME.picked.clear(); $$('[data-me-tick]').forEach((c) => { c.checked = false; }); meBulk(); };
   $('#me-bulk-del').onclick = async () => {

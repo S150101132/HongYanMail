@@ -42,13 +42,20 @@
   /* 动效 (U12): one motion language. Every transition and animation uses these; motion.js reads the same values.
      press 90 — a key or button going down; fast 150 — small things (hover, a chevron, an icon, a menu);
      base 220 — panels and dialogs coming and going, rows moving; slow 320 — the layout itself changing.
-     Leaving is quicker than arriving (about 2/3): what goes away should not hold the eye. */
+     Leaving is quicker than arriving (about 2/3): what goes away should not hold the eye.
+     Which change uses what: colour, border, shadow — fast + ease; arriving, moving, making room — base + ease-out;
+     leaving — out + ease-in; a knob or a tick — base + ease-spring; columns and views — a view transition (MOTION.layout);
+     waiting — the loop tokens. Following the pointer (dragging, resizing) has no transition at all.
+     Heights are not animated: MOTION.shift slides the neighbours (crates/hy-app/tests/motion.rs keeps all this so). */
   --t-press: 90ms;
   --t-fast: 150ms;
   --t-base: 220ms;
   --t-slow: 320ms;
   --t-out: 140ms;
   --t-liquid: 300ms;
+  --t-spin: .8s;     /* Loops: a turning spinner; */
+  --t-loop: 1.6s;    /* a calm pulse or shimmer; */
+  --t-hold: 2.2s;    /* a place pointed out, long enough to find. */
   --ease: cubic-bezier(.2, 0, 0, 1);         /* State changes in place: colour, border, shadow. */
   --ease-out: cubic-bezier(.22, 1, .36, 1);  /* Arriving and moving: fast start, long soft landing. */
   --ease-in: cubic-bezier(.4, 0, 1, 1);      /* Leaving: gathers speed, gone. */
@@ -215,7 +222,7 @@ i[data-icon] svg { width: 100%; height: 100%; }
   -webkit-mask: none; position: relative; }
 .logo::after, .boot-logo::after { content: ""; position: absolute; inset: 6px 5px 7px 5px; background: #fff;
   clip-path: polygon(0 30%, 42% 44%, 100% 0, 72% 100%, 50% 66%, 22% 84%, 30% 56%); }
-.boot-logo { width: 56px; height: 56px; border-radius: 16px; animation: pulse 1.2s ease-in-out infinite; }
+.boot-logo { width: 56px; height: 56px; border-radius: 16px; animation: pulse var(--t-loop) var(--ease) infinite; }
 .boot-logo::after { inset: 12px 10px 14px 10px; }
 @keyframes pulse { 50% { transform: scale(.92); opacity: .7; } }
 .logo.small { width: 24px; height: 24px; border-radius: 7px; }
@@ -251,7 +258,7 @@ i[data-icon] svg { width: 100%; height: 100%; }
 
 /* Column splitters: drag to resize, double-click to reset */
 .splitter { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 6; touch-action: none; }
-.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--t-fast); }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background-color var(--t-fast) var(--ease); }
 .splitter:hover::after, .splitter.drag::after { background: var(--accent); }
 body.resizing, body.resizing * { cursor: col-resize !important; }
 body.resizing iframe { pointer-events: none; }
@@ -265,14 +272,14 @@ body.resizing iframe { pointer-events: none; }
 .folder i[data-icon], .folder .count { flex: none; }
 .folder .count { font-size: var(--fs-xs); font-weight: 600; color: var(--accent); }
 .folder.drop { outline: 2px dashed var(--accent); }
-.folder.box .chev { width: 14px; height: 14px; margin-right: -4px; color: var(--muted); transition: transform var(--t-fast); }
+.folder.box .chev { width: 14px; height: 14px; margin-right: -4px; color: var(--muted); }
 .folder.box.open .chev { transform: rotate(90deg); }
 .folder.sub { padding-left: 34px; }
 .side-section { margin: 14px 10px 4px; font-size: var(--fs-xs); color: var(--muted); font-weight: 600; letter-spacing: .5px; }
 /* 标签 heading folds its list (collapsed by default, remembered in prefs.tagsOpen). */
 button.side-section { display: flex; align-items: center; gap: 4px; width: calc(100% - 20px); padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
 button.side-section:hover { color: var(--text-2); }
-button.side-section i { width: 12px; height: 12px; transition: transform var(--t-fast); }
+button.side-section i { width: 12px; height: 12px; }
 button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .side-foot { flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
 .account-btn { width: 100%; display: flex; align-items: center; gap: 9px; border: 0; background: transparent; padding: 6px 8px; border-radius: 10px; cursor: pointer; text-align: left; color: var(--text); }
@@ -282,7 +289,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .account-text b, .account-text small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .account-text b { font-size: var(--fs-sm); font-weight: 600; }
 .account-text small { color: var(--muted); font-size: var(--fs-xs); }
-.account-btn > i[data-icon] { width: 16px; height: 16px; color: var(--muted); opacity: .7; transition: opacity var(--t-fast), transform var(--t-base); }
+.account-btn > i[data-icon] { width: 16px; height: 16px; color: var(--muted); opacity: .7; }
 .account-btn:hover > i[data-icon] { opacity: 1; color: var(--accent); transform: rotate(45deg); }
 
 .avatar { width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; flex: none; font-size: var(--fs-md); }
@@ -309,6 +316,9 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .group-head { position: sticky; top: 0; z-index: 1; padding: 6px 16px; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line-2); }
 .row { display: grid; grid-template-columns: 34px 1fr; gap: 10px; padding: var(--row-pad) 14px var(--row-pad) 12px; border-bottom: 1px solid var(--line-2); cursor: pointer; position: relative; border-left: 3px solid transparent; }
 .row:hover { background: var(--hover); }
+/* A long list lays out and paints only the rows near the screen (the others keep their last known height). */
+.mail-list > :where(.row) { background: var(--panel); }  /* A row sliding over one on its way out covers it. */
+.mail-list > .row, .tk-row { content-visibility: auto; contain-intrinsic-block-size: auto 80px; }
 .row.sel { background: var(--sel); border-left-color: var(--accent); }
 .row .main { min-width: 0; }
 .row .line1 { display: flex; align-items: baseline; gap: 6px; }
@@ -327,7 +337,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .row.conv { grid-template-columns: 16px 34px 1fr; gap: 8px; padding-left: 10px; }
 .twisty { width: 16px; height: 22px; margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; border-radius: 4px; }
 .twisty:hover { color: var(--accent); background: var(--accent-soft); }
-.twisty i { width: 14px; height: 14px; transition: transform var(--t-fast); }
+.twisty i { width: 14px; height: 14px; }
 .twisty.open i { transform: rotate(90deg); }
 .twisty.none { visibility: hidden; }
 .row.conv.unread::before { left: 3px; }
@@ -347,7 +357,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .row .tcount { font-size: var(--fs-xs); font-weight: 600; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--line); color: var(--text-2); text-align: center; flex: none; }
 .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
 .list-foot { padding: 14px; text-align: center; color: var(--muted); font-size: var(--fs-sm); }
-.skeleton { height: 64px; margin: 8px 14px; border-radius: 8px; background: linear-gradient(90deg, var(--line-2), var(--hover), var(--line-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
+.skeleton { height: 64px; margin: 8px 14px; border-radius: 8px; background: linear-gradient(90deg, var(--line-2), var(--hover), var(--line-2)); background-size: 200% 100%; animation: shimmer var(--t-loop) var(--ease) infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 /* Reader */
@@ -484,7 +494,7 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .st-more > summary::after { content: "▼"; color: var(--accent); font-size: .7em; margin-left: 6px; }
 .st-more[open] > summary::after { content: "▲"; }
 .st-more > p { margin: 4px 0 0; padding-left: 10px; border-left: 2px solid var(--line); }
-.st-found { animation: st-found 2.2s var(--ease); border-radius: 8px; }
+.st-found { animation: st-found var(--t-hold) var(--ease); border-radius: 8px; }
 @keyframes st-found { 0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); } }
 .tb-color { display: inline-flex; align-items: center; gap: 10px; }
 .tb-color input[type=color] { width: 40px; height: 28px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }.st-page .check { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
@@ -530,7 +540,6 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 .tbl-grid span { width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
 .tbl-grid span.on { background: var(--accent-soft); border-color: var(--accent); }
 .tbl-size { margin-top: 6px; text-align: center; }
-@keyframes rise { from { transform: translateY(8px); opacity: 0; } }
 .find-bar { position: fixed; top: 60px; right: 24px; z-index: 30; display: flex; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
 .find-bar input { height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 0 8px; background: var(--panel); outline: none; width: 220px; }
 
@@ -644,7 +653,7 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 .ct-node.on > i { color: var(--accent); }
 .ct-node .ct-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ct-node .count { font-size: var(--fs-xs); color: var(--muted); }
-.ct-twist { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); transition: transform var(--t-fast); }
+.ct-twist { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 4px; color: var(--muted); }
 .ct-twist i { width: 13px; height: 13px; }
 .ct-twist.open { transform: rotate(90deg); }
 .ct-twist.none { visibility: hidden; }
@@ -706,8 +715,8 @@ body.tb-resizing-row, body.tb-resizing-row * { cursor: row-resize !important; us
 .iv-badge { font-size: var(--fs-xs); font-weight: 500; padding: 1px 7px; border-radius: 9px; background: var(--line-2); color: var(--text-2); }
 .switch { position: relative; width: 34px; height: 20px; flex: none; display: inline-block; }
 .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-.switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--line); transition: background var(--t-fast); cursor: pointer; }
-.switch span::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--t-fast); }
+.switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--line); cursor: pointer; }
+.switch span::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(14px); }
 .switch-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
@@ -906,7 +915,7 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ai-conclusion { font-weight: 600; }
 .ai-error { color: var(--danger); margin-bottom: 8px !important; }
 .ai-wait { display: flex; gap: 6px; padding: 6px 0; }
-.ai-wait span { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: .3; animation: ai-dot 1.2s infinite; }
+.ai-wait span { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: .3; animation: ai-dot var(--t-loop) var(--ease) infinite; }
 .ai-wait span:nth-child(2) { animation-delay: .2s; }
 .ai-wait span:nth-child(3) { animation-delay: .4s; }
 @keyframes ai-dot { 40% { opacity: 1; } }
@@ -1178,7 +1187,7 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tk-ask-go:hover { background: var(--accent-2); }
 .tk-ask-go:disabled { opacity: .5; cursor: default; }
 .tk-ask-go i[data-icon] { width: 16px; height: 16px; }
-.tk-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: tk-spin .8s linear infinite; }
+.tk-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: tk-spin var(--t-spin) linear infinite; }
 @keyframes tk-spin { to { transform: rotate(360deg); } }
 .tk-plan { width: 680px; max-width: 100%; }
 #prompt .modal-card:has(.tk-plan) { width: 760px; }
@@ -1392,12 +1401,12 @@ html.feat-hide-mail-scheduled .send-split #cmp-send { border-top-right-radius: 8
 /* 动效 (U12) — coming and going. Overlays are shown and hidden with .hidden (display: none); display is
    transitioned as a discrete property, so they fade and settle in, and fade out before display flips back.
    Clicks never land on something that is on its way out. */
-.modal, .menu, .suggest, .person-pop, .search-panel, .find-bar, .tbl-picker, .chat-here {
+.modal, .menu, .suggest, .person-pop, .search-panel, .find-bar, .tbl-picker, .chat-here, .drop-hint {
   transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out),
     display var(--t-base) allow-discrete, overlay var(--t-base) allow-discrete; }
-.modal.hidden, .menu.hidden, .suggest.hidden, .person-pop.hidden, .search-panel.hidden, .find-bar.hidden, .tbl-picker.hidden, .chat-here.hidden {
+.modal.hidden, .menu.hidden, .suggest.hidden, .person-pop.hidden, .search-panel.hidden, .find-bar.hidden, .tbl-picker.hidden, .chat-here.hidden, .drop-hint.hidden {
   opacity: 0; pointer-events: none; transition-duration: var(--t-out); transition-timing-function: var(--ease-in); }
-@starting-style { .modal, .menu, .suggest, .person-pop, .search-panel, .find-bar, .tbl-picker, .chat-here { opacity: 0; } }
+@starting-style { .modal, .menu, .suggest, .person-pop, .search-panel, .find-bar, .tbl-picker, .chat-here, .drop-hint { opacity: 0; } }
 /* Dialogs: the dimmed backdrop fades, the card settles from a touch smaller and lower. */
 .modal-card, .cp-card { transition: transform var(--t-base) var(--ease-out); }
 .modal.hidden .modal-card, .modal.hidden .cp-card { transform: translateY(var(--lift)) scale(var(--pop)); transition-duration: var(--t-out); transition-timing-function: var(--ease-in); }
@@ -1413,28 +1422,19 @@ html.feat-hide-mail-scheduled .send-split #cmp-send { border-top-right-radius: 8
 .toast { animation: rise var(--t-base) var(--ease-out); transition: opacity var(--t-out) var(--ease-in), transform var(--t-out) var(--ease-in); }
 .toast.leaving { opacity: 0; transform: translateY(var(--lift)) scale(.98); }
 @keyframes rise { from { transform: translateY(calc(var(--lift) + 4px)) scale(.98); opacity: 0; } }
-/* Strips that push the list down (offline, task banner, search conditions) open and close their height instead of jumping. */
-.sync-bar, .tk-banner, .search-chips, #r-banners > .banner, .ds-note {
-  interpolate-size: allow-keywords; overflow: clip;
-  transition: height var(--t-base) var(--ease-out), opacity var(--t-base) var(--ease-out), padding var(--t-base) var(--ease-out), display var(--t-base) allow-discrete; }
-.sync-bar.hidden, .tk-banner.hidden, .search-chips.hidden { height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; transition-duration: var(--t-out); }
-@starting-style { .sync-bar, .tk-banner, .search-chips, #r-banners > .banner { height: 0; opacity: 0; } }
 /* Content swapped in place (a message opened, a page of results) fades up; motion.js plays it. */
-@keyframes swap-in { from { opacity: 0; transform: translateY(calc(var(--lift) * .5)); } }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes tick { 0% { transform: scale(.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
 /* Icons and chevrons that turn (folders, conversations, sections) share one turn. */
 .folder.box .chev, button.side-section i, .twisty i, .ct-twist, .account-btn > i[data-icon] { transition: transform var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 /* A star or a toggle that turns on pops once; turning off is quiet. */
-.tb.on[data-act="flag"] i, .row .marks .star, .weekly-copy.copied i, .chat-note-saved i { animation: tick var(--t-base) var(--ease-spring); }
+.tb.on[data-act="flag"] i, .weekly-copy.copied i, .chat-note-saved i { animation: tick var(--t-base) var(--ease-spring); }
 .switch span, .switch span::after { transition: background-color var(--t-fast) var(--ease), transform var(--t-base) var(--ease-spring); }
 /* Numbers that change stay in their columns. */
 .count, .tcount, #multi-count, #multi-count-big, .hold-text, #tk-sub, #list-sub { font-variant-numeric: tabular-nums; }
 /* Loading: a calm shimmer; spinners keep turning (they say "working"), decorative pulses do not loop forever. */
-.skeleton { animation-duration: 1.6s; animation-timing-function: var(--ease); }
-.boot-logo { animation: pulse 1.6s var(--ease) infinite; }
 /* Busy: a refresh icon turns while mail is fetched (app.js spinDone stops it at the end of a turn). */
-.icon-btn.busy i { animation: tk-spin .8s linear infinite; }
+.icon-btn.busy i { animation: tk-spin var(--t-spin) linear infinite; }
 /* Unread dot: comes and goes in place when a row is read or marked unread. */
 .row::before { content: ""; position: absolute; left: 5px; top: 50%; width: 7px; height: 7px; margin-top: -3px; border-radius: 50%; background: var(--accent);
   opacity: 0; transform: scale(.3); transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out); }
@@ -1469,10 +1469,10 @@ html.feat-hide-mail-scheduled .send-split #cmp-send { border-top-right-radius: 8
 .st-saved { margin-left: 10px; color: var(--ok); opacity: 0; transition: opacity var(--t-base) var(--ease); }
 .st-saved.on { opacity: 1; }
 /* Lists animated by motion.js position their fading rows inside themselves. */
-.mail-list { position: relative; }
+.mail-list, #tk-list, #ct-tree { position: relative; isolation: isolate; }
 /* Panes that take turns in one place (reader: empty / one mail / many; settings pages; whole views) fade in when they come. */
 #reader-empty:not(.hidden), #reader-multi:not(.hidden), #reader-task:not(.hidden), .st-pane:not(.hidden),
-.app.contacts-mode .contacts-view, .app.tasks-mode .tasks-view {  animation: fade-in var(--t-fast) var(--ease-out); }
+.app.contacts-mode .contacts-view, .app.tasks-mode .tasks-view, .app:not(.contacts-mode):not(.tasks-mode) > .list-pane { animation: fade-in var(--t-fast) var(--ease-out); }
 /* Folding sections (<details>) open and close their height. */
 details { interpolate-size: allow-keywords; }
 details::details-content { height: 0; overflow: clip; transition: height var(--t-base) var(--ease-out), content-visibility var(--t-base) allow-discrete; }
@@ -1490,6 +1490,8 @@ details > summary { transition: color var(--t-fast) var(--ease); }
 ::view-transition-old(*) { animation: var(--t-out) var(--ease-in) both vt-out; }
 ::view-transition-new(*) { animation: var(--t-base) var(--ease-out) both vt-in; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+/* A new look for the whole window (theme, surface): the old one fades off the new one. */
+:root.vt-all::view-transition-old(root) { animation: var(--t-base) var(--ease) both vt-out; }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in { from { opacity: 0; } }
 :focus { outline: none; }
@@ -1586,7 +1588,7 @@ details > summary { transition: color var(--t-fast) var(--ease); }
   :root[data-surface="glass"] .menu:not(.hidden) > :is(button, .menu-chips, hr) { animation: none !important; }
   .seg-lens { transition-property: opacity; }
   /* Heights snap: only opacity eases. */
-  .sync-bar, .tk-banner, .search-chips, #r-banners > .banner, .ds-note, details::details-content { transition-property: opacity, display, content-visibility !important; }
+  details::details-content { transition-property: opacity, display, content-visibility !important; }
 }
 
 /* 设置 → 关于我 (Me1) */

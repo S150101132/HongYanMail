@@ -65,12 +65,21 @@ try {
   // 快速连着切换：迟到的计时器不能碰已经移走的正文。
   for (const i of [1, 2, 3, 4, 5, 6]) await step(`mail-${i}`, click(`#mail-list .row[data-id="demo${i}"]`), 300);
   await sleep(3000);
+  // 行上的样子手动改过以后（打开就标为已读），再变回去也要看得见。
+  await check('标回未读，列表里没有变', `(() => { const row = () => $('#mail-list .row[data-id="demo6"]'), r = rowOf('demo6'), was = r.flags.read;
+    r.flags.read = false; renderList(); row().classList.remove('unread'); renderList(); const ok = row().classList.contains('unread'); r.flags.read = was; renderList(); return ok; })()`);
   for (const id of ['nav-scheduled', 'nav-tasks', 'nav-contacts']) await step(id, click(`#${id}`));
   await step('settings', click('#btn-account'));
   for (const tab of ['compose', 'security', 'account', 'ai', 'me', 'archive', 'tasks', 'general']) await step(`settings-${tab}`, click(`#settings [data-tab="${tab}"]`));
   await main.js(`document.querySelector('#settings [data-close]').click(); document.querySelector('#folder-list .folder').click()`); await sleep(1200);
   const drafts = (id) => `api('restoreDraft', { local_id: ${JSON.stringify(id)} }).then((d) => d.html, () => '')`;
   const clear = (sel) => `(()=>{const r=document.querySelector('${sel}').getBoundingClientRect(); return r.width > 200 && [0.1,0.5,0.9].every((x)=>{const e=document.elementFromPoint(r.left+r.width*x, r.top+r.height/2); return e && !!e.closest('${sel}')})})()`;
+  // 系统设了“减少动态效果”：照样能用（选中条曾经反复触发自己，页面卡死）。
+  const motion = (value) => cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+  await motion('reduce'); await sleep(300);
+  const alive = await Promise.race([main.js(`(async () => { $('#filter-seg button:nth-child(2)').click(); await new Promise((r) => setTimeout(r, 200)); $('#filter-seg button').click(); await new Promise((r) => setTimeout(r, 200)); return MOTION.reduced() && $$('#mail-list .row').length > 0; })()`), sleep(5000).then(() => '页面没有回应')]);
+  if (alive !== true) { errors.push(`减少动态效果：${alive}`); throw new Error('减少动态效果时页面卡住'); }
+  await motion('no-preference');
   // 1080p 屏幕放大到 150% 时只有这么宽：问鸿雁时列表和正文都要看得见。
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 640, deviceScaleFactor: 1, mobile: false });
   await step('mail', click('#mail-list .row[data-id="demo1"]'), 1200);
@@ -81,6 +90,9 @@ try {
   // 每封信一个窗口；主窗口照常能用。
   await main.js(`$('#reader-body [data-act="reply"]').click()`);
   const a = await letter('回复');
+  // 刚删掉的收件人还在淡出，也不能再算收件人。
+  await a.check('删掉的收件人还算在内', `(() => { const box = $('.chips[data-field="to"]'); addChip(box, $('input', box), { name: '', email: 'gone@example.com' }); const had = chipsValue('to').length;
+    $$('.chip', box).at(-1).querySelector('button').click(); return had >= 1 && !!box.querySelector('.mo-ghost') && !chipsValue('to').some((v) => v.includes('gone@')) && !allRecipients().includes('gone@example.com'); })()`);
   await a.check('回复没有写在自己的窗口里', `!$('#composer').classList.contains('hidden') && getComputedStyle($('#app')).display === 'none' && chipsValue('to').length === 1 && !!$('#cmp-subject').value`);
   await a.js(`type('第一封')`); await a.shot('letter-reply');
   await step('beside-other', click('#mail-list .row[data-id="demo3"]'), 1200);

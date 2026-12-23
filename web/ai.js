@@ -8,13 +8,14 @@ S.ai = new Map();  // mid -> summary shown in this window (or {loading}/{error})
 // Hooked here, not in app.js: a pop-out can render its message before this file loads.
 const _aiRenderMessage = renderMessage;
 renderMessage = function (m) { _aiRenderMessage(m); renderAiPanel(m); };
+function renderAiPanel(m) { MOTION.shift($('#r-banners').parentElement, () => drawAiPanel(m)); }
 
 function aiPanel() {
   let box = $('#ai-panel');
   if (!box) { box = document.createElement('div'); box.className = 'ai-panel'; box.id = 'ai-panel'; $('#r-banners').after(box); }
   return box;
 }
-function renderAiPanel(m) {
+function drawAiPanel(m) {
   const state = m && S.ai.get(m.id);
   const old = $('#ai-panel');
   if (!state) { if (old) old.remove(); return; }
@@ -689,12 +690,13 @@ function renderAsk(opts = {}) {
       `<div class="chat-try">${tries.map((q) => `<button type="button" data-try="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>`;
     return;
   }
-  out.innerHTML = turns.map((t, i) => t.event ? `<div class="chat-event">${esc(t.event)}</div>${t.result.plans.map((p, j) => planCard(p, i, j)).join('')}` :
+  const waiting = $('.ai-wait', out);
+  const added = MOTION.patch(out, turns.map((t, i) => t.event ? `<div class="chat-event">${esc(t.event)}</div>${t.result.plans.map((p, j) => planCard(p, i, j)).join('')}` :
     `<div class="chat-q">${esc(t.question)}${t.here ? `<span class="chat-here-tag">${T`附带：${esc(t.here.subject)}`}</span>` : ''}</div>` +
     turnCard(t, i, i === turns.length - 1) +
     (t.result && t.result.restarted ? `<div class="chat-sep">${T('之前的对话已失效（例如重新登录过），这次作为新对话回答。')}</div>` : '') +
-    (t.result && t.result.turn === CHAT_TURNS + 1 ? `<div class="chat-sep">${T('更早的问答不再带给 AI。换个话题可以点「新对话」。')}</div>` : '')).join('');
-  renderIcons(out);
+    (t.result && t.result.turn === CHAT_TURNS + 1 ? `<div class="chat-sep">${T('更早的问答不再带给 AI。换个话题可以点「新对话」。')}</div>` : '')).join(''));
+  if (waiting && !$('.ai-wait', out)) MOTION.swap($$('.ask-card', out).pop()); else MOTION.enter(added);
   out.scrollTop = stick ? out.scrollHeight : prevTop;
 }
 function patchPlan(turnIdx, planIdx, focusSel) {
@@ -1104,7 +1106,7 @@ on('askProgress', (p) => {
   const stick = askAtBottom(out);
   let ol = $('.ask-steps', body);
   if (!ol) { ol = document.createElement('ol'); ol.className = 'ask-steps'; body.appendChild(ol); }
-  const li = document.createElement('li'); li.textContent = p.step; ol.appendChild(li);
+  const li = document.createElement('li'); li.textContent = p.step; ol.appendChild(li); MOTION.enter(li);
   if (stick) out.scrollTop = out.scrollHeight;
 });
 function fitAsk() {

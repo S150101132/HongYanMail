@@ -40,13 +40,14 @@ const SF = {
     if (local) this.local = local;
     const box = $('#search-chips');
     const keys = Object.keys(this.f);
-    box.classList.toggle('hidden', !S.search || !keys.length);
     $('#btn-search-filters').classList.toggle('on', keys.length > 0);
-    if (!S.search || !keys.length) { box.innerHTML = ''; return; }
-    box.innerHTML = keys.map((k) => {
+    if (!S.search || !keys.length) { MOTION.toggle(box, false); return; }
+    const html = keys.map((k) => {
       const localOnly = this.local.includes(k);
       return `<span class="fchip${localOnly ? ' local' : ''}" data-key="${k}" title="${localOnly ? T('服务器不支持这个条件，只筛选了已取回的邮件') : T('由服务器筛选')}">${esc(chipText(k, this.f[k]))}${localOnly ? `<em>${T('本机')}</em>` : ''}<button title="${T('去掉这个条件')}">×</button></span>`;
     }).join('') + `<button class="link-btn" id="chips-edit">${T('修改条件')}</button><button class="link-btn" id="chips-clear">${T('清除')}</button>`;
+    if (box.classList.contains('hidden')) { box.innerHTML = html; MOTION.toggle(box, true); }
+    else MOTION.shift(box, () => MOTION.patch(box, html), { enter: 'pop' });
   },
 };
 const SF_LABELS = { from: T('发件人'), to: T('收件人'), with: T('往来'), scope: T('仅主题'), since: T('开始日期'), until: T('结束日期'), folder: T('文件夹'), attachment: T('有附件'), unread: T('未读'), flagged: T('星标') };
@@ -156,14 +157,12 @@ function renderTree() {
   const mine = (id, mode, icon, name, n) => `<div class="ct-node${CT.mode === mode ? ' on' : ''}" data-id="${id}" style="padding-left:8px"><span class="ct-twist none"></span><i data-icon="${icon}"></i><span class="ct-name">${name}</span><span class="count">${n}</span></div>`;
   const personal = (CT.personal.length ? mine('@personal', 'personal', 'user', T('个人通讯录'), CT.personal.length) : '')
     + mine('@groups', 'groups', 'contacts', T('收件人组'), S.groups.length) + '<div class="ct-sep"></div>';
-  treeEl.innerHTML = personal + (CT.tree.length ? draw(CT.tree, 0) : `<div class="list-foot">${T('服务器没有返回组织架构')}</div>`);
-  treeEl.scrollTop = top;
-  renderIcons(treeEl);
+  MOTION.list(treeEl, () => { MOTION.patch(treeEl, personal + (CT.tree.length ? draw(CT.tree, 0) : `<div class="list-foot">${T('服务器没有返回组织架构')}</div>`)); treeEl.scrollTop = top; });
 }
 
 function showContactsHint() {
   updateContactsSearch();
-  $('#ct-title').textContent = T('通讯录'); $('#ct-sub').textContent = '';
+  MOTION.text($('#ct-title'), T('通讯录')); MOTION.text($('#ct-sub'), '');
   $('#ct-list').innerHTML = `<div class="list-foot">${T('选择左侧部门查看成员，或在上方输入姓名或邮箱搜索全公司。')}</div>`;
   renderCard(null);
 }
@@ -174,7 +173,7 @@ async function openDepartment(dn, name, refresh = false) {
   CT.mode = 'dept'; CT.dn = dn; CT.title = name; CT.person = null; CT.page = null;
   updateContactsSearch();
   renderTree();
-  $('#ct-title').textContent = name || T('部门'); $('#ct-sub').textContent = T('正在读取…');
+  MOTION.text($('#ct-title'), name || T('部门')); MOTION.text($('#ct-sub'), T('正在读取…'));
   if (!refresh) $('#ct-list').innerHTML = '<div class="skeleton"></div>'.repeat(5);
   try {
     let page = await api('members', { dn, refresh });
@@ -187,7 +186,7 @@ async function openDepartment(dn, name, refresh = false) {
   } catch (err) {
     if (token !== CT.token) return;
     if (!CT.rows.length || refresh) loadFailed($('#ct-list'), err.message, () => openDepartment(dn, name, true));
-    $('#ct-sub').textContent = '';
+    MOTION.text($('#ct-sub'), '');
   }
 }
 function showMembers(page) {
@@ -196,7 +195,7 @@ function showMembers(page) {
 }
 function showPersonal() {
   CT.token++; CT.searching = false; CT.mode = 'personal'; CT.dn = null; CT.title = T('个人通讯录'); CT.rows = CT.personal; CT.total = CT.personal.length; CT.person = null;
-  updateContactsSearch(); renderTree(); $('#ct-title').textContent = T('个人通讯录'); drawMembers();
+  updateContactsSearch(); renderTree(); MOTION.text($('#ct-title'), T('个人通讯录')); drawMembers();
 }
 function showPersonalRows(pab) {
   CT.personal = pab.rows || [];
@@ -330,14 +329,14 @@ async function searchCompany(q) {
   if (CT.mode !== 'search') CT.prevMode = CT.mode;
   const token = ++CT.token;
   CT.searching = true;
-  $('#ct-title').textContent = T('全公司搜索'); $('#ct-sub').textContent = T('正在搜索…');
+  MOTION.text($('#ct-title'), T('全公司搜索')); MOTION.text($('#ct-sub'), T('正在搜索…'));
   try {
     const rows = await api('findPeople', { query: q });
     if (token !== CT.token) return;
     CT.mode = 'search'; CT.rows = rows; CT.total = rows.length; CT.person = null; renderTree();
     drawMembers();  // Every server match is shown (the directory also matches pinyin).
-    $('#ct-sub').textContent = T`${rows.length} 人` + (rows.length >= 20 ? T(' · 最多显示 20 人') : '');
-  } catch (err) { if (token === CT.token) { $('#ct-title').textContent = CT.mode === 'search' ? T('全公司搜索') : CT.title || T('通讯录'); $('#ct-sub').textContent = ''; fail(err); } }
+    MOTION.text($('#ct-sub'), T`${rows.length} 人` + (rows.length >= 20 ? T(' · 最多显示 20 人') : ''));
+  } catch (err) { if (token === CT.token) { MOTION.text($('#ct-title'), CT.mode === 'search' ? T('全公司搜索') : CT.title || T('通讯录')); MOTION.text($('#ct-sub'), ''); fail(err); } }
   finally { if (token === CT.token) CT.searching = false; }
 }
 
@@ -483,7 +482,7 @@ function mailsWith(p) {
   // 往来邮件: every message between this person and me (webmail's 'dealings').
   SF.set({ with: p.email }); $('#search').value = '';  // The chip names the person.
   runSearch('');
-  $('#list-title').textContent = T('往来邮件');
+  MOTION.text($('#list-title'), T('往来邮件'));
 }
 // Ctrl+F in the contacts view searches people, not mail.
 document.addEventListener('keydown', (e) => {

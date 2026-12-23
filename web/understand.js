@@ -75,7 +75,7 @@ async function showUnderstand(kind, quiet) {
     S.local = 'u-' + kind; S.search = null; S.filter = 'all'; S.listToken++; S.multi.clear(); renderSelection();
     S.rows = []; S.more = false; S.total = null; $('#search').value = '';
     const f = folderById(S.folderId);
-    $('#list-title').textContent = f ? folderTitle(f) : T('在等别人');
+    MOTION.text($('#list-title'), f ? folderTitle(f) : T('在等别人'));
     $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(4);
   }
   const token = S.listToken;
@@ -87,7 +87,7 @@ async function showUnderstand(kind, quiet) {
     else view.rows.forEach((r) => UC.cards.set(r.id, r.card));
     S.rows = view.rows; S.total = view.total;
     renderList();
-    $('#list-sub').textContent = view.total ? T`${view.total} 封` : '';
+    MOTION.text($('#list-sub'), view.total ? T`${view.total} 封` : '');
     $('#list-sub').title = kind === 'wait' ? T('最近 30 天你发出的、提了问的邮件；对方回复后自动消失') : T('最近 30 天，由 AI 判断；判断不对时可以在右键菜单中纠正');
   } catch (err) { if (token === S.listToken) loadFailed($('#mail-list'), err.message, () => showUnderstand(kind)); }
 }
@@ -109,7 +109,8 @@ function ucRefreshStatus() { return api('understandStatus').then((st) => { UC.st
 // ---------------------------------------------------------------- the reader's strip
 const _ucRenderMessage = renderMessage;
 renderMessage = function (m) { _ucRenderMessage(m); renderUcStrip(m); };
-function renderUcStrip(m) {
+function renderUcStrip(m) { MOTION.shift($('#r-banners').parentElement, () => drawUcStrip(m)); }
+function drawUcStrip(m) {
   const old = $('#uc-strip'); if (old) old.remove();
   if (!ucOn() || !m || m.imported) return;
   const c = UC.cards.get(m.id);

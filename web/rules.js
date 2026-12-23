@@ -64,9 +64,9 @@ const IV = {
         : c.method === 'REQUEST' && m.invitation.canAnswer ? `<span class="muted small">${answered ? `${T('你已答复：')}<b>${this.ANSWER[answered]}</b> ${T('· 可以更改')}` : mine && mine.partstat !== 'NEEDS-ACTION' ? T`邀请中的状态：${(this.STATE[mine.partstat] || [''])[0]}` : T('答复会发送给组织者')}</span>
           <span class="spacer"></span>${Object.entries(this.ANSWER).map(([k, t]) => `<button class="btn ${k === 'accept' ? 'primary' : 'ghost'} sm${answered === k ? ' on' : ''}" data-answer="${k}">${t}</button>`).join('')}`
         : c.method === 'REQUEST' ? `<span class="muted small">${T('共享邮箱的邀请请在网页版中答复')}</span>` : ''}</div>`;
-    $('#r-banners').after(card);
+    MOTION.shift($('#r-banners').parentElement, () => $('#r-banners').after(card));
     renderIcons(card);
-    const people = $('#iv-people', card); if (people) people.onclick = () => $('.iv-people', card).classList.toggle('hidden');
+    const people = $('#iv-people', card); if (people) people.onclick = () => { const el = $('.iv-people', card); MOTION.toggle(el, el.classList.contains('hidden')); };
     $('#iv-ics', card).onclick = () => api('saveAttachment', { mid: m.id, part: 'invite.ics' }).then((ok) => ok && toast(T('已保存 .ics 文件'))).catch(fail);
     $$('[data-answer]', card).forEach((b) => (b.onclick = () => this.answer(m, b.dataset.answer)));
   },

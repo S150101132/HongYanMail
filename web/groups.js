@@ -164,12 +164,12 @@ function renderGroups() {
 function showGroups() {
   CT.token++; CT.searching = false; CT.mode = 'groups'; CT.dn = null; CT.person = null; CT.group = null;
   if (typeof updateContactsSearch === 'function') updateContactsSearch();
-  renderTree(); $('#ct-title').textContent = T('收件人组'); drawGroups(); renderCard(null);
+  renderTree(); MOTION.text($('#ct-title'), T('收件人组')); drawGroups(); renderCard(null);
 }
 function drawGroups() {
   const q = $('#ct-search').value.trim().toLowerCase();
   const rows = S.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.members.some((m) => `${m.name || ''} ${m.email}`.toLowerCase().includes(q)));
-  $('#ct-sub').textContent = q ? T`${rows.length} / ${S.groups.length} 个组` : T`${S.groups.length} 个组 · 只保存在这台电脑，已加密`;
+  MOTION.text($('#ct-sub'), q ? T`${rows.length} / ${S.groups.length} 个组` : T`${S.groups.length} 个组 · 只保存在这台电脑，已加密`);
   const list = $('#ct-list');
   list.innerHTML = rows.map((g) => {
     const names = g.members.slice(0, 4).map((m) => m.name || m.email).join(T('、')) + (g.members.length > 4 ? T(' 等') : '');

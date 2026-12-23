@@ -219,7 +219,7 @@ const MG = {
       $('#mg-add-folder').onclick = () => this.createFolder(null);
     }
     const f = this.current(), box = f && f.mailbox ? boxById(f.mailbox) : null;
-    $('#btn-allread').classList.toggle('hidden', !f || !f.unread || (box && !box.rw) || f.role === 'sent' || f.role === 'drafts');
+    MOTION.toggle($('#btn-allread'), !(!f || !f.unread || (box && !box.rw) || f.role === 'sent' || f.role === 'drafts'), { enter: 'pop' });
     $('#btn-empty').classList.toggle('hidden', !f || !!box || !(f.role === 'trash' || f.role === 'spam') || !f.total);
     if (f && !$('#btn-empty').classList.contains('hidden')) $('#btn-empty').title = T`清空「${f.name}」（永久删除 ${f.total} 封）`;
   },

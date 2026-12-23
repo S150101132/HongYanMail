@@ -56,15 +56,15 @@ async function showArchive() {
   const token = S.listToken;
   S.rows = []; S.more = false; S.total = null; $('#search').value = '';
   renderFolders();
-  $('#list-title').textContent = T('本地存档');
-  $('#list-sub').textContent = S.archive.scanning ? T('正在扫描…') : T('只读 · 只在这台电脑上');
+  MOTION.text($('#list-title'), T('本地存档'));
+  MOTION.text($('#list-sub'), S.archive.scanning ? T('正在扫描…') : T('只读 · 只在这台电脑上'));
   $('#mail-list').innerHTML = '<div class="skeleton"></div>'.repeat(4);
   try {
     const view = await api('archiveView');
     if (token !== S.listToken) return;
     S.rows = view.rows; S.total = view.total;
     renderList();
-    $('#list-sub').textContent = view.total ? T`${view.total} 封 · 只读，只在这台电脑上` : '';
+    MOTION.text($('#list-sub'), view.total ? T`${view.total} 封 · 只读，只在这台电脑上` : '');
     if (!view.total) {
       $('#mail-list').innerHTML = S.archive.scanning
         ? `<div class="list-foot">${T('正在扫描本地存档，完成后显示在这里')}</div>`

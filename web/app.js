@@ -1,8 +1,11 @@
 'use strict';
 /* 鸿雁 — web interface. Talks to Python only through the Qt bridge. */
 
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+// Neither ever finds a ghost (motion.js: the picture of something just removed, still fading): a removed recipient must not be sent to.
+const GHOSTS = document.getElementsByClassName('mo-ghost');
+const notGhost = (el) => !el.closest('.mo-ghost');
+const $$ = (sel, root = document) => { const all = Array.from(root.querySelectorAll(sel)); return GHOSTS.length ? all.filter(notGhost) : all; };
+const $ = (sel, root = document) => { const el = root.querySelector(sel); return el && GHOSTS.length && !notGhost(el) ? $$(sel, root)[0] || null : el; };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -146,7 +149,7 @@ function toast(text, opts = {}) {
     const b = document.createElement('button'); b.textContent = opts.action.label;
     b.onclick = () => { if (settled) return; gone(true); curOpts.action.run(); }; el.appendChild(b);
   }
-  box.appendChild(el);
+  MOTION.shift(box, () => box.appendChild(el), { enter: null });  // The others make room; its own entrance is in style.css.
   // Anything that can be undone stays as long everywhere (8 s); the pointer resting on a toast keeps it.
   let timer = setTimeout(gone, life);
   el._dismiss = () => gone(false);
@@ -304,12 +307,12 @@ function markFieldInvalid(root, field) {
   }
 }
 function showFormError(root, errorEl, message, field) {
-  if (errorEl) { errorEl.textContent = message || ''; MOTION.swap(errorEl, { lift: 0, from: .2 }); }
+  if (errorEl) MOTION.shift(errorEl.parentElement, () => MOTION.text(errorEl, message || ''));
   if (field) markFieldInvalid(root, field);
 }
 function clearFormError(root, errorEl) {
   clearFieldInvalid(root);
-  if (errorEl) errorEl.textContent = '';
+  if (errorEl && errorEl.textContent) MOTION.shift(errorEl.parentElement, () => { errorEl.textContent = ''; });
 }
 function bindClearInvalid(root, errorEl) {
   if (!root || root._clearInvalidWired) return;
@@ -317,7 +320,7 @@ function bindClearInvalid(root, errorEl) {
   const clearOne = (e) => {
     const inv = e.target && e.target.closest ? e.target.closest('.is-invalid') : null;
     if (inv) { inv.classList.remove('is-invalid'); inv.removeAttribute('aria-invalid'); }
-    if (errorEl && !$('.is-invalid', root)) errorEl.textContent = '';
+    if (errorEl && errorEl.textContent && !$('.is-invalid', root)) MOTION.shift(errorEl.parentElement, () => { errorEl.textContent = ''; });
   };
   root.addEventListener('input', clearOne);
   root.addEventListener('change', clearOne);
@@ -330,7 +333,8 @@ function promptDialog({ title, text = '', body = '', okText = T('确定'), close
     const d = $('#prompt'), ok = $('#prompt-ok'), error = $('#prompt-error'), host = $('#prompt-body');
     const foot = $('.modal-foot', d), closeFoot = $('[data-close]', foot);
     const clearExtra = () => $$('.prompt-extra', foot).forEach((n) => n.remove());
-    if (!d.classList.contains('hidden')) {
+    const stacked = !d.classList.contains('hidden');
+    if (stacked) {
       const frag = document.createDocumentFragment();
       frag.append(...host.childNodes);
       const extraFrag = document.createDocumentFragment();
@@ -353,6 +357,7 @@ function promptDialog({ title, text = '', body = '', okText = T('确定'), close
     $('#prompt-text').textContent = text;
     $('#prompt-text').classList.toggle('hidden', !text);
     host.innerHTML = body;
+    if (stacked) [$('#prompt-title'), $('#prompt-text'), host].forEach((el) => MOTION.swap(el));
     clearFieldInvalid(host);
     bindClearInvalid(host, error);
     ok.textContent = okText;
@@ -370,6 +375,7 @@ function promptDialog({ title, text = '', body = '', okText = T('确定'), close
         $('#prompt-text').textContent = f.text;
         $('#prompt-text').classList.toggle('hidden', f.textHidden);
         host.replaceChildren(f.frag);
+        [$('#prompt-title'), $('#prompt-text'), host].forEach((el) => MOTION.swap(el, { lift: -4 }));
         foot.insertBefore(f.extraFrag, ok);
         error.textContent = f.error;
         ok.textContent = f.okText;
@@ -669,19 +675,20 @@ for (const [key, sp] of Object.entries(SPLITS)) {
     const pane = handle.parentElement, others = sp.others.map((s) => $(s).getBoundingClientRect().width).reduce((a, b) => a + b, 0);
     const startX = e.clientX, startW = pane.getBoundingClientRect().width;
     handle.setPointerCapture(e.pointerId); handle.classList.add('drag'); document.body.classList.add('resizing');
+    let frame = 0;
     const move = (ev) => {
       const room = innerWidth - others - sp.rest;
       S.prefs[key] = Math.round(Math.max(sp.min, Math.min(sp.max, room, startW + ev.clientX - startX)));
-      applyWidths();
+      frame = frame || requestAnimationFrame(() => { frame = 0; applyWidths(); });  // Once a frame, however often the pointer reports.
     };
     const up = () => {
       handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
       handle.classList.remove('drag'); document.body.classList.remove('resizing');
-      saveWidths();
+      cancelAnimationFrame(frame); applyWidths(); saveWidths();
     };
     handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', up); handle.addEventListener('pointercancel', up);
   });
-  handle.addEventListener('dblclick', () => { S.prefs[key] = sp.def; applyWidths(); saveWidths(); });
+  handle.addEventListener('dblclick', () => { S.prefs[key] = sp.def; MOTION.layout(applyWidths); saveWidths(); });
 }
 
 const ROLE_ICON = { inbox: 'inbox', drafts: 'drafts', sent: 'sent', trash: 'trash', spam: 'spam', virus: 'virus' };
@@ -699,10 +706,9 @@ function renderFolders() {
   const nav = $('#folder-list');
   for (const [key, , sel] of LOCAL_NAV) { const el = $(sel); if (el) el.classList.toggle('user-hidden', (S.prefs.hiddenFolders || []).includes('local:' + key) && S.local !== key); }
   const drafts = localDrafts().length, count = (f) => f.role === 'drafts' ? drafts || '' : f.unread && f.role !== 'sent' && f.role !== 'trash' ? f.unread : '';
-  nav.innerHTML = S.folders.filter(folderShown).map((f) => `<a class="folder${f.id === S.folderId && (!S.local || S.local.startsWith('u-')) ? ' on' : ''}" data-id="${esc(f.id)}" title="${esc(f.name)}${f.role === 'drafts' && drafts ? T`：${drafts} 封只在这台电脑上` : ''}">
+  MOTION.patch(nav, S.folders.filter(folderShown).map((f) => `<a class="folder${f.id === S.folderId && (!S.local || S.local.startsWith('u-')) ? ' on' : ''}" data-id="${esc(f.id)}" title="${esc(f.name)}${f.role === 'drafts' && drafts ? T`：${drafts} 封只在这台电脑上` : ''}">
       <i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i><span class="fname">${esc(f.name)}</span>
-      <span class="count">${count(f)}</span></a>`).join('');
-  renderIcons(nav);
+      <span class="count">${count(f)}</span></a>`).join(''));
   MOTION.bumpChanged('folder', $$('.folder', nav).map((a) => [a.dataset.id, $('.count', a)]));
   $$('.folder', nav).forEach((a) => {
     a.onclick = () => selectFolder(a.dataset.id);
@@ -715,13 +721,13 @@ function renderFolders() {
     };
   });
   renderPending();
-  $('#btn-threads').classList.toggle('hidden', !!S.local);
-  $('#filter-seg').classList.toggle('hidden', S.local === 'scheduled');
+  MOTION.toggle($('#btn-threads'), !S.local, { enter: 'pop' });
+  MOTION.toggle($('#filter-seg'), S.local !== 'scheduled', { enter: 'pop' });
   $('#nav-contacts').classList.toggle('on', S.local === 'contacts');
   $('#app').classList.toggle('contacts-mode', S.local === 'contacts');
   SF.renderChips();
   const current = folderById(S.folderId);
-  if (current && !S.local && !S.search) $('#list-title').textContent = folderTitle(current);
+  if (current && !S.local && !S.search) MOTION.text($('#list-title'), folderTitle(current));
   const inbox = S.folders.find((f) => f.role === 'inbox');
   api('setUnread', { count: (inbox && inbox.unread) || 0 });
   renderShared();
@@ -755,9 +761,9 @@ function writable(items, target) {
 function loadShared() { api('sharedMailboxes').then((b) => { S.shared = b; renderFolders(); }).catch(() => {}); }
 function renderShared() {
   const nav = $('#shared-list');
-  $('#shared-section').classList.toggle('hidden', !S.shared.length);
+  MOTION.toggle($('#shared-section'), S.shared.length > 0);
   const here = !S.local && !S.search;
-  nav.innerHTML = S.shared.map((b) => {
+  MOTION.patch(nav, S.shared.map((b) => {
     const open = S.openBoxes.has(b.id);
     const rights = (b.rw ? '' : T(' · 只读')) + (b.send ? '' : T(' · 不能以此身份发信'));
     return `<a class="folder box${open ? ' open' : ''}" data-box="${esc(b.id)}" title="${esc(b.email + rights)}">
@@ -766,10 +772,9 @@ function renderShared() {
       `<a class="folder sub${here && f.id === S.folderId ? ' on' : ''}" data-id="${esc(f.id)}" title="${esc(f.name)}">
       <i data-icon="${ROLE_ICON[f.role] || 'folder'}"></i><span class="fname">${esc(f.name)}</span>
       <span class="count">${f.unread && f.role !== 'sent' && f.role !== 'trash' ? f.unread : ''}</span></a>`).join('') : '');
-  }).join('');
-  renderIcons(nav);
+  }).join(''));
   $$('[data-box]', nav).forEach((a) => (a.onclick = () => {
-    const id = a.dataset.box; if (S.openBoxes.has(id)) S.openBoxes.delete(id); else S.openBoxes.add(id); renderShared();
+    const id = a.dataset.box; if (S.openBoxes.has(id)) S.openBoxes.delete(id); else S.openBoxes.add(id); MOTION.shift(nav, renderShared);
   }));
   $$('[data-id]', nav).forEach((a) => (a.onclick = () => selectFolder(a.dataset.id)));
 }
@@ -782,7 +787,7 @@ function selectFolder(id) {
   const box = boxOf(id); if (box) S.openBoxes.add(box.id);
   renderFolders();
   const f = folderById(id);
-  $('#list-title').textContent = f ? folderTitle(f) : T('邮件');
+  MOTION.text($('#list-title'), f ? folderTitle(f) : T('邮件'));
   loadList(true);
 }
 
@@ -839,9 +844,9 @@ function netVerdict(r) {
 }
 function showOffline(text) {
   const bar = $('#sync-bar'), shown = !bar.classList.contains('hidden') && bar.dataset.net;
-  bar.classList.remove('hidden');
   if (shown) return;  // Already diagnosed (or diagnosing) this outage.
   checkNetwork(text);
+  MOTION.toggle(bar, true);
 }
 function checkNetwork(text) {
   const bar = $('#sync-bar');
@@ -850,17 +855,18 @@ function checkNetwork(text) {
   api('networkCheck').then((r) => {
     if (bar.classList.contains('hidden')) return;  // Back online meanwhile.
     bar.title = r.steps.map((s) => `${NET_STEP[s.step]} ${s.ok ? '✓' : '✗'} ${s.ms}ms`).join('  ·  ');
-    bar.innerHTML = `${esc(text)}<br><b>${esc(netVerdict(r))}</b> <a href="#" class="net-again">${r.failed ? T('重新检测') : T('重新收信')}</a>`;
+    MOTION.shift(bar.parentElement, () => { bar.innerHTML = `${esc(text)}<br><b>${esc(netVerdict(r))}</b> <a href="#" class="net-again">${r.failed ? T('重新检测') : T('重新收信')}</a>`; });
     bar.querySelector('.net-again').onclick = (e) => { e.preventDefault(); r.failed ? checkNetwork(text) : $('#btn-refresh').click(); };
   }).catch(() => { if (!bar.classList.contains('hidden')) bar.textContent = text; });
 }
 function showListError(text) {
   const bar = $('#sync-bar');
-  bar.classList.remove('hidden'); delete bar.dataset.net; bar.title = '';
+  delete bar.dataset.net; bar.title = '';
   bar.innerHTML = `${esc(text)} <a href="#" class="net-again">${T('重新收信')}</a>`;
+  MOTION.toggle(bar, true);
   bar.querySelector('.net-again').onclick = (e) => { e.preventDefault(); $('#btn-refresh').click(); };
 }
-function hideOffline() { const bar = $('#sync-bar'); bar.classList.add('hidden'); delete bar.dataset.net; bar.title = ''; }
+function hideOffline() { const bar = $('#sync-bar'); MOTION.toggle(bar, false); delete bar.dataset.net; bar.title = ''; }
 function dedupe(rows) { const seen = new Set(); return rows.filter((r) => !seen.has(r.id) && seen.add(r.id)); }
 
 function visibleRows() {
@@ -997,35 +1003,35 @@ function renderList() {
   const list = $('#mail-list');
   const rows = visibleRows();
   S.items = listItems();
-  let html = '';
+  const html = [];  // One string for each child of the list.
   let group = null;
   for (const it of S.items) {
     const r = it.rows[0];
     const g = S.search ? null : (window.UC && UC.group(r)) || groupOf(parseTs(r));
-    if (g && g !== group) { group = g; html += `<div class="group-head" data-flip="g:${esc(g)}">${g}</div>`; }
-    html += rowHtml(r, it);
+    if (g && g !== group) { group = g; html.push(`<div class="group-head" data-flip="g:${esc(g)}">${g}</div>`); }
+    html.push(rowHtml(r, it));
     if (it.key && S.open.has(it.key) && threadSize(it) > 1) {
-      html += `<div class="thread-kids" role="group" data-flip="k:${esc(it.key)}">` + threadRows(it).map(childHtml).join('') +
-        (S.threadLoading.has(it.key) ? `<div class="kids-note">${T('正在查找往来邮件…')}</div>` : '') + '</div>';
+      html.push(`<div class="thread-kids" role="group" data-flip="k:${esc(it.key)}">` + threadRows(it).map(childHtml).join('') +
+        (S.threadLoading.has(it.key) ? `<div class="kids-note">${T('正在查找往来邮件…')}</div>` : '') + '</div>');
     }
   }
   const mine = localRows();
   if (!rows.length && !mine) {
-    html = `<div class="list-foot">${S.local === 'scheduled' ? S.pendingError || T('没有等待发出的邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`;
+    html.length = 0; html.push(`<div class="list-foot">${S.local === 'scheduled' ? S.pendingError || T('没有等待发出的邮件') : window.UC && UC.empty() ? UC.empty() : S.search ? T('没有找到匹配的邮件') : S.filter === 'unread' ? T('没有未读邮件 🎉') : S.filter === 'flagged' ? T('没有星标邮件') : T('这个文件夹是空的')}</div>`);
   } else if (S.more && !S.search) {
     // A button, not just a note: a page that failed or was skipped can always be asked for again.
     const shown = T`已显示 ${S.rows.length} 封` + (S.total != null ? T` / 共 ${S.total} 封` : '');
-    html += `<div class="list-foot" id="load-more">${S.loading ? T('正在加载更多…') : `${shown} · <button class="btn ghost sm" id="list-more">${S.moreFailed ? T('加载失败，重试') : T('加载更多')}</button>`}</div>`;
+    html.push(`<div class="list-foot" id="load-more">${S.loading ? T('正在加载更多…') : `${shown} · <button class="btn ghost sm" id="list-more">${S.moreFailed ? T('加载失败，重试') : T('加载更多')}</button>`}</div>`);
   } else {
-    html += `<div class="list-foot">${S.search && S.searchMore ? `${T`已显示 ${rows.length} 封 ·`} <button class="btn ghost sm" id="search-more">${T('加载更多结果')}</button>` : S.search ? T`共 ${rows.length} 封` : T('已全部加载')}</div>`;
+    html.push(`<div class="list-foot">${S.search && S.searchMore ? `${T`已显示 ${rows.length} 封 ·`} <button class="btn ghost sm" id="search-more">${T('加载更多结果')}</button>` : S.search ? T`共 ${rows.length} 封` : T('已全部加载')}</div>`);
   }
   const top = list.scrollTop, snap = MOTION.snapshot(list);
-  list.innerHTML = mine + html;
+  if (mine) { const t = document.createElement('template'); t.innerHTML = mine; html.unshift(...[...t.content.children].map((el) => el.outerHTML)); }
+  MOTION.patchRows(list, html);
   list.scrollTop = top;
-  renderIcons(list);
   MOTION.flip(snap);
   const unread = S.rows.filter((r) => !r.flags.read).length;
-  $('#list-sub').textContent = S.search ? '' : (S.total != null ? T`${S.total} 封` : '') ;
+  MOTION.text($('#list-sub'), S.search ? '' : (S.total != null ? T`${S.total} 封` : ''));
   if (S.local === 'scheduled') renderPending();
   if (S.filter !== 'all' && S.more && rows.length < 15 && !S.loading && !S.search) loadList(false);
   loadThreadCounts();
@@ -1155,13 +1161,13 @@ async function runSearch(q) {
   const token = ++searchToken;
   S.search = q || ' '; S.local = null; S.filter = 'all'; S.multi.clear(); S.searchMore = null; S.open.clear(); renderSelection(); renderFolders();
   $$('#filter-seg button[data-filter]').forEach((x) => x.classList.toggle('on', x.dataset.filter === 'all'));
-  $('#list-title').textContent = T('搜索结果');
+  MOTION.text($('#list-title'), T('搜索结果'));
   SF.renderChips();
   const local = await api('searchLocal', { query: q, filters }).catch(() => []);
   if (token !== searchToken || !S.search) return;
   S.rows = local;
   renderList();
-  $('#list-sub').textContent = T('本机结果 · 正在搜索服务器…');
+  MOTION.text($('#list-sub'), T('本机结果 · 正在搜索服务器…'));
   try {
     const [remote, archived] = await Promise.all([api('searchServer', { query: q, filters }),
       api('searchArchive', { query: q, filters }).catch(() => ({ rows: [], total: 0 }))]);
@@ -1169,10 +1175,10 @@ async function runSearch(q) {
     S.rows = dedupe(S.rows.concat(remote.rows, archived.rows)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
     S.searchMore = remote.more ? { query: q, filters, offset: 50, token } : null;
     renderList();
-    $('#list-sub').textContent = T`服务器 ${remote.total} 封匹配` + (archived.total ? T` · 本地存档 ${archived.total} 封` : '') + (remote.local.length ? T(' · 部分条件仅筛选已取回的邮件') : '');
+    MOTION.text($('#list-sub'), T`服务器 ${remote.total} 封匹配` + (archived.total ? T` · 本地存档 ${archived.total} 封` : '') + (remote.local.length ? T(' · 部分条件仅筛选已取回的邮件') : ''));
     SF.renderChips(remote.local);
   } catch (err) {
-    if (token === searchToken) $('#list-sub').textContent = T('服务器搜索不可用，显示本机结果');
+    if (token === searchToken) MOTION.text($('#list-sub'), T('服务器搜索不可用，显示本机结果'));
   }
 }
 async function moreSearch() {
@@ -1204,7 +1210,7 @@ $('#search').addEventListener('input', (e) => {
     // A search leaves 今天 and the other local views (V1), as Enter does: the list is the results.
     if (S.local) { S.local = null; S.multi.clear(); S.open.clear(); renderSelection(); renderFolders(); }
     S.search = q; S.searchMore = null; S.rows = rows;
-    $('#list-title').textContent = T('搜索结果'); renderList(); $('#list-sub').textContent = T('本机结果 · 稍候搜索服务器');
+    MOTION.text($('#list-title'), T('搜索结果')); renderList(); MOTION.text($('#list-sub'), T('本机结果 · 稍候搜索服务器'));
     searchTimer = setTimeout(() => { if ($('#search').value.trim() === q && token === searchToken && !S.local) runSearch(q); }, 700);
   }, 220);
 });
@@ -1256,7 +1262,7 @@ async function selectMessage(id, opts = {}) {
     const m = await api('openMessage', { mid: id });
     if (token !== openToken) { if (early && m.marking) showRead(false); return; }  // Never seen: it stays unread.
     S.message = m;
-    renderMessage(m);
+    MOTION.still(() => renderMessage(m));  // The mail as a whole fades in; what comes later (a summary, a strip) makes room for itself.
     if (m.autoSaved === 'saved') toast(T('已自动存档到本地文件夹'));  // W10: 文件夹右键「打开时自动存档」.
     else if (m.autoSaved === 'failed') toast(T('自动存档失败：无法写入选定的文件夹'), { error: true });
     if (typeof chatMailChanged === 'function') chatMailChanged();
@@ -1303,7 +1309,7 @@ function renderRecipients(m) {
   $$('.r-list a', box).forEach((a) => (a.onclick = () => personPopover(a, { name: a.dataset.name || '', email: a.dataset.mailto })));
   const more = $('.r-more', box);
   more.onclick = () => {
-    const open = box.classList.toggle('clamped');
+    let open; MOTION.shift(box.parentElement, () => { open = box.classList.toggle('clamped'); });
     more.textContent = open ? T`展开（共 ${total} 人）` : T('收起');
   };
   // Only offer the toggle when the single line actually overflows.
@@ -1383,7 +1389,7 @@ function renderMessage(m) {
     const moreAtts = $('#att-more', atts);
     if (moreAtts) moreAtts.onclick = () => {
       const hidden = $$('.att.extra', atts).some((el) => el.classList.contains('hidden'));
-      $$('.att.extra', atts).forEach((el) => el.classList.toggle('hidden', !hidden));
+      MOTION.shift($('.att-list', atts), () => $$('.att.extra', atts).forEach((el) => el.classList.toggle('hidden', !hidden)), { enter: 'pop' });
       moreAtts.textContent = hidden ? T('收起') : T`+${$$('.att.extra', atts).length} 个`;
     };
   } else { atts.classList.add('hidden'); atts.innerHTML = ''; }
@@ -1396,9 +1402,8 @@ function renderMessage(m) {
 async function loadDeliveryStatus(m, open) {
   const box = document.createElement('div');
   box.className = 'ds-panel'; box.id = 'ds-panel';
-  const old = $('#ds-panel'); if (old) old.remove();
-  $('#r-banners').after(box);
   box.innerHTML = `<div class="ds-head"><i data-icon="route"></i><span class="muted">${T('正在查询投递状态…')}</span></div>`;
+  MOTION.shift($('#r-banners').parentElement, () => { const old = $('#ds-panel'); if (old) old.remove(); $('#r-banners').after(box); });
   renderIcons(box);
   let st;
   try { st = await api('deliveryStatus', { mid: m.id }); } catch (err) {
@@ -1420,7 +1425,7 @@ async function loadDeliveryStatus(m, open) {
       <td><span class="ds-state ${esc(r.kind)}">${esc(r.text)}</span></td><td class="when">${esc(r.time)}</td></tr>`).join('')}</table>`;
   renderIcons(box);
   const t = $('[data-ds="toggle"]', box);
-  if (t) t.onclick = () => { const tbl = $('.ds-table', box); tbl.classList.toggle('hidden'); t.textContent = tbl.classList.contains('hidden') ? T('详情') : T('收起'); };
+  if (t) t.onclick = () => { const tbl = $('.ds-table', box); MOTION.toggle(tbl, tbl.classList.contains('hidden')); t.textContent = tbl.classList.contains('hidden') ? T('详情') : T('收起'); };
   $('[data-ds="retry"]', box).onclick = () => loadDeliveryStatus(m, !$('.ds-table', box) || !$('.ds-table', box).classList.contains('hidden'));
 }
 
@@ -1786,6 +1791,7 @@ function selectedRows() { return [...S.multi].map(rowOf).filter(Boolean); }
 function renderSelection() {
   $$('#mail-list .row').forEach((el) => el.classList.toggle('msel', S.multi.size > 0 && (el.dataset.child ? [el.dataset.id] : itemOf(el.dataset.id).ids).every((m) => S.multi.has(m))));
   const n = S.multi.size, many = n >= 2;
+  if (!many && S.selected && !$('#reader-multi').classList.contains('hidden')) MOTION.swap($('#reader-body'), { lift: 0 });
   $('#reader-multi').classList.toggle('hidden', !many);
   if (typeof chatMailChanged === 'function') chatMailChanged();  // 问邮箱 (ai.js) attaches only a single open mail.
   $('#reader-body').classList.toggle('hidden', many || !S.selected);
@@ -1793,11 +1799,12 @@ function renderSelection() {
   if (!many) return;
   const rows = selectedRows();
   const senders = [...new Map(rows.map((r) => [r.fromEmail || r.fromName, r])).values()];
-  $('#multi-count').textContent = $('#multi-count-big').textContent = n;
-  $('#multi-stack').innerHTML = senders.slice(0, 5).map((r) => avatarHtml(r.fromName, r.fromEmail, '')).join('') +
+  MOTION.text($('#multi-count'), n); MOTION.text($('#multi-count-big'), n);
+  const faces = senders.slice(0, 5).map((r) => avatarHtml(r.fromName, r.fromEmail, '')).join('') +
     (senders.length > 5 ? `<span class="avatar more">+${senders.length - 5}</span>` : '');
+  MOTION.shift('#multi-stack', () => MOTION.patch($('#multi-stack'), faces), { scope: '#multi-stack', enter: 'pop' });
   const unread = rows.filter((r) => !r.flags.read).length, flagged = rows.filter((r) => r.flags.flagged).length;
-  $('#multi-sub').textContent = [T`来自 ${senders.length} 位发件人`, unread ? T`${unread} 封未读` : '', flagged ? T`${flagged} 封星标` : ''].filter(Boolean).join(' · ');
+  MOTION.text($('#multi-sub'), [T`来自 ${senders.length} 位发件人`, unread ? T`${unread} 封未读` : '', flagged ? T`${flagged} 封星标` : ''].filter(Boolean).join(' · '));
   $('#multi-flag').textContent = rows.length && flagged === rows.length ? T('取消星标') : T('添加星标');
   const ro = S.local === 'archive' || !!(currentBox() && !currentBox().rw) || rows.some(isReadOnlyRow);
   $$('#reader-multi [data-batch]').forEach((b) => {
@@ -1883,7 +1890,7 @@ function renderThreadToggle() {
 }
 $('#btn-threads').onclick = async () => {
   S.prefs.threads = !S.prefs.threads; S.open.clear();
-  renderThreadToggle(); renderList(); renderSelection();
+  renderThreadToggle(); renderList(); renderSelection(); MOTION.swap($('#mail-list'), { from: .25, lift: 0 });
   if (S.selected) selectMessage(S.selected, { noScroll: true });
   try { S.prefs = await api('setPrefs', { values: { threads: S.prefs.threads } }); } catch (err) { fail(err); }
 };
@@ -2003,14 +2010,14 @@ async function refreshScheduled() {
 // 待发送 stands in the sidebar only while something waits (or it is open).
 function renderPending() {
   const o = S.outbox || { queued: [], review: [] }, n = (S.scheduled || 0) + o.queued.length + o.review.length, here = S.local === 'scheduled';
-  $('#nav-scheduled').classList.toggle('hidden', !n && !here); $('#nav-scheduled').classList.toggle('on', here);
+  MOTION.toggle($('#nav-scheduled'), !!n || here); $('#nav-scheduled').classList.toggle('on', here);
   $('#scheduled-count').textContent = n || '';
-  if (here) $('#list-sub').textContent = n ? T`${n} 封等待发出` : '';
+  if (here) MOTION.text($('#list-sub'), n ? T`${n} 封等待发出` : '');
 }
 function showPending() {
   S.local = 'scheduled'; S.search = null; S.listToken++; S.multi.clear(); resetFilter(); renderSelection();
   S.rows = []; S.total = null; renderFolders();
-  $('#list-title').textContent = T('待发送');
+  MOTION.text($('#list-title'), T('待发送'));
   $('#mail-list').innerHTML = localRows() + '<div class="skeleton"></div>'.repeat(3);
   refreshOutbox().then(refreshScheduled);
 }
@@ -2059,7 +2066,7 @@ function chipEl(addr) {
   el.dataset.email = p.email; el.dataset.name = p.name || '';
   if (!EMAIL_RE.test(p.email)) el.title = p.email;  // A valid address gets the card on hover (contacts.js).
   el.innerHTML = `<span>${esc(p.name ? `${p.name}` : p.email)}</span><button tabindex="-1" title="${T('移除')}">×</button>`;
-  el.querySelector('button').onclick = () => { el.remove(); C.dirty = true; renderEncrypt(); };
+  el.querySelector('button').onclick = () => { MOTION.shift(el.parentElement, () => el.remove(), { enter: 'pop' }); C.dirty = true; renderEncrypt(); };
   el.draggable = true;
   el.ondragstart = (e) => { dragChip = el; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.email); el.classList.add('dragging'); };
   el.ondragend = () => { el.classList.remove('dragging'); dragChip = null; C.dirty = true; renderEncrypt(); };
@@ -2074,7 +2081,7 @@ function wireChipDrop(box, input) {
     const over = e.target.closest('.chip');
     if (over === dragChip) return;
     const before = over ? (e.clientX < over.getBoundingClientRect().left + over.offsetWidth / 2 ? over : over.nextSibling) : input;
-    if (before !== dragChip && before !== dragChip.nextSibling) box.insertBefore(dragChip, before);
+    if (before !== dragChip && before !== dragChip.nextSibling) MOTION.shift(box, () => box.insertBefore(dragChip, before), { enter: null });
   };
   box.ondrop = (e) => { if (dragChip) e.preventDefault(); };
 }
@@ -2090,7 +2097,7 @@ function setChips(field, list) {
   box.onclick = (e) => { if (e.target === box) input.focus(); };
 }
 function addChip(box, input, addr) {
-  box.insertBefore(chipEl(addr), input); input.value = ''; C.dirty = true; hideSuggest(); renderEncrypt();
+  MOTION.shift(box, () => { box.insertBefore(chipEl(addr), input); input.value = ''; }, { enter: 'pop' }); C.dirty = true; hideSuggest(); renderEncrypt();
 }
 
 // ---- encryption: colleagues encrypted by default, any external recipient turns it off
@@ -2104,14 +2111,14 @@ function renderEncrypt() {
   const on = encryptOn();
   const external = allRecipients().filter((a) => !isInternal(a));
   $('#cmp-encrypt').classList.toggle('on', on);
-  $('#cmp-encrypt span').textContent = on ? T('加密发送') : T('不加密');
-  $('#cmp-enc-hint').textContent = C.draft.fromScheduledEncrypt ? T('原定时邮件未加密')
+  MOTION.text($('#cmp-encrypt span'), on ? T('加密发送') : T('不加密'));
+  MOTION.text($('#cmp-enc-hint'), C.draft.fromScheduledEncrypt ? T('原定时邮件未加密')
     : C.encrypt === null || C.encrypt === undefined
       ? (on ? T('收件人均为同事，自动加密') : external.length ? T('含外部收件人，默认不加密') : '')
-      : (on ? T('已手动开启') : T('已手动关闭'));
+      : (on ? T('已手动开启') : T('已手动关闭')));
   const sign = signOn();
   $('#cmp-sign').classList.toggle('on', sign);
-  $('#cmp-sign span').textContent = sign ? T('签名') : T('不签名');
+  MOTION.text($('#cmp-sign span'), sign ? T('签名') : T('不签名'));
 }
 $('#cmp-encrypt').onclick = () => { if (C.draft) C.draft.fromScheduledEncrypt = false; C.encrypt = !encryptOn(); C.dirty = true; renderEncrypt(); };
 // ---- signature: follows encryption unless toggled on its own
@@ -2154,7 +2161,7 @@ function wireChipInput(box, input) {
       e.preventDefault(); addChip(box, input, sug.items[sug.index]); return;
     }
     if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); commitInput(box, input); return; }
-    if (e.key === 'Backspace' && !input.value) { const chips = $$('.chip', box); if (chips.length) { chips[chips.length - 1].remove(); C.dirty = true; renderEncrypt(); } }
+    if (e.key === 'Backspace' && !input.value) { const chips = $$('.chip', box); if (chips.length) { MOTION.shift(box, () => chips[chips.length - 1].remove(), { enter: 'pop' }); C.dirty = true; renderEncrypt(); } }
     if (e.key === 'Escape' && open) { e.stopPropagation(); hideSuggest(); }
   });
   input.addEventListener('blur', () => setTimeout(() => { if (input.value.trim() && sug.input !== input) commitInput(box, input); }, 150));
@@ -2193,11 +2200,10 @@ function hideSuggest() { $('#suggest').classList.add('hidden'); sug.input = null
 
 function renderAtts() {
   const atts = C.draft.attachments || [];
-  $('#cmp-atts').innerHTML = atts.map((a, i) => `<span class="cmp-att"><i data-icon="file"></i>${esc(a.name)} <span class="muted">${size(a.size)}</span><button data-i="${i}" title="${T('移除')}">×</button></span>`).join('');
-  renderIcons($('#cmp-atts'));
+  MOTION.shift('#cmp-atts', () => MOTION.patch($('#cmp-atts'), atts.map((a, i) => `<span class="cmp-att" data-key="${esc(a.name)}:${a.size}"><i data-icon="file"></i>${esc(a.name)} <span class="muted">${size(a.size)}</span><button data-i="${i}" title="${T('移除')}">×</button></span>`).join('')), { enter: 'pop' });
   $$('#cmp-atts button').forEach((b) => (b.onclick = () => { atts.splice(+b.dataset.i, 1); C.dirty = true; renderAtts(); }));
   const total = atts.reduce((s, a) => s + (a.size || 0), 0);
-  $('#cmp-size').textContent = atts.length ? T`${atts.length} 个附件 · ${size(total)}` : '';
+  MOTION.text($('#cmp-size'), atts.length ? T`${atts.length} 个附件 · ${size(total)}` : '');
 }
 // A selection as positions in the tree, so that it can be found again after the same HTML is put back.
 function caretPath(root) {
@@ -2324,7 +2330,7 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
 $('#cmp-editor').addEventListener('keydown', (e) => { C.plainPaste = e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v'; });
 $('#cmp-editor').addEventListener('input', () => { C.dirty = true; });
 $('#cmp-subject').addEventListener('input', () => { C.dirty = true; letterTitle(); });
-$$('.cmp-toggles a').forEach((a) => (a.onclick = () => { $('#row-' + a.dataset.show).classList.remove('hidden'); $(`.chips[data-field="${a.dataset.show}"] input`).focus(); }));
+$$('.cmp-toggles a').forEach((a) => (a.onclick = () => { MOTION.toggle($('#row-' + a.dataset.show), true); $(`.chips[data-field="${a.dataset.show}"] input`).focus(); }));
 
 // Tab / Shift+Tab in the long writing boxes (AI 写信要点, 自动回复, a task's content / history /
 // confirmation) indent and outdent the selected lines, or the caret's line on Shift+Tab; a caret
@@ -2397,10 +2403,13 @@ function scheduleText(ms) {
 function renderSchedule() {
   const at = C.draft && C.draft.scheduleAt;
   const chip = $('#cmp-schedule-chip');
-  chip.classList.toggle('hidden', !at);
-  $('#cmp-schedule').classList.toggle('hidden', !!at);
-  $('#cmp-send-more').classList.toggle('hidden', !!at);
-  if (at) $('span', chip).textContent = scheduleText(at) + T(' 发送');
+  const show = () => {
+    if (at) $('span', chip).textContent = scheduleText(at) + T(' 发送');
+    chip.classList.toggle('hidden', !at);
+    $('#cmp-schedule').classList.toggle('hidden', !!at);
+    $('#cmp-send-more').classList.toggle('hidden', !!at);
+  };
+  if (chip.classList.contains('hidden') === !!at) { MOTION.shift(chip.parentElement, show, { enter: 'pop' }); if (!at) MOTION.pop($('#cmp-send-more')); } else show();
   const clash = !!at && encryptOn();
   chip.classList.toggle('warn', clash);
   chip.title = clash ? T('服务器不接受加密邮件的定时发送：发送时会请你选择立即加密发送') : T('点击修改定时时间');
@@ -2659,16 +2668,15 @@ $('#pref-lang').onchange = async (e) => {  // 重新载入页面才换文字；�
   try { await api('setLanguage', { language: e.target.value }); location.reload(); } catch (err) { e.target.value = LANG; fail(err); }
 };
 $$('#theme-seg button').forEach((b) => (b.onclick = () => {
-  $$('#theme-seg button').forEach((x) => x.classList.toggle('on', x === b)); applyTheme(b.dataset.theme); applyAccent(accentDraft());
-  $('#pref-accent-row').classList.toggle('hidden', b.dataset.theme !== 'color');
+  $$('#theme-seg button').forEach((x) => x.classList.toggle('on', x === b)); 
+  MOTION.cross(() => { applyTheme(b.dataset.theme); applyAccent(accentDraft()); $('#pref-accent-row').classList.toggle('hidden', b.dataset.theme !== 'color'); });
 }));
-$$('#density-seg button').forEach((b) => (b.onclick = () => { $$('#density-seg button').forEach((x) => x.classList.toggle('on', x === b)); document.documentElement.dataset.density = b.dataset.density; }));
+$$('#density-seg button').forEach((b) => (b.onclick = () => { $$('#density-seg button').forEach((x) => x.classList.toggle('on', x === b)); MOTION.cross(() => { document.documentElement.dataset.density = b.dataset.density; }); }));
 $$('#toolbar-seg button').forEach((b) => (b.onclick = () => { $$('#toolbar-seg button').forEach((x) => x.classList.toggle('on', x === b)); document.documentElement.classList.toggle('tb-lean', b.dataset.toolbar !== 'full'); }));
 $$('#surface-seg button').forEach((b) => (b.onclick = () => {
   $$('#surface-seg button').forEach((x) => x.classList.toggle('on', x === b));
-  document.documentElement.dataset.surface = b.dataset.surface;
   try { localStorage.setItem('hy-surface', b.dataset.surface); } catch (e) { /* optional */ }
-  $$('.seg').forEach((s) => MOTION.syncSeg(s, true));
+  MOTION.cross(() => { document.documentElement.dataset.surface = b.dataset.surface; $$('.seg').forEach((s) => MOTION.syncSeg(s, true)); });
 }));
 // 多彩主题色: applied at once and saved (saveSettingsSoon).
 function showTablePrefs(t) {
