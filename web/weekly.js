@@ -8,7 +8,14 @@ const Weekly = (() => {
   let record, trigger, timer, savedTimer, loading = false, closing = false, dirty = false, generating = '', genReq = '', undoable = null;
   let saving = Promise.resolve(true);
 
+  // 「重新」 only when there is something to write over.
+  const filled = (v) => typeof v === 'string' ? !!v.trim() : !!v && typeof v === 'object' && Object.values(v).some(filled);
+  function labels() {
+    $('#weekly-gen-summary').textContent = record && filled(record.days) ? T('重新生成总结') : T('生成总结');
+    $('#weekly-gen-plan').textContent = record && filled(record.plan) ? T('重新生成计划') : T('生成计划');
+  }
   function controls() {
+    labels();
     fields.disabled = !record || loading || !!generating || closing;
     $('#weekly-gen-summary').disabled = $('#weekly-gen-plan').disabled = fields.disabled;
     weekButtons.forEach((b) => { b.disabled = loading || !!generating || closing; });
@@ -42,7 +49,7 @@ const Weekly = (() => {
   }
 
   function changed() {
-    dirty = true; undoable = null;
+    dirty = true; undoable = null; labels();
     clearTimeout(timer);
     timer = setTimeout(save, 250);
   }
@@ -225,7 +232,7 @@ const Weekly = (() => {
       if (part === 'summary') { record.days = result.days; renderDays(); $('#weekly-body').scrollTop = 0; }
       else { record.plan = result.plan; renderPlan(); $('#weekly-plan-title').scrollIntoView({ block: 'start' }); }
       const mine = undoable = {};
-      toast(part === 'summary' ? T('已重新生成总结') : T('已重新生成计划'), { action: { label: T('撤销'), run: () => {
+      toast(part === 'summary' ? T('总结已生成') : T('计划已生成'), { action: { label: T('撤销'), run: () => {
         if (record?.key !== key || undoable !== mine) { toast(T('之后又改过，没有撤销')); return; }
         if (part === 'summary') { record.days = before; renderDays(); } else { record.plan = before; renderPlan(); }
         changed();

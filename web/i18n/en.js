@@ -2255,8 +2255,6 @@ const HY_EN = {
   "中等": "Medium",
   "复制{0}": "Copy {0}",
   "将{0} {1} 封": "To do: {0} ({1})",
-  "已重新生成总结": "Summary generated again",
-  "已重新生成计划": "Plan generated again",
   "带上正在看的任务": "Include the open task",
   "带上正在看的邮件": "Include the open message",
   "正在生成总结…": "Generating the summary…",
@@ -2362,5 +2360,9 @@ const HY_EN = {
   "请选择下级部门查看成员，或在上方输入姓名搜索全公司。": "Choose a sub-department to see its members, or type a name above to search the whole company.",
   "同事可能登记在上级部门或其他部门，可在上方输入姓名搜索全公司。": "The person may be listed in a parent or another department. Type a name above to search the whole company.",
   "选择左侧部门查看成员，或在上方输入姓名或邮箱搜索全公司。": "Choose a department on the left to see its members, or type a name or address above to search the whole company.",
-  "这一页的改动还没有保存。可以留在这里改好，也可以放弃这些改动。": "The changes on this page are not saved. You can stay and correct them, or discard them."
+  "这一页的改动还没有保存。可以留在这里改好，也可以放弃这些改动。": "The changes on this page are not saved. You can stay and correct them, or discard them.",
+  "生成总结": "Write summary",
+  "生成计划": "Write plan",
+  "总结已生成": "Summary written",
+  "计划已生成": "Plan written"
 };
