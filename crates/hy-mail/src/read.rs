@@ -11,6 +11,7 @@ use hy_mime::{AttachmentInfo, CidResources, MessageDocument, parse_mime};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// 传输层拒绝更大的响应；这样的邮件按部分读。
@@ -22,6 +23,9 @@ pub const DOC_KEEP: usize = 60;
 pub const DOC_BUDGET: usize = 200 * 1024 * 1024;
 /// 按部分读取的邮件的 `raw_digest`：附件在打开时才取。
 pub const PARTED: &str = "server-parts";
+/// 预取的线程数；比这大的邮件排在后面下载。
+const PREFETCHERS: usize = 4;
+const PREFETCH_LATER: i64 = 2 * 1024 * 1024;
 /// 预取时只解析这么大以内的邮件。
 const WARM_LIMIT: usize = 5 * 1024 * 1024;
 pub(crate) const OFFLINE: [ErrorCode; 2] = hy_core::error::NETWORK;
@@ -181,7 +185,9 @@ pub struct Mail {
     pub(crate) shared: Mutex<Vec<SharedView>>,
     docs: Mutex<Docs>,
     /// 打开与预取可能同时要同一封新邮件：后到的等先到的，不重复下载。
-    body_locks: [Mutex<()>; 16],
+    body_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// 预取一批一批来，不同时开很多下载。
+    prefetching: Mutex<()>,
     local: Mutex<Option<Arc<dyn LocalSource>>>,
     /// 只读打开的 .eml（`eml:` 编号 → 原文），最近的 16 个，只在内存里。
     imported: Mutex<Vec<(String, Arc<Vec<u8>>)>>,
@@ -204,7 +210,8 @@ impl Mail {
             folders: Mutex::new(folders),
             shared: Mutex::new(shared),
             docs: Mutex::new(Docs::default()),
-            body_locks: std::array::from_fn(|_| Mutex::new(())),
+            body_locks: Mutex::default(),
+            prefetching: Mutex::new(()),
             local: Mutex::new(None),
             imported: Mutex::new(Vec::new()),
         }
@@ -373,9 +380,13 @@ impl Mail {
         if let Some(raw) = self.cache.get_body(mid).map_err(stored)? {
             return Ok(raw);
         }
-        let shard =
-            mid.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(usize::from(b))) % self.body_locks.len();
-        let _guard = lock(&self.body_locks[shard]);
+        // 每封一把锁：下载大附件的那封不挡住别的。没人用的顺手清掉。
+        let one = {
+            let mut locks = lock(&self.body_locks);
+            locks.retain(|_, l| Arc::strong_count(l) > 1);
+            locks.entry(mid.to_owned()).or_default().clone()
+        };
+        let _guard = lock(&one);
         if let Some(raw) = self.cache.get_body(mid).map_err(stored)? {
             return Ok(raw);
         }
@@ -538,14 +549,20 @@ impl Mail {
     /// 提前下载正文，打开时秒开；最新的几封还提前解析好。后台运行：吞掉所有失败。
     /// `limit` 只计下载次数；已缓存的只花一次查找。
     pub fn prefetch(&self, ids: &[String], limit: usize) -> usize {
+        let _batch = lock(&self.prefetching);
         let mut seen = HashSet::new();
         let unique: Vec<&String> = ids.iter().filter(|m| seen.insert(m.as_str())).collect();
-        let missing: Vec<&String> = unique.iter().copied().filter(|m| !self.cache.has_body(m)).take(limit).collect();
+        let mut missing: Vec<&String> =
+            unique.iter().copied().filter(|m| !self.cache.has_body(m)).take(limit).collect();
+        // 带大附件的放最后：几个线程从同一个队里取，一封大的只占一个线程。
+        missing.sort_by_key(|m| self.cache.summary(m).and_then(|r| r.size).unwrap_or(0) > PREFETCH_LATER);
+        let next = AtomicUsize::new(0);
         let fetched = std::thread::scope(|scope| {
-            let workers: Vec<_> = missing
-                .chunks(missing.len().div_ceil(4).max(1))
-                .map(|chunk| scope.spawn(move || chunk.iter().filter(|m| self.raw(m).is_ok()).count()))
-                .collect();
+            let one = || {
+                let take = || missing.get(next.fetch_add(1, Ordering::Relaxed));
+                std::iter::from_fn(take).filter(|m| self.raw(m).is_ok()).count()
+            };
+            let workers: Vec<_> = (0..missing.len().min(PREFETCHERS)).map(|_| scope.spawn(one)).collect();
             workers.into_iter().map(|w| w.join().unwrap_or(0)).sum()
         });
         let generation = lock(&self.docs).generation;
@@ -564,6 +581,7 @@ impl Mail {
             if document.doc.encryption_state == EncryptionState::Locked {
                 continue;
             }
+            let _ = self.signature_view(&document); // 和公司目录比对签名证书要联网：先比好，打开时不等。
             let mut docs = lock(&self.docs);
             if docs.generation != generation || !docs.warm(mid, Arc::new(document)) {
                 break;

@@ -74,6 +74,9 @@ impl Server for Fake {
         Ok("王".into())
     }
     fn close(&self) {}
+    fn session(&self) -> Option<Value> {
+        Some(json!({"sid": "kept"}))
+    }
 }
 
 struct Setup {
@@ -135,9 +138,12 @@ fn login_then_read_the_inbox_and_open_a_mail() {
     assert_eq!(ok(call(&s.app, "cachedView", json!({"folder_id": "1"})))["rows"][0]["id"], "m1");
     let view = ok(call(&s.app, "openMessage", json!({"mid": "m1"})));
     assert_eq!(
-        (view["subject"].as_str(), view["markedRead"].as_bool(), view["flags"]["read"].as_bool()),
+        (view["subject"].as_str(), view["marking"].as_bool(), view["flags"]["read"].as_bool()),
         (Some("hi"), Some(true), Some(true))
     );
+    assert!(!s.fake.calls().iter().any(|c| c.starts_with("flags")), "the body does not wait for the server");
+    assert_eq!(ok(call(&s.app, "markOpened", json!({"mid": "m1"}))), json!(true));
+    assert_eq!(ok(call(&s.app, "markOpened", json!({"mid": "m1"}))), json!(true), "still read, nothing to undo");
     assert!(s.fake.calls().iter().any(|c| c.starts_with("flags m1")));
     assert_eq!(call(&s.app, "bogus", json!({})).err().map(|e| e.code), Some(ErrorCode::OperationNotAllowed));
     ok(call(&s.app, "logout", json!({"forget": true})));
@@ -161,6 +167,48 @@ fn fast_start_signs_in_only_when_the_server_is_needed_and_once_after_expiry() {
     assert_eq!(s.connects.load(Ordering::SeqCst), before + 2, "one sign-in again after the session expired");
 }
 
+/// 上次的会话接着用；失效了登录一次；退出登录后不留。
+#[test]
+fn the_last_session_is_continued_after_a_restart() {
+    let s = setup("resume");
+    let file = s._scratch.0.join("session.bin");
+    let resumer = |fake: &Arc<Fake>| -> hy_app::online::Resumer {
+        let fake = fake.clone();
+        Box::new(move |_, saved| {
+            let server: Arc<dyn Server> = fake.clone();
+            (saved["sid"] == "kept").then_some(server)
+        })
+    };
+    s.app.keep_session(resumer(&s.fake));
+    let me = json!({"username": "wang@example.invalid", "password": "pw", "remember": true});
+    ok(call(&s.app, "login", me));
+    assert!(file.exists());
+    // 再启动一次：同一个数据目录，会话还在。
+    let connects = s.connects.clone();
+    let fake = s.fake.clone();
+    let connect: Connector = Box::new(move |_| {
+        connects.fetch_add(1, Ordering::SeqCst);
+        let server: Arc<dyn Server> = fake.clone();
+        Ok(server)
+    });
+    let next = ok(App::new(&s._scratch.0, Arc::new(Identity), connect));
+    next.keep_session(resumer(&s.fake));
+    let before = s.connects.load(Ordering::SeqCst);
+    ok(call(&next, "autoLogin", json!({})));
+    ok(call(&next, "folders", json!({})));
+    ok(call(&next, "autoLogin", json!({})));
+    ok(call(&next, "folders", json!({})));
+    assert_eq!(s.connects.load(Ordering::SeqCst), before, "no sign-in while the session lives");
+    s.fake.expire.store(true, Ordering::SeqCst);
+    ok(call(&next, "folders", json!({})));
+    assert_eq!(s.connects.load(Ordering::SeqCst), before + 1, "one sign-in after it expired");
+    ok(call(&next, "logout", json!({})));
+    assert!(!file.exists());
+    // 不保持登录：不存会话。
+    ok(call(&next, "login", json!({"username": "wang@example.invalid", "password": "pw", "remember": false})));
+    assert!(!file.exists());
+}
+
 #[test]
 fn a_rejected_saved_password_is_not_tried_again() {
     let s = setup("rejected");
@@ -177,7 +225,11 @@ fn a_rejected_saved_password_is_not_tried_again() {
         call(&s.app, "messages", json!({"folder_id": "1"})).err().map(|e| e.code),
         Some(ErrorCode::NotAuthenticated)
     );
+    // 页面再问一次自动登录：同一个密码不再试，原因留着给登录框。
+    ok(call(&s.app, "autoLogin", json!({})));
+    assert!(call(&s.app, "messages", json!({"folder_id": "1"})).is_err());
     assert_eq!(s.connects.load(Ordering::SeqCst), tried);
+    assert_eq!(s.app.refused().map(|e| e.code), Some(ErrorCode::AuthRejected));
 }
 
 #[test]
@@ -892,7 +944,7 @@ fn archive_is_off_until_set_then_scanned_listed_searched_and_opened() {
         (json!(true), json!(true), Some("archive"))
     );
     assert_eq!(opened["subject"], "周报");
-    assert!(opened.get("markedRead").is_none(), "{opened}");
+    assert!(opened.get("marking").is_none(), "{opened}");
 }
 
 /// 「关于我」初版：准备只读；没配 AI 只看通讯录；参考资料只收文本文件；AI 的草稿去重、限组、邮箱只留材料里有的。

@@ -154,7 +154,8 @@ fn raw_message_rejects_json_error_and_html_login() {
         ok("just text without header"),
         ok("From: self@example.test\r\nSubject: test\r\n\r\nbody"),
     ]);
-    for _ in 0..3 {
+    assert_eq!(s.get_message("1", "").map_err(|e| e.code), Err(ErrorCode::SessionExpired));
+    for _ in 0..2 {
         assert_eq!(s.get_message("1", "").map_err(|e| e.code), Err(ErrorCode::MessageUnavailable));
     }
     assert!(s.get_message("1", "@shared").unwrap_or_default().starts_with(b"From:"));
@@ -173,6 +174,29 @@ fn failures_are_fixed_codes() {
     ]);
     assert_eq!(s.call(Func::ListMessages, &json!({})).map_err(|e| e.code), Err(ErrorCode::SessionExpired));
     assert_eq!(s.call(Func::ListMessages, &json!({})).map_err(|e| e.code), Err(ErrorCode::NetworkError));
+}
+
+#[test]
+fn a_saved_session_is_continued_without_signing_in() {
+    let page = include_str!("fixtures/public-login-form.html");
+    let (s, _) = session(vec![ok(page), redirect("main.jsp?sid=own-test-session"), ok("ok")]);
+    assert!(s.export().is_none(), "nothing to keep before signing in");
+    s.login("uid", "secret").unwrap_or_else(|e| panic!("{e}"));
+    let saved = s.export().unwrap_or_default();
+    assert!(!saved.to_string().contains("secret"));
+    let (next, script) = session(vec![ok(r#"{"code":"S_OK"}"#)]);
+    assert!(next.restore(&saved));
+    assert!(next.call(Func::GetAllFolders, &json!({})).is_ok());
+    let reqs = requests(&script);
+    assert!(reqs.len() == 1 && reqs[0].url.contains("sid=own-test-session"));
+    for bad in [
+        json!({}),
+        json!({"sid": "a b", "cookies": []}),
+        json!({"sid": "x"}),
+        json!({"sid": "x", "cookies": [{"name": "a", "value": "1\r\nX: y", "path": "/"}]}),
+    ] {
+        assert!(!session(vec![]).0.restore(&bad), "{bad}");
+    }
 }
 
 #[test]

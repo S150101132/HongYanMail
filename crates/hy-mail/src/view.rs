@@ -175,7 +175,7 @@ impl Mail {
     }
 
     /// 签名徽标。签名有效且地址相符时，再与发件人的公司目录证书比对（结果缓存 7 天，离线用上次的）。
-    fn signature_view(&self, document: &crate::Document) -> AppResult<Option<Value>> {
+    pub(crate) fn signature_view(&self, document: &crate::Document) -> AppResult<Option<Value>> {
         let Some(report) = &document.signature else { return Ok(None) };
         let mut view = serde_json::to_value(report).unwrap_or(Value::Null);
         let from = document.doc.headers.get("from").map(|v| v.join(", ")).unwrap_or_default();
@@ -271,18 +271,22 @@ impl Mail {
         })
     }
 
-    /// 打开时标已读：共享邮箱只读时不改；已读的不再发。成功返回 true。
-    pub fn mark_read_on_open(&self, mid: &str) -> bool {
+    /// 打开这封要不要标已读：未读的才要；共享邮箱只读时不改。
+    pub fn marks_read_on_open(&self, mid: &str) -> bool {
         let (_, mailbox) = self.locate(mid);
-        if mailbox.is_some() && self.box_view(mailbox.as_deref()).is_none_or(|b| !b.rw) {
-            return false;
-        }
-        match self.cache.summary(mid) {
-            Some(row) if !row.flag("read") => {
-                self.set_flags(&[mid.to_owned()], Some(true), None).is_ok_and(|o| !o.done.is_empty())
-            }
-            _ => false,
-        }
+        (mailbox.is_none() || self.box_view(mailbox.as_deref()).is_some_and(|b| b.rw))
+            && self.cache.summary(mid).is_some_and(|row| !row.flag("read"))
+    }
+
+    /// 打开之后标已读；这封现在是不是已读（很快地又打开一次时，前一次可能已经标好）。
+    pub fn settle_read(&self, mid: &str) -> bool {
+        self.mark_read_on_open(mid) || self.cache.summary(mid).is_some_and(|row| row.flag("read"))
+    }
+
+    /// 打开时标已读；已读的不再发。成功返回 true。
+    pub fn mark_read_on_open(&self, mid: &str) -> bool {
+        self.marks_read_on_open(mid)
+            && self.set_flags(&[mid.to_owned()], Some(true), None).is_ok_and(|o| !o.done.is_empty())
     }
 }
 

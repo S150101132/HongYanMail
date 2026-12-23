@@ -1254,20 +1254,31 @@ async function selectMessage(id, opts = {}) {
   if (early) showRead(true);
   try {
     const m = await api('openMessage', { mid: id });
-    if (token !== openToken) return;
+    if (token !== openToken) { if (early && m.marking) showRead(false); return; }  // Never seen: it stays unread.
     S.message = m;
     renderMessage(m);
     if (m.autoSaved === 'saved') toast(T('已自动存档到本地文件夹'));  // W10: 文件夹右键「打开时自动存档」.
     else if (m.autoSaved === 'failed') toast(T('自动存档失败：无法写入选定的文件夹'), { error: true });
     if (typeof chatMailChanged === 'function') chatMailChanged();
-    if (READER_MID) { document.title = (m.subject || T('（无主题）')) + T(' · 鸿雁'); if (m.markedRead) notifyMain({ kind: 'flags', id, flags: { read: true } }); }
-    if (m.markedRead && summary && !early) showRead(true);
-    // A sync while the body loaded (slow for large mail) brought the row back unread from the server.
-    else if (m.markedRead) { const now = rowOf(id); if (now && !now.flags.read) { now.flags.read = true; renderList(); } }
-    else if (early && !m.markedRead && !(m.flags || {}).read) showRead(false);
+    if (READER_MID) document.title = (m.subject || T('（无主题）')) + T(' · 鸿雁');
+    if (m.marking) {
+      if (summary && !early && !summary.flags.read) showRead(true);
+      // The body is already on screen; the server is told now, and the unread mark comes back if it refuses.
+      api('markOpened', { mid: id }).catch(() => false).then((done) => {
+        if (done && READER_MID) notifyMain({ kind: 'flags', id, flags: { read: true } });
+        const now = rowOf(id);
+        if (!done) {
+          m.flags.read = false;
+          if (now) now.flags.read = false;
+          renderList(); loadShared();
+          api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
+        // A sync in between may have brought the row back with the server's older state (not when the user marked it unread since).
+        } else if (now && m.flags.read && !now.flags.read) { now.flags.read = true; renderList(); }
+      });
+    } else if (early && !(m.flags || {}).read) showRead(false);
   } catch (err) {
-    if (token !== openToken) return;
     if (early) showRead(false);
+    if (token !== openToken) return;
     clearReaderExtras();
     S.message = null;
     writeFrame('');

@@ -48,8 +48,19 @@ mod tray;
 
 const SHIM: &str = include_str!("qwebchannel.js");
 /// 只读、不排队的方法（原系统的 fast / reader 线程池）。
-const READERS: [&str; 7] =
-    ["savedLogin", "prefs", "profile", "cachedView", "openMessage", "certificateStatus", "sharedMailboxes"];
+const READERS: [&str; 9] = [
+    "savedLogin",
+    "prefs",
+    "profile",
+    "cachedView",
+    "openMessage",
+    "certificateStatus",
+    "sharedMailboxes",
+    // 启动时已经在做了，等它做完，不排在收信后面。
+    "autoLogin",
+    // 下载十几封正文可能要很久：不挡住收信和写操作。
+    "prefetch",
+];
 
 /// AI 调用要等最多一分钟：各自一个线程，邮件操作不排在它后面（原 AI_METHODS）。
 const AI_METHODS: [&str; 20] = [
@@ -257,7 +268,9 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
             let sign_in = matches!(method, "login" | "autoLogin");
             let text = if sign_in { login_message(code, &error.category) } else { user_message(code).to_owned() };
             if !sign_in && matches!(error.code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated) {
-                let _ = proxy.send_event(UserEvent::Event("authRequired".into(), "null".into()));
+                let why = app.refused().map(|e| login_message(e.code.as_str(), &e.category));
+                let payload = why.map_or(Value::Null, |message| json!({"message": message}));
+                let _ = proxy.send_event(UserEvent::Event("authRequired".into(), payload.to_string()));
             } else if !sign_in && matches!(error.code, ErrorCode::AuthRejected | ErrorCode::AuthChallenge) {
                 let payload = json!({"message": login_message(code, &error.category)}).to_string();
                 let _ = proxy.send_event(UserEvent::Event("authRequired".into(), payload));
@@ -268,6 +281,7 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
 }
 
 fn main() -> wry::Result<()> {
+    let started = Instant::now();
     let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
     let mut data = hy_app::data_root(&beside);
     // 演示：合成数据、不联网；数据目录用一个单独的子文件夹，每次从头开始，退出时删掉。
@@ -332,8 +346,26 @@ fn main() -> wry::Result<()> {
         // 页面打开时已经登录。
         let _ = app.login(hy_app::demo::SERVER, hy_app::demo::ACCOUNT, "demo", false);
     }
+    // 窗口和页面还在准备时就打开缓存、连服务器、收信：页面一出来就是新的。
+    let (serial, queue) = mpsc::channel::<Job>();
+    let speed = {
+        let app = app.clone();
+        move |step: &str| app.note_speed(&format!("start {step} {}ms", started.elapsed().as_millis()))
+    };
+    if !demo {
+        app.keep_session(hy_app::online::resume_coremail());
+        let (app, serial, speed) = (app.clone(), serial.clone(), speed.clone());
+        std::thread::spawn(move || {
+            if app.auto_login().is_ok() {
+                speed("account");
+                ask_poll(&serial);
+            }
+        });
+    }
     let web = web_dir(&beside);
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    // 不收鼠标的原始移动消息：用不到，而鼠标每动一下都会让主线程跑一圈。
+    event_loop.set_device_event_filter(tao::event_loop::DeviceEventFilter::Always);
     let proxy = event_loop.create_proxy();
     let asks = proxy.clone();
     owner.listen(move |ask| {
@@ -365,10 +397,10 @@ fn main() -> wry::Result<()> {
     }
 
     // 邮件线程：写操作按到达顺序执行。
-    let (serial, queue) = mpsc::channel::<Job>();
     {
-        let (app, proxy, again) = (app.clone(), proxy.clone(), serial.clone());
+        let (app, proxy, again, speed) = (app.clone(), proxy.clone(), serial.clone(), speed.clone());
         std::thread::spawn(move || {
+            let mut first = true;
             for job in queue {
                 match job {
                     Job::Page(win, id, method, args) => {
@@ -377,7 +409,11 @@ fn main() -> wry::Result<()> {
                         let _ = proxy.send_event(UserEvent::Reply(win, id, ok, payload));
                     }
                     Job::Poll if LEAVING.load(Ordering::SeqCst) => {}
-                    Job::Poll => poll(&app, &proxy, &again),
+                    Job::Poll => {
+                        if poll(&app, &proxy, &again) && std::mem::take(&mut first) {
+                            speed("mail");
+                        }
+                    }
                     Job::Last(done) => {
                         let _ = done.send(());
                         break;
@@ -436,7 +472,9 @@ fn main() -> wry::Result<()> {
     let _ = MCP_APP.set(app.clone());
     mcp_sync();
     let shared = Shared { app: app.clone(), proxy: proxy.clone(), serial: serial.clone(), web: web.clone() };
+    speed("window");
     let webview = page(&shared, 0, APP_URL, &window)?;
+    speed("webview");
     {
         use wry::WebViewExtWindows;
         com::reload_after_crash(&webview.webview());
@@ -695,6 +733,7 @@ fn main() -> wry::Result<()> {
                     }
                     if !polling {
                         polling = true;
+                        speed("list");
                         keep_polling(shared.app.clone(), pushed.clone(), loop_serial.clone());
                     }
                     if !demo && !pushed.load(Ordering::SeqCst) {

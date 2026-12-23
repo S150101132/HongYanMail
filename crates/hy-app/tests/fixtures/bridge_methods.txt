@@ -201,3 +201,4 @@ weeklySave
 writeFromNote
 # 新版自己的方法
 rebuildCache
+markOpened

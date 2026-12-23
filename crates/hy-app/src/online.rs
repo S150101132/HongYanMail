@@ -19,12 +19,14 @@ use hy_protocol::directory::{Candidate, Department, Person, PersonDetails};
 use hy_protocol::push::{Credentials, Environment, PushClient, PushError, PushState};
 use hy_protocol::settings::AutoReply;
 use hy_protocol::settings::{Tag, TagOp};
-use serde_json::{Map, Value};
+use hy_vault::Protector;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// 用户选择保持登录时才在内存里留密码。
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Login {
     pub server: String,
     pub username: String,
@@ -45,6 +47,10 @@ pub trait Server: MailServer + ComposeServer + SentServer + DirectoryServer + Ru
     fn identities(&self) -> AppResult<Vec<String>>;
     fn display_name(&self) -> AppResult<String>;
     fn close(&self);
+    /// 会话的记录，下次启动接着用；不支持的服务器是 None。
+    fn session(&self) -> Option<Value> {
+        None
+    }
     /// 实时推送要用的；没有推送的服务器是 None。
     fn push_credentials(&self) -> AppResult<Option<Credentials>> {
         Ok(None)
@@ -61,6 +67,9 @@ impl Server for Coremail {
     fn close(&self) {
         Coremail::close(self);
     }
+    fn session(&self) -> Option<Value> {
+        Coremail::session(self).export()
+    }
     fn push_credentials(&self) -> AppResult<Option<Credentials>> {
         Coremail::push_credentials(self)
     }
@@ -75,10 +84,53 @@ pub fn coremail() -> Connector {
     })
 }
 
+/// 用保存的会话建立连接，不登录、不联网；记录不能用时 None（测试换成假的）。
+pub type Resumer = Box<dyn Fn(&Login, &Value) -> Option<Arc<dyn Server>> + Send + Sync>;
+
+pub fn resume_coremail() -> Resumer {
+    Box::new(|login: &Login, saved: &Value| {
+        let http = Arc::new(hy_protocol::http::UreqClient::new(TIMEOUT));
+        let server: Arc<dyn Server> = Arc::new(Coremail::resume(&login.server, saved, http)?);
+        Some(server)
+    })
+}
+
+/// 上次的会话（ADR-0011）：和密码一样由 Windows 加密存在本机，启动时接着用，省去登录的几次往返。
+/// 只在用户选了保持登录时保存；退出登录、密码被拒时删掉。
+struct Kept {
+    file: PathBuf,
+    protector: Arc<dyn Protector>,
+    resume: Resumer,
+}
+
+impl Kept {
+    fn load(&self, login: &Login) -> Option<Arc<dyn Server>> {
+        let plain = self.protector.unprotect(&std::fs::read(&self.file).ok()?).ok()?;
+        let saved: Value = serde_json::from_slice(&plain).ok()?;
+        let same = saved["server"] == login.server.as_str() && saved["username"] == login.username.as_str();
+        if same { (self.resume)(login, &saved["session"]) } else { None }
+    }
+
+    fn save(&self, login: &Login, server: &dyn Server) {
+        let Some(session) = server.session() else { return };
+        let record = json!({"server": login.server, "username": login.username, "session": session});
+        let sealed = serde_json::to_vec(&record).ok().and_then(|b| self.protector.protect(&b).ok());
+        if sealed.is_none_or(|b| std::fs::write(&self.file, b).is_err()) {
+            self.forget(); // 存不下就不留：下次照常登录。
+        }
+    }
+
+    fn forget(&self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
 #[derive(Default)]
 struct State {
     server: Option<Arc<dyn Server>>,
     login: Option<Login>,
+    /// 被服务器拒绝的登录和原因：同一个不再试。
+    refused: Option<(Login, AppError)>,
     /// 每次登录加一：重试的线程只有在没人登录过时才登录。
     generation: u64,
 }
@@ -88,6 +140,7 @@ pub struct Online {
     state: Mutex<State>,
     /// 一次只有一个登录在进行。
     connecting: Mutex<()>,
+    kept: OnceLock<Kept>,
 }
 
 impl std::fmt::Debug for Online {
@@ -106,37 +159,66 @@ const REJECTED: [ErrorCode; 2] = [ErrorCode::AuthRejected, ErrorCode::AuthChalle
 
 impl Online {
     pub fn new(connect: Connector) -> Self {
-        Self { connect, state: Mutex::default(), connecting: Mutex::new(()) }
+        Self { connect, state: Mutex::default(), connecting: Mutex::new(()), kept: OnceLock::new() }
+    }
+
+    /// 从此把会话存在 `file`，启动时接着用。
+    pub(crate) fn keep(&self, file: PathBuf, protector: Arc<dyn Protector>, resume: Resumer) {
+        let _ = self.kept.set(Kept { file, protector, resume });
     }
 
     /// 现在登录（登录框）。remember：留着密码供过期重登。
     pub fn login(&self, login: Login, remember: bool) -> AppResult<()> {
         let _one = guard(&self.connecting);
         let server = (self.connect)(&login)?;
+        if let Some(kept) = self.kept.get() {
+            if remember { kept.save(&login, &*server) } else { kept.forget() }
+        }
         let mut state = guard(&self.state);
         if let Some(old) = state.server.replace(server) {
             old.close();
         }
         state.login = remember.then_some(login);
+        state.refused = None;
         state.generation += 1;
         Ok(())
     }
 
     /// 快速启动：记住密码，第一次需要服务器时再登录。
     pub fn defer(&self, login: Login) {
+        let settled = |s: &State| {
+            s.login.as_ref() == Some(&login) || s.refused.as_ref().is_some_and(|(refused, _)| *refused == login)
+        };
+        if settled(&guard(&self.state)) {
+            return; // 已经是它（可能已经登录）：不丢掉会话。
+        }
+        let _one = guard(&self.connecting); // 别的账号正在登录：等它完，再换掉它。
         let mut state = guard(&self.state);
+        if settled(&state) {
+            return;
+        }
         if let Some(old) = state.server.take() {
             old.close();
         }
         state.login = Some(login);
+        state.refused = None;
     }
 
     pub fn logout(&self) {
+        let _one = guard(&self.connecting); // 正在进行的登录先完，免得它之后又存下会话。
+        if let Some(kept) = self.kept.get() {
+            kept.forget();
+        }
         let mut state = guard(&self.state);
         if let Some(old) = state.server.take() {
             old.close();
         }
+        state.refused = None;
         state.login = None;
+    }
+
+    pub fn refused(&self) -> Option<AppError> {
+        guard(&self.state).refused.as_ref().map(|(_, e)| e.clone())
     }
 
     pub fn signed_in(&self) -> bool {
@@ -149,32 +231,51 @@ impl Online {
         server.map_or(Ok(None), |s| s.push_credentials())
     }
 
-    fn sign_in(&self, seen: Option<u64>) -> AppResult<Arc<dyn Server>> {
+    /// 当前的会话和它是第几次；没有时接着用上次存的，再没有（或 `seen` 这一次已失效）才登录。
+    fn sign_in(&self, seen: Option<u64>) -> AppResult<(Arc<dyn Server>, u64)> {
         let _one = guard(&self.connecting);
         let (login, current, generation) = {
             let s = guard(&self.state);
             (s.login.clone(), s.server.clone(), s.generation)
         };
         if let Some(server) = current.filter(|_| seen.is_none_or(|g| g != generation)) {
-            return Ok(server); // 别的线程已经（重新）登录。
+            return Ok((server, generation)); // 别的线程已经（重新）登录。
         }
         let login = login.ok_or_else(|| AppError::new(ErrorCode::NotAuthenticated))?;
-        match (self.connect)(&login) {
-            Ok(server) => {
-                let mut s = guard(&self.state);
-                if let Some(old) = s.server.replace(server.clone()) {
-                    old.close();
+        let kept = self.kept.get();
+        let resumed = if seen.is_none() { kept.and_then(|k| k.load(&login)) } else { None };
+        let server = match resumed {
+            Some(server) => server,
+            None => match (self.connect)(&login) {
+                Ok(server) => {
+                    if let Some(kept) = kept {
+                        kept.save(&login, &*server);
+                    }
+                    server
                 }
-                s.generation += 1;
-                Ok(server)
-            }
-            Err(e) => {
-                if REJECTED.contains(&e.code) {
-                    guard(&self.state).login = None; // 被拒的密码不反复尝试。
+                Err(e) => {
+                    if REJECTED.contains(&e.code) {
+                        let mut s = guard(&self.state);
+                        s.login = None; // 被拒的密码不反复尝试。
+                        if let Some(old) = s.server.take() {
+                            old.close();
+                        }
+                        s.refused = Some((login, e.clone()));
+                        drop(s);
+                        if let Some(kept) = kept {
+                            kept.forget();
+                        }
+                    }
+                    return Err(e);
                 }
-                Err(e)
-            }
+            },
+        };
+        let mut s = guard(&self.state);
+        if let Some(old) = s.server.replace(server.clone()) {
+            old.close();
         }
+        s.generation += 1;
+        Ok((server, s.generation))
     }
 
     /// 在会话上执行；过期时（有记住的密码）重登一次再试。
@@ -183,15 +284,12 @@ impl Online {
             let s = guard(&self.state);
             (s.server.clone(), s.generation, s.login.is_some())
         };
-        let server = match server {
-            Some(server) => server,
+        let (server, generation) = match server {
+            Some(server) => (server, generation),
             None => self.sign_in(None)?,
         };
         match op(&*server) {
-            Err(e) if REAUTH.contains(&e.code) && can_retry => {
-                let server = self.sign_in(Some(generation))?;
-                op(&*server)
-            }
+            Err(e) if REAUTH.contains(&e.code) && can_retry => op(&*self.sign_in(Some(generation))?.0),
             other => other,
         }
     }

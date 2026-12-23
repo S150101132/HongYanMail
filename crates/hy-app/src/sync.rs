@@ -33,6 +33,9 @@ impl App {
             let page = s.spawn(|| mail.messages(&inbox, 0, 50, false));
             let folders = s.spawn(|| mail.folders(true));
             let shared = has_shared.then(|| s.spawn(|| mail.shared_mailboxes(true)));
+            if !account.identity_fresh.load(Ordering::SeqCst) {
+                s.spawn(|| self.refresh_identity(&account)); // 快速启动用的是缓存的身份：刷新一次。
+            }
             (joined(page.join()), joined(folders.join()), shared.map(|h| joined(h.join())))
         });
         let (page, folders) = (page?, folders?);
@@ -42,9 +45,6 @@ impl App {
         } else {
             page.rows.iter().filter(|r| !known.contains(&r.id) && !r.flag("read")).collect()
         };
-        if !account.identity_fresh.load(Ordering::SeqCst) {
-            self.refresh_identity(&account); // 快速启动用的是缓存的身份：刷新一次。
-        }
         let mut result = json!({"folders": to_value(&folders)?, "inbox": inbox, "rows": to_value(&page.rows)?,
             "total": page.total, "new": to_value(&fresh)?});
         match shared {

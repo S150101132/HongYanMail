@@ -59,6 +59,12 @@ pub struct UreqClient {
 /// Coremail 会按 UA 分流（例如移动版页面），更换前先做只读登录探测。
 pub const VERIFIED_USER_AGENT: &str = "Python-urllib/3.12";
 
+/// 新建一条连接要 0.5 到 2 秒，用过的留着：服务器 60 秒左右才断（2026-12-23 实测 55 秒可用、70 秒已断），
+/// 离它远一点，免得发信正好碰上断开。
+const KEEP: Duration = Duration::from_secs(40);
+/// 同时下载正文、列表和推送时都不用新建。
+const KEPT: usize = 10;
+
 impl UreqClient {
     pub fn new(timeout: Duration) -> Self {
         use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -69,6 +75,9 @@ impl UreqClient {
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_global(Some(timeout))
+            .max_idle_age(KEEP)
+            .max_idle_connections(KEPT)
+            .max_idle_connections_per_host(KEPT)
             .user_agent(VERIFIED_USER_AGENT)
             .build()
             .new_agent();

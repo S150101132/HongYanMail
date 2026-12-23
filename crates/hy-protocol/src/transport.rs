@@ -11,7 +11,7 @@ use crate::ext_json;
 use crate::http::{Client, Failure, Method, Request, Response};
 use crate::login_page;
 use hy_core::{AppError, AppResult, ErrorCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard};
 use url::Url;
 
@@ -156,6 +156,36 @@ impl Session {
         s.cookies.clear();
     }
 
+    /// 会话的记录（sid 和 Cookie），下次启动接着用；调用方必须加密保存。没登录时 None。
+    pub fn export(&self) -> Option<Value> {
+        let s = self.state();
+        let cookies: Vec<Value> =
+            s.cookies.iter().map(|c| json!({"name": c.name, "value": c.value, "path": c.path})).collect();
+        Some(json!({"sid": s.sid.as_ref()?, "cookies": cookies}))
+    }
+
+    /// 接着用保存的会话；记录不完整时 false。会话是否还有效要等第一次请求才知道。
+    pub fn restore(&self, saved: &Value) -> bool {
+        let clean =
+            |v: &Value| v.as_str().filter(|t| !t.contains(|c: char| c.is_control() || c == ';')).map(str::to_owned);
+        let Some(sid) = saved["sid"].as_str().filter(|s| usable_sid(s)) else { return false };
+        let cookies: Option<Vec<Cookie>> = saved["cookies"].as_array().and_then(|list| {
+            list.iter()
+                .map(|c| {
+                    Some(Cookie {
+                        name: clean(&c["name"])?,
+                        value: clean(&c["value"])?,
+                        path: clean(&c["path"])?,
+                        expired: false,
+                    })
+                })
+                .collect()
+        });
+        let Some(cookies) = cookies else { return false };
+        *self.state() = State { sid: Some(sid.to_owned()), cookies };
+        true
+    }
+
     fn join(&self, path: &str) -> AppResult<Url> {
         self.base.join(path).map_err(|_| AppError::new(ErrorCode::UnsafeOrigin))
     }
@@ -220,7 +250,7 @@ impl Session {
                     .map(|c| c.value.clone())
             });
         match sid {
-            Some(sid) if sid.len() <= 512 && !sid.contains(|c: char| c.is_whitespace() || "<>\"'".contains(c)) => {
+            Some(sid) if usable_sid(&sid) => {
                 self.state().sid = Some(sid);
                 Ok(())
             }
@@ -333,6 +363,9 @@ impl Session {
         }
         let url = self.rpc_url(Func::GetMessageData, &params)?;
         let (raw, _) = self.fetch(Method::Get, url, vec![], Vec::new())?;
+        if expired(&raw) {
+            return Err(ErrorCode::SessionExpired.into());
+        }
         let stripped = trim_start(&raw);
         let unavailable = || AppError::new(ErrorCode::MessageUnavailable);
         if stripped.is_empty() || matches!(stripped[0], b'{' | b'[' | b'<') {
@@ -356,6 +389,9 @@ impl Session {
         let head = String::from_utf8_lossy(&raw[..raw.len().min(64)]);
         static REFUSAL: std::sync::LazyLock<regex::Regex> =
             std::sync::LazyLock::new(|| regex::Regex::new(r#"^\s*\{\s*"code"\s*:"#).expect("static regex"));
+        if expired(&raw) {
+            return Err(ErrorCode::SessionExpired.into());
+        }
         if REFUSAL.is_match(&head) {
             return Err(ErrorCode::MessageUnavailable.into());
         }
@@ -583,6 +619,17 @@ fn cookie_header_for(state: &State, path: &str) -> String {
 fn trim_start(raw: &[u8]) -> &[u8] {
     let start = raw.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(raw.len());
     &raw[start..]
+}
+
+fn usable_sid(sid: &str) -> bool {
+    !sid.is_empty() && sid.len() <= 512 && !sid.contains(|c: char| c.is_whitespace() || "<>\"'".contains(c))
+}
+
+/// 下载接口在会话失效时也答 JSON：认出来才会重新登录，否则打开邮件只会说读不到。
+fn expired(raw: &[u8]) -> bool {
+    raw.len() < 4096
+        && trim_start(raw).starts_with(b"{")
+        && decode_response(raw).is_err_and(|e| e.code == ErrorCode::SessionExpired)
 }
 
 fn query_value(url: &Url, key: &str) -> Option<String> {

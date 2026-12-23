@@ -104,6 +104,8 @@ pub struct App {
     autostart: Mutex<Option<Box<dyn prefs::Autostart>>>,
     /// 上次去取每日一句的时间。
     daily_tried: Mutex<Option<std::time::Instant>>,
+    /// 启动时打开账号，一次一个。
+    opening: Mutex<()>,
     /// 本机只读 MCP 的编号和使用次数。
     mcp: mcp::McpState,
 }
@@ -201,6 +203,9 @@ pub fn data_root(beside_program: &Path) -> PathBuf {
     if writable(&preferred) || !writable(&beside) { preferred } else { beside }
 }
 
+/// 比这慢的调用记下来。
+const SLOW: std::time::Duration = std::time::Duration::from_millis(400);
+
 impl App {
     pub fn new(data_dir: &Path, protector: Arc<dyn Protector>, connect: Connector) -> AppResult<Self> {
         std::fs::create_dir_all(data_dir).map_err(|_| stored())?;
@@ -222,8 +227,19 @@ impl App {
             ask: ask::AskState::default(),
             autostart: Mutex::new(None),
             daily_tried: Mutex::new(None),
+            opening: Mutex::new(()),
             mcp: mcp::McpState::default(),
         })
+    }
+
+    /// 保存的密码被服务器拒绝的原因（之后没再登录过）：后台先发现时，登录框也要说得出为什么。
+    pub fn refused(&self) -> Option<AppError> {
+        self.online.refused()
+    }
+
+    /// 记住服务器会话，下次启动接着用（ADR-0011）。
+    pub fn keep_session(&self, resume: online::Resumer) {
+        self.online.keep(self.data_dir.join("session.bin"), self.protector.clone(), resume);
     }
 
     pub fn account(&self) -> AppResult<Arc<Account>> {
@@ -242,6 +258,9 @@ impl App {
     pub fn call(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
         let started = std::time::Instant::now();
         let result = self.dispatch(method, params);
+        if started.elapsed() >= SLOW {
+            self.note_speed(&format!("{method} {}ms", started.elapsed().as_millis()));
+        }
         // 出了问题能查：只记方法名、固定错误码和耗时。没登录、填错内容这类日常提示不记。
         if let Err(e) = &result
             && !matches!(e.code, ErrorCode::NotAuthenticated | ErrorCode::InvalidRequest)
@@ -250,6 +269,11 @@ impl App {
             hy_core::diagnostics::append(&self.data_dir.join("hongyan-errors.log"), &line);
         }
         result
+    }
+
+    /// 快慢的记录：只有步骤或方法名和毫秒数。
+    pub fn note_speed(&self, line: &str) {
+        hy_core::diagnostics::append(&self.data_dir.join("hongyan-speed.log"), line);
     }
 
     fn dispatch(&self, method: &str, params: &Map<String, Value>) -> AppResult<Value> {
@@ -292,6 +316,7 @@ impl App {
                 a.bool_or("unread_only", false)?,
             )?)?,
             "openMessage" => self.open_message(a.str("mid")?, a.opt_bool("mark_read")?)?,
+            "markOpened" => json!(self.account()?.mail.settle_read(a.str("mid")?)),
             "certificateStatus" => self.certificates().status(),
             "forgetCertificate" => {
                 let text = |k: &str| params.get(k).and_then(Value::as_str);
@@ -399,6 +424,7 @@ impl App {
     }
 
     pub fn login(&self, server: &str, username: &str, password: &str, remember: bool) -> AppResult<Value> {
+        let _one = guard(&self.opening);
         let server = Some(server.trim()).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_SERVER).to_owned();
         let username = username.trim().to_owned();
         if username.is_empty() || password.is_empty() {
@@ -414,18 +440,23 @@ impl App {
     }
 
     /// 快速启动：先打开加密缓存显示上次的邮箱，第一次需要服务器时再登录；离线时缓存照样显示。
+    /// 宿主一启动就先做一次，界面来问时等它做完直接用，不做两遍。
     pub fn auto_login(&self) -> AppResult<Value> {
+        let _one = guard(&self.opening);
         let saved = self.read_login().ok_or_else(|| AppError::new(ErrorCode::NotAuthenticated))?;
         let text = |k: &str| saved.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
         if text("password").is_empty() {
             return Err(AppError::new(ErrorCode::NotAuthenticated));
         }
+        if !self.account().is_ok_and(|a| a.username == text("username")) {
+            self.open_account(&text("server"), &text("username"), false)?;
+        }
         self.online.defer(Login { server: text("server"), username: text("username"), password: text("password") });
-        self.open_account(&text("server"), &text("username"), false)?;
         self.profile()
     }
 
     pub fn logout(&self, forget: bool) -> AppResult<Value> {
+        let _one = guard(&self.opening); // 启动时的自动登录先完，免得它把刚退出的账号又打开。
         self.online.logout();
         if forget {
             let saved = self.saved_login();
@@ -476,6 +507,7 @@ impl App {
 
     /// 缓存解不开、用户同意重建之后：把旧缓存改名留在原处（从不删除，找回密钥还能用），下次登录建新的。
     fn rebuild_cache(&self, server: &str, username: &str) -> AppResult<Value> {
+        let _one = guard(&self.opening);
         let saved = self.saved_login();
         let or_saved = |given: &str, k: &str| match given.trim() {
             "" => saved[k].as_str().unwrap_or_default().to_owned(),
@@ -558,8 +590,18 @@ impl App {
 
     /// 发件地址和显示名从服务器读（存进缓存供下次启动）；读不到就保留已有的。
     fn refresh_identity(&self, account: &Account) {
+        // 会话失效要传出去，才会重新登录再读；别的失败各算各的，下次收信再读。
+        fn read<T>(r: AppResult<T>) -> AppResult<Option<T>> {
+            match r {
+                Err(e) if online::REAUTH.contains(&e.code) => Err(e),
+                other => Ok(other.ok()),
+            }
+        }
         let (identities, name) =
-            self.online.run(|s| Ok((s.identities().ok(), s.display_name().ok()))).unwrap_or((None, None));
+            self.online.run(|s| Ok((read(s.identities())?, read(s.display_name())?))).unwrap_or((None, None));
+        if identities.is_none() && name.is_none() {
+            return;
+        }
         account.identity_fresh.store(true, std::sync::atomic::Ordering::SeqCst);
         let mut id = guard(&account.identity);
         if let Some(mut list) = identities {
@@ -656,9 +698,10 @@ impl App {
         }
         let wanted =
             mark_read.unwrap_or_else(|| self.prefs().get("markReadOnOpen").and_then(Value::as_bool).unwrap_or(true));
-        if wanted && account.mail.mark_read_on_open(mid) {
+        // 告诉服务器要等一个来回：正文先显示，界面随后调 markOpened。
+        if wanted && account.mail.marks_read_on_open(mid) {
             view["flags"]["read"] = json!(true);
-            view["markedRead"] = json!(true);
+            view["marking"] = json!(true);
         }
         Ok(view)
     }

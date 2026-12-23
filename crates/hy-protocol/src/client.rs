@@ -198,7 +198,7 @@ impl Coremail {
     pub fn login(base_url: &str, uid: &str, password: &str, http: Arc<dyn Client>) -> AppResult<Self> {
         let session = Session::new(base_url, http)?;
         session.login(uid, password)?;
-        let me = Self { session, folder_ids: Mutex::default(), zone: Mutex::default(), root_name: Mutex::default() };
+        let me = Self::over(session);
         match me.list_folders(&Mailbox::own()) {
             Ok(_) => Ok(me),
             Err(e) => {
@@ -209,6 +209,16 @@ impl Coremail {
                 })
             }
         }
+    }
+
+    fn over(session: Session) -> Self {
+        Self { session, folder_ids: Mutex::default(), zone: Mutex::default(), root_name: Mutex::default() }
+    }
+
+    /// 接着用上次的会话，不联网；它已失效时第一次请求答 `SESSION_EXPIRED`。记录不能用时 None。
+    pub fn resume(base_url: &str, saved: &Value, http: Arc<dyn Client>) -> Option<Self> {
+        let session = Session::new(base_url, http).ok()?;
+        session.restore(saved).then(|| Self::over(session))
     }
 
     pub fn session(&self) -> &Session {
