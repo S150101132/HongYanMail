@@ -111,8 +111,8 @@ pub fn sent_notice(results: &[Value]) -> Option<(String, String, NoticeTarget)> 
     Some((pick("邮件已发送", "Message sent").to_owned(), subject(done).to_owned(), NoticeTarget::None))
 }
 
-/// 收一次信；成功后补发离线发件箱（原 internal:poll / internal:flush）。断网时 15 秒后重试。收到了是 true。
-pub fn poll(app: &Arc<App>, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Sender<Job>) -> bool {
+/// 收一次信；成功后补发离线发件箱（原 internal:poll / internal:flush）。断网时 15 秒后重试。收到了就调用 `got`。
+pub fn poll(app: &Arc<App>, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Sender<Job>, got: impl FnOnce()) {
     POLL_WAITING.store(false, Ordering::SeqCst);
     let emit = |name: &str, value: &Value| {
         let _ = proxy.send_event(UserEvent::Event(name.into(), value.to_string()));
@@ -129,6 +129,7 @@ pub fn poll(app: &Arc<App>, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Se
                 .collect();
             let background = app.clone();
             std::thread::spawn(move || background.prefetch(&ids, 20));
+            got();
             if let Ok(flushed) = app.call("flushOutbox", &Map::new())
                 && flushed["results"].as_array().is_some_and(|r| !r.is_empty())
             {
@@ -147,10 +148,8 @@ pub fn poll(app: &Arc<App>, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Se
                 });
             }
             emit("syncError", &error_payload(&e));
-            return false;
         }
     }
-    true
 }
 
 #[cfg(test)]

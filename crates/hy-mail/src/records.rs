@@ -65,6 +65,22 @@ impl Records {
         }
     }
 
+    /// 一份记录现在的大小和修改时间（纳秒）：没变就不用再读。
+    pub fn stamp(&self, id: &str) -> Option<(u64, u64)> {
+        let meta = std::fs::metadata(self.path(id).ok()?).ok()?;
+        let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some((meta.len(), u64::try_from(since.as_nanos()).ok()?))
+    }
+
+    /// 记录旁边的目录文件（不是 `.bin`，不会当成记录）；读不出就当没有。
+    pub fn read_index<T: DeserializeOwned>(&self) -> Option<T> {
+        hy_vault::read_protected(&*self.protector, &self.dir.join("index.dat")).ok().flatten()
+    }
+
+    pub fn write_index<T: Serialize>(&self, value: &T) {
+        let _ = hy_vault::write_protected(&*self.protector, &self.dir.join("index.dat"), value);
+    }
+
     /// 全部 id（按名字排序）和修改时间。目录不存在时为空。
     pub fn list(&self) -> Vec<(String, std::time::SystemTime)> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {

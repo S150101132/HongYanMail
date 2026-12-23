@@ -136,3 +136,39 @@ fn an_interrupted_send_is_unknown_after_restart() {
     assert_eq!(ok(ob.request_send(&draft(1))).local_id, "j1", "the unsure version is not sent again");
     assert_eq!(fake.delivered.load(Ordering::SeqCst), 0);
 }
+
+/// 目录只省去重读：改过的记录要重读，中断的照样恢复，目录坏了就重建。
+#[test]
+fn the_index_never_outlives_the_records() {
+    let scratch = Scratch::new("outbox-index");
+    let fake = Arc::new(FakeDelivery::default());
+    let ob = outbox(&scratch, &fake);
+    let sent = ok(ob.request_send(&draft(1)));
+    let dir = scratch.0.join("sends");
+    let index = dir.join("index.dat");
+    assert!(index.exists());
+    // 上次停在提交中：记录变了，目录里还是旧的。
+    let file = dir.join(format!("{}.bin", sent.local_id));
+    let mut job: Value = ok(serde_json::from_slice(&ok(std::fs::read(&file))));
+    job["state"] = json!("Submitting");
+    ok(std::fs::write(&file, job.to_string()));
+    let again = outbox(&scratch, &fake);
+    assert_eq!(again.review_jobs().len(), 1);
+    assert_eq!(ok(again.load(&sent.local_id)).state, "Unknown");
+    // 原件一时读不出：仍然认得它，不会再发，也不重复提醒。
+    let kept = ok(std::fs::read(&file));
+    ok(std::fs::write(&file, b"busy"));
+    assert!(again.request_send(&draft(1)).is_err() && again.request_send(&draft(2)).is_err());
+    assert_eq!((again.review_jobs().len(), again.unreadable().len()), (1, 0));
+    assert!(outbox(&scratch, &fake).request_send(&draft(2)).is_err());
+    assert_eq!(fake.delivered.load(Ordering::SeqCst), 1);
+    ok(std::fs::write(&file, kept));
+    // 目录坏了：照样认得发过的版本，不再发。
+    ok(std::fs::write(&index, b"broken"));
+    let third = outbox(&scratch, &fake);
+    assert_eq!(ok(third.request_send(&draft(1))).local_id, sent.local_id);
+    assert_eq!(fake.delivered.load(Ordering::SeqCst), 1);
+    // 记录没了，目录里也不留。
+    ok(std::fs::remove_file(&file));
+    assert!(third.review_jobs().is_empty());
+}

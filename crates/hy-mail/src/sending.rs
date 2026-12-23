@@ -394,10 +394,10 @@ impl Sending {
             .outbox
             .review_jobs()
             .into_iter()
-            .map(|j| ReviewRow {
-                id: j.local_id,
-                local_id: j.draft.local_id,
-                subject: j.draft.subject,
+            .map(|(id, j)| ReviewRow {
+                id,
+                local_id: j.draft_id,
+                subject: j.subject,
                 at: j.submitted_at.unwrap_or_default().chars().take(16).collect::<String>().replace('T', " "),
                 state: j.state,
             })

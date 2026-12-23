@@ -409,11 +409,11 @@ fn main() -> wry::Result<()> {
                         let _ = proxy.send_event(UserEvent::Reply(win, id, ok, payload));
                     }
                     Job::Poll if LEAVING.load(Ordering::SeqCst) => {}
-                    Job::Poll => {
-                        if poll(&app, &proxy, &again) && std::mem::take(&mut first) {
+                    Job::Poll => poll(&app, &proxy, &again, || {
+                        if std::mem::take(&mut first) {
                             speed("mail");
                         }
-                    }
+                    }),
                     Job::Last(done) => {
                         let _ = done.send(());
                         break;

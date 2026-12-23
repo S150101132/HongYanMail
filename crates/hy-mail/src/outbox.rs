@@ -13,9 +13,9 @@ use hy_core::{AppError, AppResult, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendJob {
@@ -58,6 +58,45 @@ mod optional_base64 {
     }
 }
 
+/// 一份发件记录里常要看的几样。记录带着整封信和附件，全部解密一遍要好几秒，所以另存一份目录；
+/// 只有已经定了的（不会再变）、大小和修改时间也对得上的才用，否则重读那一份。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    stamp: Option<(u64, u64)>,
+    pub state: String,
+    pub draft_id: String,
+    pub revision: i64,
+    pub subject: String,
+    pub submitted_at: Option<String>,
+}
+
+impl Entry {
+    fn of(job: &SendJob, stamp: Option<(u64, u64)>) -> Self {
+        Self {
+            stamp,
+            state: job.state.clone(),
+            draft_id: job.draft.local_id.clone(),
+            revision: job.draft.revision,
+            subject: job.draft.subject.clone(),
+            submitted_at: job.submitted_at.clone(),
+        }
+    }
+
+    /// 不用再读的：状态不会再变，文件也没动过。不确定的每次都看原件。
+    fn settled(&self, now: Option<(u64, u64)>) -> bool {
+        ["Accepted", "Reviewed", "Failed"].contains(&self.state.as_str()) && now.is_some() && self.stamp == now
+    }
+}
+
+#[derive(Default)]
+struct Index {
+    /// 第一次用到时才读，并恢复上次中断的记录。
+    opened: bool,
+    entries: BTreeMap<String, Entry>,
+    /// 读不出的记录：可能只是一时被别的程序占着，每次都再试。
+    unreadable: Vec<String>,
+}
+
 /// 结果不确定、等用户核对的状态。
 const UNSURE: [&str; 2] = ["Unknown", "Reconciling"];
 
@@ -91,8 +130,7 @@ pub struct Outbox {
     records: Records,
     delivery: Arc<dyn Delivery>,
     build_smime: BuildSmime,
-    /// (草稿 id, 版本) → 发件记录：同一版本只提交一次。
-    snapshots: Mutex<HashMap<(String, i64), String>>,
+    index: Mutex<Index>,
     sending: Mutex<()>,
 }
 
@@ -116,82 +154,108 @@ fn persist_failed(code: ErrorCode) -> AppError {
 }
 
 impl Outbox {
-    /// 打开时先恢复中断的记录。
+    /// 不读记录：第一次用到时才读目录、恢复中断的记录（见 `index`）。
     pub fn new(
         dir: &Path,
         protector: Arc<dyn hy_vault::Protector>,
         delivery: Arc<dyn Delivery>,
         build_smime: BuildSmime,
     ) -> Self {
-        let me = Self {
+        Self {
             records: Records::new(dir, protector),
             delivery,
             build_smime,
-            snapshots: Mutex::new(HashMap::new()),
+            index: Mutex::default(),
             sending: Mutex::new(()),
-        };
-        let jobs = me.recover();
-        *lock(&me.snapshots) = jobs
-            .into_iter()
-            .filter(|j| j.state != "Failed")
-            .map(|j| ((j.draft.local_id, j.draft.revision), j.local_id))
-            .collect();
-        me
+        }
     }
 
     fn persist(&self, job: &SendJob) -> AppResult<()> {
-        self.records.write(&job.local_id, job)
+        let mut index = lock(&self.index); // 写和读目录错开：Windows 上正被读的文件换不掉。
+        self.records.write(&job.local_id, job)?;
+        if index.opened {
+            let stamp = self.records.stamp(&job.local_id);
+            index.entries.insert(job.local_id.clone(), Entry::of(job, stamp));
+            self.records.write_index(&index.entries);
+        }
+        Ok(())
     }
 
     pub fn load(&self, local_id: &str) -> AppResult<SendJob> {
+        drop(self.index());
         self.records.read(local_id)?.ok_or_else(|| ErrorCode::InvalidLocalId.into())
     }
 
-    fn jobs(&self) -> Vec<SendJob> {
-        self.records.list().into_iter().filter_map(|(id, _)| self.records.read::<SendJob>(&id).ok().flatten()).collect()
+    /// 和文件夹对过的目录：只读新的和变了的记录。第一次用到时恢复中断的：提交中/核对中 → Unknown；准备中 → Failed。
+    fn index(&self) -> MutexGuard<'_, Index> {
+        let mut index = lock(&self.index);
+        let first = !index.opened;
+        if first {
+            index.entries = self.records.read_index().unwrap_or_default();
+        }
+        let before = index.entries.clone();
+        let old = std::mem::take(&mut index.entries);
+        index.unreadable.clear();
+        for (id, _) in self.records.list() {
+            let stamp = self.records.stamp(&id);
+            if let Some(entry) = old.get(&id).filter(|e| e.settled(stamp)) {
+                index.entries.insert(id, entry.clone());
+                continue;
+            }
+            match self.records.read::<SendJob>(&id) {
+                Ok(Some(mut job)) => {
+                    let next = match job.state.as_str() {
+                        "Submitting" | "Reconciling" => "Unknown",
+                        "Preparing" => "Failed",
+                        _ => "",
+                    };
+                    let mut entry = Entry::of(&job, stamp);
+                    if first && !next.is_empty() {
+                        job.state = next.to_owned();
+                        if self.records.write(&id, &job).is_ok() {
+                            entry = Entry::of(&job, self.records.stamp(&id));
+                        }
+                    }
+                    index.entries.insert(id, entry);
+                }
+                Ok(None) => {} // 刚被删掉。
+                // 目录里认得它：留着，宁可这次发不出，也不当成没发过；下次再读原件。
+                Err(_) => match old.get(&id) {
+                    Some(known) => drop(index.entries.insert(id, Entry { stamp: None, ..known.clone() })),
+                    None => index.unreadable.push(id),
+                },
+            }
+        }
+        index.opened = true;
+        if index.entries != before {
+            self.records.write_index(&index.entries);
+        }
+        index
     }
 
     /// 读不出的发件记录（原文件保留）：可能是一次不确定的发送，界面要提示用户核对。
     pub fn unreadable(&self) -> Vec<String> {
-        self.records
-            .list()
-            .into_iter()
-            .filter(|(id, _)| !matches!(self.records.read::<SendJob>(id), Ok(Some(_))))
-            .map(|(id, _)| id)
-            .collect()
-    }
-
-    /// 中断的记录：提交中/核对中 → Unknown；准备中 → Failed。
-    pub fn recover(&self) -> Vec<SendJob> {
-        let _g = self.records.guard();
-        let mut out = Vec::new();
-        for mut job in self.jobs() {
-            let next = match job.state.as_str() {
-                "Submitting" | "Reconciling" => Some("Unknown"),
-                "Preparing" => Some("Failed"),
-                _ => None,
-            };
-            if let Some(state) = next {
-                job.state = state.to_owned();
-                let _ = self.persist(&job);
-            }
-            out.push(job);
-        }
-        out
+        self.index().unreadable.clone()
     }
 
     /// 发送一个已保存的草稿版本。同一版本重复调用返回同一条记录，不会发两次。
     /// 准备阶段的错误记为 Failed（登录失效另外向上报）；提交后拿不到确定回执记为 Unknown。
     pub fn request_send(&self, draft: &Draft) -> AppResult<SendJob> {
         let _sending = lock(&self.sending);
-        let key = (draft.local_id.clone(), draft.revision);
-        if let Some(id) = lock(&self.snapshots).get(&key).cloned() {
+        // 同一版本只提交一次。锁在手里，停在“准备中”的不是正在发，是没发出（和 Failed 一样可以重发）。
+        let same = |e: &Entry| {
+            e.draft_id == draft.local_id
+                && e.revision == draft.revision
+                && !["Failed", "Preparing"].contains(&e.state.as_str())
+        };
+        let sent = self.index().entries.iter().find(|(_, e)| same(e)).map(|(id, _)| id.clone());
+        if let Some(id) = sent {
             return self.load(&id);
         }
         // 这份草稿有一次结果不确定的发送：用户核对（标记已核对）之前，任何版本都不再提交。
         // 锁在手里，没有提交在进行：停在“提交中”的记录（最后一次落盘失败）也算不确定。
-        if let Some(unsure) = self.unsure(true).into_iter().find(|j| j.draft.local_id == draft.local_id) {
-            return Ok(unsure);
+        if let Some(unsure) = self.unsure(true).into_iter().find(|(_, e)| e.draft_id == draft.local_id) {
+            return self.load(&unsure.0);
         }
         let mut job = SendJob {
             local_id: new_id(),
@@ -206,16 +270,13 @@ impl Outbox {
             failure_code: None,
         };
         self.persist(&job)?;
-        lock(&self.snapshots).insert(key.clone(), job.local_id.clone());
         let prepared = match self.prepare(draft, &mut job) {
             Ok(p) => p,
             Err(e) => {
                 // 这里还没提交：用户可以放心重发。
                 job.state = "Failed".into();
                 job.failure_code = Some(e.code.as_str().to_owned());
-                let written = self.persist(&job);
-                lock(&self.snapshots).remove(&key);
-                written?;
+                self.persist(&job)?;
                 if matches!(e.code, ErrorCode::SessionExpired | ErrorCode::NotAuthenticated) {
                     return Err(e);
                 }
@@ -224,10 +285,7 @@ impl Outbox {
         };
         job.state = "Submitting".into();
         job.submitted_at = Some(chrono::Utc::now().to_rfc3339());
-        if let Err(e) = self.persist(&job) {
-            lock(&self.snapshots).remove(&key); // 还没提交。
-            return Err(e);
-        }
+        self.persist(&job)?; // 失败时还没提交，记录停在“准备中”，可以重发。
         let response = match &job.payload {
             Some(payload) => self.delivery.submit_encrypted(&prepared, payload, draft),
             None => self.delivery.deliver(&prepared, draft),
@@ -263,16 +321,22 @@ impl Outbox {
     }
 
     /// 结果不确定、等用户去“已发送”核对的记录（只读，不改别的线程可能正在提交的记录）。
-    pub fn review_jobs(&self) -> Vec<SendJob> {
+    pub fn review_jobs(&self) -> Vec<(String, Entry)> {
         // 没有发送在进行时，“提交中”的记录就是卡住的（落盘失败），也要用户核对。
-        let idle = self.sending.try_lock().is_ok();
-        self.unsure(idle)
+        let idle = self.sending.try_lock();
+        self.unsure(idle.is_ok())
     }
 
-    fn unsure(&self, stuck_submitting: bool) -> Vec<SendJob> {
+    fn unsure(&self, stuck_submitting: bool) -> Vec<(String, Entry)> {
         let unsure = |s: &str| UNSURE.contains(&s) || (stuck_submitting && s == "Submitting");
-        let mut jobs: Vec<SendJob> = self.jobs().into_iter().filter(|j| unsure(&j.state)).collect();
-        jobs.sort_by(|a, b| a.submitted_at.cmp(&b.submitted_at));
+        let mut jobs: Vec<(String, Entry)> = self
+            .index()
+            .entries
+            .iter()
+            .filter(|(_, e)| unsure(&e.state))
+            .map(|(id, e)| (id.clone(), e.clone()))
+            .collect();
+        jobs.sort_by(|a, b| a.1.submitted_at.cmp(&b.1.submitted_at));
         jobs
     }
 
