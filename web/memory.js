@@ -5,7 +5,7 @@
    the person popover's extra lines and the project list in 设置 → AI 助手. Facts are plain
    text only (esc). Loaded after understand.js and contacts.js. */
 
-const MEM = { recent: new Map(), week: 0, weekOpen: false, brief: null, weekAll: new Set() };  // recent: project -> memoryRecent result (or a promise)
+const MEM = { recent: new Map(), week: 0, brief: null, weekAll: new Set() };  // recent: project -> memoryRecent result (or a promise)
 // brief: the AI summary of the week shown ({key, data | loading | failed}); weekAll: projects showing every fact
 const MEM_TYPE = { status: T('进展'), decision: T('决定'), owner: T('分工'), date: T('日期'), other: T('其他') };
 function memReset() { MEM.recent.clear(); }
@@ -76,15 +76,18 @@ async function memFollowup(m) {
     idea: '跟进：这是我之前发出的邮件，对方几天没有回复。礼貌地询问进展或请对方回复，简短，不要重复原文内容', note: '', allow_encrypted: false } } } : {});
 }
 async function memNoFollow(mid) {
+  const saved = UC.wait && UC.wait.get(mid);
   const set = async (undo) => {
     await api('followupDismiss', { mid, undo });
+    if (undo) { if (saved) { UC.wait = UC.wait || new Map(); UC.wait.set(mid, saved); } }
+    else if (UC.wait) UC.wait.delete(mid);
     if (S.local === 'u-wait') await showUnderstand('wait', true);
+    else if (S.local === 'today' && typeof TD !== 'undefined' && TD.sub === 'wait') await showToday('wait', true);
     ucRefreshStatus();
     if (S.message) renderUcStrip(S.message);
   };
   try {
     await set(false);
-    if (UC.wait) UC.wait.delete(mid);
     toast(T('已从「在等别人」中移除'), { ms: 8000, action: { label: T('撤销'), run: () => set(true).catch(fail) } });
   } catch (err) { fail(err); }
 }
@@ -92,6 +95,12 @@ async function memNoFollow(mid) {
 // ---------------------------------------------------------------- a project's memory (时间线)
 async function memTimeline(project) {
   let data, only = '';
+  const pending = new Map();  // fact_id -> 'wrong' | 'stale' while waiting out the undo toast
+  const applyPending = (d) => ({
+    ...d,
+    facts: d.facts.filter((f) => pending.get(f.id) !== 'wrong')
+      .map((f) => pending.get(f.id) === 'stale' ? { ...f, state: 'superseded' } : f),
+  });
   try { data = await api('memoryFacts', { project }); } catch (err) { fail(err); return; }
   const tag = (f) => f.project !== data.project ? `<span class="mem-sys">${esc(f.project)}</span>` : '';
   const state = { current: '', superseded: T('已更新'), pending: T('待确认'), wrong: '' };
@@ -104,30 +113,55 @@ async function memTimeline(project) {
   const html = () => bar() + (shown().length ? '<ul class="mem-facts">' + shown().map((f) => `<li class="mem-fact ${f.state}" data-fact="${esc(f.id)}">
       <div class="mem-head">${tag(f)}<span class="mem-type">${MEM_TYPE[f.type] || f.type}</span><span class="muted small">${esc(f.date)}</span>
         ${state[f.state] ? `<span class="mem-state">${state[f.state]}</span>` : ''}${f.actor === 'user' ? `<span class="mem-state">${T('你写的')}</span>` : ''}
-        <span class="spacer"></span>${f.state === 'pending' ? `<button class="btn ghost sm" data-fa="accept">${T('接受')}</button><button class="btn ghost sm" data-fa="reject">${T('不接受')}</button>`
+        <span class="spacer"></span>${f.state === 'pending' ? `<button class="btn ghost sm" data-fa="accept">${T('采纳')}</button><button class="btn ghost sm" data-fa="reject">${T('不用')}</button>`
           : f.state === 'current' ? `<button class="icon-btn sm" data-fa="menu" title="${T('纠正这条记忆')}"><i data-icon="more"></i></button>` : ''}</div>
       <div class="mem-text">${esc(f.text)}</div>${f.was ? `<div class="muted small">${T`之前：${esc(f.was)}`}</div>` : ''}
       ${f.sources.length ? `<div class="muted small mem-src">${T`出处：${source(f)}`}</div>` : ''}</li>`).join('') + '</ul>'
     : `<p class="muted">${T('这里还没有记下事实。鸿雁理解新邮件时会自动记下。')}</p>`);
-  const close = $('#prompt .modal-foot [data-close]');
-  close.textContent = T('关闭');
-  const dlg = promptDialog({ title: T`工作记忆 · ${data.project}`, body: `<div id="mem-timeline">${html()}</div>` }).finally(() => { close.textContent = T('取消'); });
+  const dlg = promptDialog({ title: T`工作记忆 · ${data.project}`, body: `<div id="mem-timeline">${html()}</div>` });
+  const redraw = () => {
+    const root = $('#mem-timeline'); if (!root) return;
+    const list = $('.mem-facts', root), top = list ? list.scrollTop : 0;
+    root.innerHTML = html(); wire();
+    const next = $('.mem-facts', root); if (next) next.scrollTop = top;
+  };
   const wire = () => {
     const root = $('#mem-timeline'); if (!root) return;
     renderIcons(root);
     $$('[data-mid]', root).forEach((a) => (a.onclick = () => { $('#prompt [data-close]').click(); memOpenMail(a.dataset.mid); }));
-    $$('[data-only]', root).forEach((b) => (b.onclick = () => { only = b.dataset.only; root.innerHTML = html(); wire(); }));
+    $$('[data-only]', root).forEach((b) => (b.onclick = () => { only = b.dataset.only; redraw(); }));
     $$('[data-whole]', root).forEach((b) => (b.onclick = async () => {
-      try { data = await api('memoryFacts', { project: b.dataset.whole }); only = ''; $('#prompt-title').textContent = T`工作记忆 · ${data.project}`; root.innerHTML = html(); wire(); }
+      try { data = applyPending(await api('memoryFacts', { project: b.dataset.whole })); only = ''; $('#prompt-title').textContent = T`工作记忆 · ${data.project}`; redraw(); }
       catch (err) { fail(err); }
     }));
     $$('[data-fa]', root).forEach((b) => (b.onclick = async (e) => {
       const id = b.closest('[data-fact]').dataset.fact;
       const run = async (action, text = '') => {
+        if (action === 'wrong' || action === 'stale') {
+          const idx = data.facts.findIndex((f) => f.id === id); if (idx < 0) return;
+          const orig = { ...data.facts[idx] };
+          pending.set(id, action);
+          if (action === 'wrong') data.facts.splice(idx, 1); else data.facts[idx] = { ...orig, state: 'superseded' };
+          redraw();
+          afterUndo(action === 'wrong' ? T('已标为不对') : T('已标为已过时'), async () => {
+            if (pending.get(id) !== action) return;
+            try {
+              await api('memoryCorrect', { fact_id: id, action, text: '' });
+              pending.delete(id); memReset(); if (S.message) renderUcStrip(S.message);
+            } catch (err) { pending.delete(id); fail(err); }
+          }, () => {
+            if (pending.get(id) !== action) return;
+            pending.delete(id);
+            if (action === 'wrong') data.facts.splice(Math.min(idx, data.facts.length), 0, orig);
+            else { const cur = data.facts.findIndex((f) => f.id === id); if (cur >= 0) data.facts[cur] = orig; }
+            redraw();
+          });
+          return;
+        }
         try {
           await api('memoryCorrect', { fact_id: id, action, text });
-          data = await api('memoryFacts', { project: data.project });
-          memReset(); root.innerHTML = html(); wire(); if (S.message) renderUcStrip(S.message);
+          data = applyPending(await api('memoryFacts', { project: data.project }));
+          memReset(); redraw(); if (S.message) renderUcStrip(S.message);
         }
         catch (err) { fail(err); }
       };
@@ -140,9 +174,12 @@ async function memTimeline(project) {
           const li = b.closest('[data-fact]'), text = $('.mem-text', li).textContent;
           $('.mem-text', li).innerHTML = `<input class="mem-edit" maxlength="80" value="${esc(text)}"><button class="btn ghost sm">${T('保存')}</button>`;
           const input = $('.mem-edit', li); input.focus(); input.select();
-          const save = () => input.value.trim() && input.value.trim() !== text ? run('edit', input.value.trim()) : (root.innerHTML = html(), wire());
+          const save = () => input.value.trim() && input.value.trim() !== text ? run('edit', input.value.trim()) : redraw();
           $('button', $('.mem-text', li)).onclick = save;
-          input.onkeydown = (k) => { if (k.key === 'Enter') { k.preventDefault(); save(); } };
+          input.onkeydown = (k) => {
+            if (k.key === 'Enter' && !k.isComposing) { k.preventDefault(); k.stopPropagation(); save(); }
+            else if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); redraw(); }
+          };
         } }]);
       void e;
     }));
@@ -157,16 +194,14 @@ function memOpenMail(mid) {
 }
 
 // ---------------------------------------------------------------- 本周你需要知道的 (今天 → 本周概括)
-async function memTop(kind) {
-  const top = $('#uc-top');
-  if (kind !== 'week') { top.classList.add('hidden'); top.innerHTML = ''; return; }
+async function memWeek() {
   let week;
-  try { week = await api('memoryWeek', { offset: MEM.week }); } catch (err) { top.classList.add('hidden'); return; }
+  try { week = await api('memoryWeek', { offset: MEM.week }); } catch (err) { return; }
   if (!memWeekHere()) return;
+  const host = $('#td-week');
+  if (!host) return;
   const count = week.groups.reduce((n, g) => n + g.facts.length, 0);
   const label = MEM.week ? T('上周') : T('本周');
-  if (!count && !MEM.week && !MEM.weekOpen) { top.classList.add('hidden'); top.innerHTML = ''; return; }
-  top.classList.remove('hidden');
   const key = `${MEM.week}|${week.from}|${count}`, brief = MEM.brief && MEM.brief.key === key ? MEM.brief : null;
   const fact = (f, g) => `<li>${f.project !== g.project ? `<span class="mem-sys">${esc(f.project)}</span>` : ''}<span class="mem-type">${MEM_TYPE[f.type] || f.type}</span>${esc(f.text)}${f.was ? `<span class="muted small">${T`（之前：${esc(f.was)}）`}</span>` : ''}` +
     `${f.state === 'superseded' ? `<span class="muted small">${T('（后来又更新了）')}</span>` : ''}</li>`;
@@ -178,34 +213,32 @@ async function memTop(kind) {
     return `<div class="mem-week-group"><a class="mem-week-project" data-mw="project" data-project="${esc(g.project)}">${esc(g.project)}</a>${head}` +
       (all ? `<ul class="mem-week-all">${g.facts.map((f) => fact(f, g)).join('')}</ul>` : '') + more + '</div>';
   };
-  top.innerHTML = `<div class="mem-week-head" data-mw="toggle"><i data-icon="chevron" class="mem-chev${MEM.weekOpen ? ' open' : ''}"></i><b>${T`${label}你需要知道的`}</b>` +
-    `<span class="muted small">${count ? T`${week.groups.length} 个项目 · ${count} 条` : T('没有新的事实')}${T`（${esc(week.from.slice(5))} – ${esc(week.to.slice(5))}）`}</span><span class="spacer"></span>` +
+  host.innerHTML = `<div class="mem-week-head"><b>${T`${label}你需要知道的`}</b>` +
+    `<span class="muted small">${count ? T`${week.groups.length} 个项目 · ${count} 条` : T('没有新的事实')}${week.from ? T`（${esc(week.from.slice(5))} – ${esc(week.to.slice(5))}）` : ''}</span><span class="spacer"></span>` +
     `<button class="btn ghost sm" data-mw="other">${MEM.week ? T('本周') : T('上周')}</button></div>` +
-    (MEM.weekOpen ? '<div class="mem-week">' + week.groups.map(group).join('') +
-      (brief && brief.data ? `<p class="muted small mem-week-foot">${T`AI 概括 · ${esc(brief.data.at || '')}`}<a data-mw="refresh">${T('重新概括')}</a></p>` : '') + '</div>' : '');
-  renderIcons(top);
-  $$('[data-mw]', top).forEach((b) => (b.onclick = (e) => {
+    `<div class="mem-week">` + week.groups.map(group).join('') +
+      (brief && brief.data ? `<p class="muted small mem-week-foot">${T`AI 概括 · ${esc(brief.data.at || '')}`}<a data-mw="refresh">${T('重新概括')}</a></p>` : '') + '</div>';
+  renderIcons(host);
+  $$('[data-mw]', host).forEach((b) => (b.onclick = (e) => {
     e.stopPropagation();
-    if (b.dataset.mw === 'toggle') MEM.weekOpen = !MEM.weekOpen;
-    else if (b.dataset.mw === 'other') { MEM.week = MEM.week ? 0 : 1; MEM.weekOpen = true; }
+    if (b.dataset.mw === 'other') MEM.week = MEM.week ? 0 : 1;
     else if (b.dataset.mw === 'all') { MEM.weekAll.has(b.dataset.project) ? MEM.weekAll.delete(b.dataset.project) : MEM.weekAll.add(b.dataset.project); }
     else if (b.dataset.mw === 'refresh') { memBrief(key, true); return; }
     else { memTimeline(b.dataset.project); return; }
-    memTop('week');
+    memWeek();
   }));
-  if (MEM.weekOpen && count && !brief) memBrief(key, false);
+  tdUpdateEmpty();
+  if (count && !brief) memBrief(key, false);
 }
 // The AI summary of the week: asked once per week and set of facts (the backend keeps it too);
 // without AI, or when it fails, each project shows its few key facts instead.
 function memBrief(key, refresh) {
   MEM.brief = { key, loading: true };
-  memTop('week');
+  memWeek();
   api('memoryWeekBrief', { offset: MEM.week, refresh }).then((data) => ({ key, data }), () => ({ key, failed: true })).then((done) => {
-    if (MEM.brief && MEM.brief.key === key) { MEM.brief = done; if (memWeekHere()) memTop('week'); }
+    if (MEM.brief && MEM.brief.key === key) { MEM.brief = done; if (memWeekHere()) memWeek(); }
   });
 }
-const _memRenderUcNav = renderUcNav;
-renderUcNav = function () { _memRenderUcNav(); if (!memWeekHere() && !$('#uc-top').classList.contains('hidden')) memTop(''); };
 // 本周概括 (R2a): shown on 今天 → 本周概括, no longer above the inbox's 知会.
 function memWeekHere() { return S.local === 'today' && typeof TD !== 'undefined' && TD.sub === 'week'; }
 
@@ -230,12 +263,30 @@ window.personExtra = async function (pop, person) {
 
 // ---------------------------------------------------------------- 设置 → 工作记忆 (the project list)
 $('#mem-facts').onchange = async () => {
-  try { S.prefs = await api('setPrefs', { values: { memoryFacts: $('#mem-facts').checked } }); memReset(); if (S.message) renderUcStrip(S.message); } catch (err) { fail(err); }
+  try { S.prefs = await api('setPrefs', { values: { memoryFacts: $('#mem-facts').checked } }); settingsSaved(); memReset(); if (S.message) renderUcStrip(S.message); } catch (err) { fail(err); }
 };
 async function renderMemProjects(on) {
   const box = $('#mem-projects');
-  $('#mem-add').disabled = $('#mem-new').disabled = !on;
-  if (!on) { box.innerHTML = `<p class="muted small">${T('开启「理解新邮件」后可用。')}</p>`; return; }
+  const factsRow = $('#mem-facts').closest('label');
+  if (factsRow) factsRow.classList.toggle('hidden', !on);
+  const addRow = $('#mem-add').closest('.mem-add');
+  if (addRow) addRow.classList.toggle('hidden', !on);
+  $('#mem-facts').disabled = $('#mem-add').disabled = $('#mem-new').disabled = !on;
+  if (!on) {
+    const canEnable = !UC.status || UC.status.available;
+    box.innerHTML = `<p class="muted small row-gap"><span>${T('开启「理解新邮件」后可用。')}</span>` +
+      (canEnable ? `<button class="btn sm" id="mem-enable-uc">${T('开启理解新邮件')}</button>` : '') + '</p>';
+    const btn = $('#mem-enable-uc', box);
+    if (btn) btn.onclick = async () => {
+      try {
+        UC.status = await api('setUnderstand', { state: 'on' });
+        S.prefs.understand = UC.status.state;
+        settingsSaved(); renderFolders(); renderList(); renderUcSettings();
+        if (ucOn()) ucRound();
+      } catch (err) { fail(err); }
+    };
+    return;
+  }
   let projects;
   try { projects = await api('memoryProjects'); } catch (err) { box.innerHTML = ''; return; }
   const tops = projects.filter((p) => !p.parent);
@@ -245,7 +296,7 @@ async function renderMemProjects(on) {
       ${p.parent ? '' : `<select data-mp="role" title="${T('我负责的项目里，进展默认要你知道；我关注的项目只记事实')}"><option value="own"${p.role === 'own' ? ' selected' : ''}>${T('我负责')}</option><option value="watch"${p.role === 'watch' ? ' selected' : ''}>${T('我关注')}</option></select>`}
       <button class="btn ghost sm" data-mp="view">${T('查看')}</button><button class="btn ghost sm" data-mp="rename" title="${T('改名；旧名字自动作为别名，邮件和任务里写旧名字照样归到这里')}">${T('改名')}</button>
       <button class="btn ghost sm" data-mp="alias" title="${T('把别的叫法合并到这里')}">${T('别名')}</button>
-      ${p.systems ? '' : `<button class="btn ghost sm" data-mp="parent" title="${p.parent ? T('换到别的项目，或作为独立项目') : T('作为某个项目下的系统')}">${p.parent ? T('移到…') : T('归到项目…')}</button>`}
+      ${p.systems || (!p.parent && tops.length < 2) ? '' : `<button class="btn ghost sm" data-mp="parent" title="${p.parent ? T('换到别的项目，或作为独立项目') : T('作为某个项目下的系统')}">${p.parent ? T('移到…') : T('归到项目…')}</button>`}
       ${p.source === 'manual' ? `<button class="btn ghost sm" data-mp="remove" title="${T('从名单中移除（已记下的事实保留）')}">${T('移除')}</button>` : ''}</li>`).join('') + '</ul>'
     : `<p class="muted small">${T('名单是空的：任务中心还没有未完成的任务，也没有手动添加的项目。')}</p>`;
   $$('[data-mp]', box).forEach((el) => {
@@ -254,7 +305,18 @@ async function renderMemProjects(on) {
     if (el.dataset.mp === 'role') { el.onchange = () => save({ role: el.value }); return; }
     el.onclick = async () => {
       if (el.dataset.mp === 'view') { memTimeline(name); return; }
-      if (el.dataset.mp === 'remove') { save({ remove: true }); return; }
+      if (el.dataset.mp === 'remove') {
+        api('memoryProject', { name, remove: true }).then(() => {
+          memReset(); renderMemProjects(true);
+          toast(T`已移除项目「${name}」`, { ms: 8000, action: { label: T('撤销'), run: () => {
+            const restore = { name, role: p.role };
+            if (p.parent) restore.parent = p.parent;
+            if (p.aliases && p.aliases.length) restore.aliases = p.aliases;
+            api('memoryProject', restore).then(() => { memReset(); renderMemProjects(true); toast(T('已撤销')); }).catch(fail);
+          } } });
+        }).catch(fail);
+        return;
+      }
       if (el.dataset.mp === 'parent') {
         const r = el.getBoundingClientRect();
         showMenu(r.left, r.bottom + 4, [...tops.filter((t) => t.name !== name && t.name !== p.parent).map((t) => ({ label: T`归到「${t.name}」`, icon: 'folder', run: () => save({ parent: t.name }) })),
@@ -320,11 +382,11 @@ async function renderMe() {
   for (const g of d.groups) g.title = T(g.title);
   const titles = Object.fromEntries(d.groups.map((g) => [g.key, g.title]));
   const waiting = d.entries.filter((e) => e.state === 'pending');
-  $('#me-pending').innerHTML = waiting.length ? `<div class="me-head"><b>${T`鸿雁想记住 ${waiting.length} 条`}</b><span class="muted small">${T('从最近的邮件里读到的、关于你的新情况；点「记住」才会生效')}</span></div>` +
+  $('#me-pending').innerHTML = waiting.length ? `<div class="me-head"><b>${T`鸿雁想记住 ${waiting.length} 条`}</b><span class="muted small">${T('从最近的邮件里读到的、关于你的新情况；点「采纳」才会生效')}</span></div>` +
     '<ul class="uc-rule-list me-list">' + waiting.map((e) => `<li data-me="${esc(e.id)}"><span><span class="muted small">${esc(titles[e.group])} · </span>${esc(e.text)}` +
       `${e.replaces ? `<span class="muted small">${T`（取代：${esc(e.replaces)}）`}</span>` : ''}` +
       `${e.mid ? ` <a href="#" class="small" data-me-mail="${esc(e.mid)}">${T('来源邮件')}</a>` : ''}</span>` +
-      `<button class="btn ghost sm" data-me-act="no">${T('不用')}</button><button class="btn sm" data-me-act="keep">${T('记住')}</button></li>`).join('') + '</ul>' : '';
+      `<button class="btn ghost sm" data-me-act="no">${T('不用')}</button><button class="btn sm" data-me-act="keep">${T('采纳')}</button></li>`).join('') + '</ul>' : '';
   if (!ME.busy) $('#me-draft').textContent = d.entries.length ? T('重新生成') : T('生成初版');
   $('#me-draft').title = d.entries.length ? T('再起草一次：只列出还没有的条目，已有的不会被改动') : T('AI 根据参考资料、通讯录、最近 3 个月的已发邮件和任务起草，你确认后才保存');
   for (const g of d.groups) {

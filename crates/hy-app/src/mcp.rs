@@ -21,11 +21,8 @@ impl App {
         self.data_dir.join(KEY_FILE)
     }
 
-    /// 打开时的管道名和密钥，否则 None（宿主只在有时监听）。试隐藏时也是 None。
+    /// 打开时的管道名和密钥，否则 None（宿主只在有时监听）。
     pub fn mcp_record(&self) -> Option<Record> {
-        if self.usage.is_hidden("ask.mcp") {
-            return None;
-        }
         let sealed = std::fs::read(self.mcp_path()).ok()?;
         serde_json::from_slice(&self.protector.unprotect(&sealed).ok()?).ok()
     }

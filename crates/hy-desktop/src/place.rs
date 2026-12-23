@@ -59,6 +59,16 @@ fn screen_of<'a>(p: &Place, screens: &'a [Screen]) -> Option<&'a Screen> {
     [p.w / 2, 60, p.w - 60].iter().find_map(|dx| screens.iter().find(|s| s.holds(p.x + dx, p.y.saturating_add(30))))
 }
 
+/// 读信窗口：放在主窗口所在的屏幕上，不超过屏幕可用区域（默认 980×820 逻辑像素）。
+/// `open`：已经开着几个；一个个错开，不正好叠在一起。
+pub fn reader(screen: &Screen, open: usize) -> Place {
+    let step = px(28.0, screen.scale) * i32::try_from(open % 6).unwrap_or(0);
+    let (w, h) =
+        (px(980.0, screen.scale).min(screen.w), px(820.0, screen.scale).min(screen.h - px(CHROME, screen.scale)));
+    let y = screen.y + (screen.h - h - px(CHROME, screen.scale)).max(0) / 2;
+    screen.fit(Place { x: screen.x + (screen.w - w) / 2 + step, y: y + step, w, h, max: false })
+}
+
 /// 新开的写信窗口放哪里。`main`：主窗口在哪个屏幕；`others`：已经开着的写信窗口的左上角，不叠在它们正上面。
 pub fn choose(saved: Option<Place>, screens: &[Screen], main: usize, others: &[(i32, i32)]) -> Option<Place> {
     let first = screens.get(main).or_else(|| screens.first())?;
@@ -201,6 +211,16 @@ mod tests {
         assert!(p.max && p.w == 900 && screen_of(&p, &both) == Some(&DESK), "{p:?}");
         assert_eq!(note(full, Some(at(2500, 100)), &both), Place { max: true, ..at(2500, 100) });
         assert_eq!(note(at(5, 5), None, &both), at(5, 5));
+    }
+
+    #[test]
+    fn reader_window_fits_a_small_screen() {
+        let small = Screen { x: 0, y: 0, w: 1280, h: 640, scale: 1.0 };
+        let p = reader(&small, 0);
+        assert!(p.w == 980 && p.h <= 640 - 90 && p.x >= 0 && p.y >= 0 && p.y + p.h <= 640, "{p:?}");
+        assert_ne!(reader(&small, 1).x, p.x);
+        let hi = reader(&LAPTOP, 0);
+        assert!(hi.w <= LAPTOP.w && hi.h < LAPTOP.h && hi.y >= 0, "{hi:?}");
     }
 
     #[test]

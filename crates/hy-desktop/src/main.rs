@@ -11,7 +11,7 @@ use poll::{ask_poll, keep_polling, poll, poll_soon, sent_notice};
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -88,10 +88,12 @@ enum UserEvent {
     Ask(single::Ask),
     /// 收信之后：收件箱未读数，和有新邮件时的提醒（标题、正文、点开的邮件）。
     Mail(i64, Option<(String, String, String)>),
-    /// 后台发信的结果（窗口不在时提醒）。
-    Sent(String, String),
+    /// 后台发信的结果（标题、正文、有没有未发出的；窗口不在时提醒）。
+    Sent(String, String, bool),
     /// 退出登录了。
     SignedOut,
+    /// 界面语言切换了：立刻更新标题、托盘提示和托盘菜单。
+    Language,
     /// 每分钟一次：标题上的每日一句。
     Title,
     /// 打印用的文档载入好了。
@@ -235,7 +237,10 @@ fn run(app: &App, method: &str, args: &str, proxy: &EventLoopProxy<UserEvent>) -
     if result.is_ok() && method == "logout" {
         let _ = proxy.send_event(UserEvent::SignedOut);
     }
-    if result.is_ok() && matches!(method, "setMcp" | "setFeatureHidden") {
+    if result.is_ok() && method == "setLanguage" {
+        let _ = proxy.send_event(UserEvent::Language);
+    }
+    if result.is_ok() && method == "setMcp" {
         mcp_sync();
     }
     match result {
@@ -335,15 +340,9 @@ fn main() -> wry::Result<()> {
         let _ = asks.send_event(UserEvent::Ask(ask));
     });
     let clicks = proxy.clone();
-    let menu = vec![
-        (Act::Open, pick("打开鸿雁", "Open Hongyan")),
-        (Act::Compose, pick("写邮件", "New message")),
-        (Act::Sync, pick("立即收信", "Check mail now")),
-        (Act::Quit, pick("退出", "Quit")),
-    ];
     let mut tray = tray::Tray::new(
         pick("鸿雁", "Hongyan"),
-        menu,
+        tray_menu(),
         Box::new(move |act| {
             let _ = clicks.send_event(UserEvent::Tray(act));
         }),
@@ -389,8 +388,8 @@ fn main() -> wry::Result<()> {
                             let code = e.code.as_str();
                             json!({"state": "Error", "localId": local_id, "code": code, "message": user_message(code)})
                         });
-                        if let Some((title, text)) = sent_notice(std::slice::from_ref(&value)) {
-                            let _ = proxy.send_event(UserEvent::Sent(title, text));
+                        if let Some((title, text, failed)) = sent_notice(std::slice::from_ref(&value)) {
+                            let _ = proxy.send_event(UserEvent::Sent(title, text, failed));
                         }
                         let _ = proxy.send_event(UserEvent::Event("sendResult".into(), value.to_string()));
                     }
@@ -404,7 +403,6 @@ fn main() -> wry::Result<()> {
         let _ = events.send_event(UserEvent::Event(name.to_owned(), value.to_string()));
     }));
     let loop_serial = serial.clone();
-    let interval = Arc::new(AtomicU64::new(0));
     // 实时推送：有变化就收信（短暂合并连着来的几条）；断线重连后补收一次。
     let pushed = Arc::new(AtomicBool::new(false));
     let push = Arc::new({
@@ -450,11 +448,12 @@ fn main() -> wry::Result<()> {
     let mut settles = 0u64;
     let mut printing: Vec<Printing> = Vec::new();
     let mut next_reader = 0u64;
-    // 已登录：.eml 可以打开了。
+    // 已登录：.eml 可以打开了；定时收信线程只启动一次。
     let mut ready = false;
+    let mut polling = false;
     let mut unread = 0i64;
-    // 提醒里最新的那封，点提醒时打开。
-    let mut latest = String::new();
+    // 点系统提醒时打开什么：新邮件，或失败后的「待发送」。
+    let mut latest = NoticeTarget::None;
     let mut told_tray = false;
 
     event_loop.run(move |event, target, control_flow| {
@@ -511,21 +510,31 @@ fn main() -> wry::Result<()> {
                 Act::Open => front(),
                 Act::Compose => {
                     front();
-                    to_page("compose", Value::Null);
+                    if ready {
+                        to_page("compose", Value::Null);
+                    }
                 }
-                Act::Sync => ask_poll(&loop_serial),
+                Act::Sync => {
+                    if ready {
+                        ask_poll(&loop_serial);
+                    } else {
+                        front();
+                    }
+                }
                 Act::Quit => settle(After::Quit, &readers, &mut settling),
                 Act::Notice => {
                     front();
-                    if !latest.is_empty() {
-                        to_page("openMessage", json!(latest));
+                    match &latest {
+                        NoticeTarget::Message(id) => to_page("openMessage", json!(id)),
+                        NoticeTarget::Pending => to_page("showPending", Value::Null),
+                        NoticeTarget::None => {}
                     }
                 }
             },
             Event::UserEvent(UserEvent::Ask(single::Ask::Show)) => front(),
             Event::UserEvent(UserEvent::Ask(single::Ask::Open(path))) => {
                 if ready {
-                    open_eml(&path, &mut readers, &mut next_reader, &shared, target, &webview);
+                    open_eml(&path, &mut readers, &mut next_reader, &shared, target, &webview, &window);
                 } else {
                     front(); // 还没登录：先把窗口给用户，登录收信后打开。
                     waiting.push(path);
@@ -538,26 +547,33 @@ fn main() -> wry::Result<()> {
                     tray_tip(tray.as_ref(), unread);
                 }
                 if let Some((head, text, id)) = fresh {
-                    latest = id;
+                    latest = NoticeTarget::Message(id);
                     if let Some(t) = &tray {
                         t.balloon(&head, &text);
                     }
                     window.request_user_attention(Some(tao::window::UserAttentionType::Informational));
                 }
             }
-            Event::UserEvent(UserEvent::Sent(head, text)) => {
+            Event::UserEvent(UserEvent::Sent(head, text, failed)) => {
                 if !window.is_visible()
                     && let Some(t) = &tray
                 {
-                    latest.clear();
+                    latest = if failed { NoticeTarget::Pending } else { NoticeTarget::None };
                     t.balloon(&head, &text);
                 }
             }
             Event::UserEvent(UserEvent::Title) => title(unread),
+            Event::UserEvent(UserEvent::Language) => {
+                title(unread);
+                tray_tip(tray.as_ref(), unread);
+                if let Some(t) = &tray {
+                    t.set_menu(tray_menu());
+                }
+            }
             Event::UserEvent(UserEvent::SignedOut) => {
                 ready = false;
                 unread = 0;
-                latest.clear();
+                latest = NoticeTarget::None;
                 title(0);
                 tray_tip(tray.as_ref(), 0);
                 // 停推送要等它的线程，不在界面线程上等；下次登录用新的会话重新开始。
@@ -650,7 +666,7 @@ fn main() -> wry::Result<()> {
                     }
                     open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                 }
-                other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
+                other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview, &window),
             },
             Event::UserEvent(UserEvent::Window(_, w)) => match w {
                 natives::Window::Tint(color) => com::tint_caption(window.hwnd(), &color),
@@ -664,21 +680,21 @@ fn main() -> wry::Result<()> {
                 natives::Window::CloseLetters => settle(After::Tell, &readers, &mut settling),
                 // 页面里选了“最小化，继续收信”。
                 natives::Window::Close => {
-                    to_background(&window, tray.as_ref().filter(|_| tray_shown(&tray)), &mut told_tray);
+                    to_background(&window, tray.as_ref().filter(|_| tray_shown(&tray)), &shared.app, &mut told_tray);
                 }
                 natives::Window::Find(text, backward) => {
                     let _ = webview.evaluate_script(&find_script(&text, backward));
                 }
                 natives::Window::SyncNow => ask_poll(&loop_serial),
-                natives::Window::Sync(seconds) => {
+                natives::Window::Sync => {
                     // 登录好了（离线时用缓存也算）：双击的 .eml 现在可以打开。
                     ready = true;
                     for path in std::mem::take(&mut waiting) {
-                        open_eml(&path, &mut readers, &mut next_reader, &shared, target, &webview);
+                        open_eml(&path, &mut readers, &mut next_reader, &shared, target, &webview, &window);
                     }
-                    // 第一次（登录后）开计时器；之后只改间隔。重新登录后推送用新的会话。
-                    if interval.swap(seconds, Ordering::SeqCst) == 0 {
-                        keep_polling(shared.app.clone(), interval.clone(), pushed.clone(), loop_serial.clone());
+                    if !polling {
+                        polling = true;
+                        keep_polling(shared.app.clone(), pushed.clone(), loop_serial.clone());
                     }
                     if !demo && !pushed.load(Ordering::SeqCst) {
                         push.start();
@@ -691,7 +707,7 @@ fn main() -> wry::Result<()> {
                     }
                     open_letter(token, &mut readers, &mut next_reader, &mut places, &shared, target, &window);
                 }
-                other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview),
+                other => main_window(other, &mut readers, &mut next_reader, &shared, target, &webview, &window),
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } if window_id != window.id() => {
                 match readers.iter_mut().find(|r| r.window.id() == window_id && r.letter.is_some()) {
@@ -715,7 +731,12 @@ fn main() -> wry::Result<()> {
                     None | Some("quit") => settle(After::Quit, &readers, &mut settling),
                     Some("") => to_page("askClose", json!({"tray": tray_shown(&tray)})),
                     Some(_) => {
-                        to_background(&window, tray.as_ref().filter(|_| tray_shown(&tray)), &mut told_tray);
+                        to_background(
+                            &window,
+                            tray.as_ref().filter(|_| tray_shown(&tray)),
+                            &shared.app,
+                            &mut told_tray,
+                        );
                     }
                 }
             }
@@ -745,6 +766,22 @@ fn main() -> wry::Result<()> {
             }
         }
     });
+}
+
+/// 点击系统提醒时要打开什么。
+enum NoticeTarget {
+    None,
+    Message(String),
+    Pending,
+}
+
+fn tray_menu() -> Vec<(Act, &'static str)> {
+    vec![
+        (Act::Open, pick("打开鸿雁", "Open Hongyan")),
+        (Act::Compose, pick("写邮件", "New message")),
+        (Act::Sync, pick("立即收信", "Check mail now")),
+        (Act::Quit, pick("退出鸿雁", "Quit Hongyan")),
+    ]
 }
 
 /// 写信窗口都关好以后：退出，或告诉主窗口（退出登录、换账号）。
@@ -791,14 +828,19 @@ fn tray_tip(tray: Option<&tray::Tray>, unread: i64) {
     }
 }
 
-/// 留在后台：有托盘图标时藏起窗口（第一次说明去了哪里），没有时最小化到任务栏。
-fn to_background(window: &tao::window::Window, tray: Option<&tray::Tray>, told: &mut bool) {
+/// 留在后台：有托盘图标时藏起窗口（全周期只提示一次去了哪里），没有时最小化到任务栏。
+fn to_background(window: &tao::window::Window, tray: Option<&tray::Tray>, app: &App, told: &mut bool) {
     let Some(tray) = tray else {
         window.set_minimized(true);
         return;
     };
     window.set_visible(false);
-    if !std::mem::replace(told, true) {
+    let already = *told || app.prefs().get("toldTray").and_then(Value::as_bool).unwrap_or(false);
+    *told = true;
+    if !already {
+        let mut values = Map::new();
+        values.insert("toldTray".into(), Value::Bool(true));
+        let _ = app.set_prefs(&values);
         tray.balloon(
             pick("鸿雁仍在后台运行", "Hongyan is still running"),
             pick(
@@ -819,19 +861,29 @@ fn offer_import(data: &Path) {
     let Some(old) = hy_app::import::old_data().filter(|_| hy_app::import::is_fresh(data)) else { return };
     let title = pick("第一次打开新版鸿雁", "First start of the new Hongyan");
     loop {
+        // 先试着占住原来版本的互斥量：没开着就不提退出旧版，也防止询问期间旧版启动。
+        let held = com::own_mutex(single::OLD_MUTEX);
+        let description = if held.is_some() {
+            pick(
+                "要把原来版本的资料复制一份过来吗？\n\n包括登录信息、设置、签名、草稿、任务、工作记忆和邮件缓存。原来的版本不受影响，之后两版各用各的，改动不会互相同步。\n\n点“是”开始复制，点“否”从空白开始。",
+                "Copy your data from the earlier version?\n\nThis covers sign-in, settings, signatures, drafts, tasks, work memory and the mail cache. The earlier version is not changed; afterwards the two are separate and do not sync.\n\nChoose Yes to copy, or No to start empty.",
+            )
+        } else {
+            pick(
+                "要把原来版本的资料复制一份过来吗？\n\n包括登录信息、设置、签名、草稿、任务、工作记忆和邮件缓存。原来的版本不受影响，之后两版各用各的，改动不会互相同步。\n\n原来的版本正在运行，请先从它的托盘图标退出，再点“是”。点“否”从空白开始。",
+                "Copy your data from the earlier version?\n\nThis covers sign-in, settings, signatures, drafts, tasks, work memory and the mail cache. The earlier version is not changed; afterwards the two are separate and do not sync.\n\nThe earlier version is running. Quit it from its tray icon first, then choose Yes. Choose No to start empty.",
+            )
+        };
         let yes = rfd::MessageDialog::new()
             .set_title(title)
             .set_buttons(rfd::MessageButtons::YesNo)
-            .set_description(pick(
-                "要把原来版本的资料复制一份过来吗？\n\n包括登录信息、设置、签名、草稿、任务、工作记忆和邮件缓存。原来的版本不受影响，之后两版各用各的，改动不会互相同步。\n\n请先从托盘图标完全退出原来的版本，再点“是”。点“否”就从空白开始。",
-                "Copy your data from the earlier version?\n\nThis covers sign-in, settings, signatures, drafts, tasks, work memory and the mail cache. The earlier version is not changed; afterwards the two are separate and do not sync.\n\nQuit the earlier version from its tray icon first, then choose Yes. Choose No to start empty.",
-            ))
+            .set_description(description)
             .show();
         if yes != rfd::MessageDialogResult::Yes {
             return;
         }
-        // 占住原来版本的互斥量：它没开着，复制期间也开不了。
-        let Some(_closed) = com::own_mutex(single::OLD_MUTEX) else {
+        // 原来开着时再确认一次它已经退出了；本来没开着的继续占着互斥量直到复制完。
+        let Some(_closed) = held.or_else(|| com::own_mutex(single::OLD_MUTEX)) else {
             notice(
                 title,
                 pick(
@@ -862,9 +914,10 @@ fn open_eml(
     shared: &Shared,
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     main: &wry::WebView,
+    main_win: &tao::window::Window,
 ) {
     match open_eml_file(&shared.app, path) {
-        Ok(mid) => main_window(natives::Window::OpenReader(mid), readers, next, shared, target, main),
+        Ok(mid) => main_window(natives::Window::OpenReader(mid), readers, next, shared, target, main, main_win),
         Err(code) => notice(pick("打开邮件文件", "Open message file"), user_message(code.as_str())),
     }
 }
@@ -1079,19 +1132,29 @@ fn main_window(
     shared: &Shared,
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     main: &wry::WebView,
+    main_win: &tao::window::Window,
 ) {
     match w {
         natives::Window::OpenReader(mid) => {
             if let Some(r) = readers.iter().find(|r| r.letter.is_none() && r.mid == mid) {
                 return r.front();
             }
-            let Ok(window) = WindowBuilder::new()
+            let mut builder = WindowBuilder::new()
                 .with_title(pick("鸿雁 · 邮件", "Hongyan · Message"))
                 .with_window_icon(icon())
-                .with_inner_size(tao::dpi::LogicalSize::new(980.0, 820.0))
-                .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 420.0))
-                .build(target)
-            else {
+                .with_min_inner_size(tao::dpi::LogicalSize::new(560.0, 420.0));
+            if let Some(m) = main_win.current_monitor().or_else(|| target.primary_monitor()) {
+                let (at, size) = (m.position(), m.size().cast::<i32>());
+                let screen = place::Screen { x: at.x, y: at.y, w: size.width, h: size.height, scale: m.scale_factor() };
+                let open = readers.iter().filter(|r| r.letter.is_none()).count();
+                let p = place::reader(&screen, open);
+                builder = builder
+                    .with_position(tao::dpi::PhysicalPosition::new(p.x, p.y))
+                    .with_inner_size(tao::dpi::PhysicalSize::new(p.w, p.h));
+            } else {
+                builder = builder.with_inner_size(tao::dpi::LogicalSize::new(980.0, 820.0));
+            }
+            let Ok(window) = builder.build(target) else {
                 return;
             };
             *next += 1;

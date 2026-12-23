@@ -16,7 +16,7 @@ const _archiveRenderFolders = renderFolders;
 renderFolders = function () { _archiveRenderFolders(); renderArchiveNav(); };
 
 function archiveStatusText(a) {
-  if (!archiveOn(a)) return T('未设置。');
+  if (!archiveOn(a)) return '';
   if (a.scanning) return a.scanning.total ? T`正在扫描：${Math.floor(100 * a.scanning.done / a.scanning.total)}%…` : T('正在扫描…');
   const last = a.lastScan;
   if (!last) return T('还没有扫描。');
@@ -29,7 +29,9 @@ function applyArchiveStatus(a) {
     setPath($('#archive-folder'), S.archive.folder); setPath($('#archive-pst'), S.archive.pst);
     $('#archive-status').textContent = archiveStatusText(S.archive);
     $('#archive-rescan').classList.toggle('hidden', !archiveOn(S.archive));
+    $('#archive-rescan').disabled = !!S.archive.scanning;
     $('#archive-off').classList.toggle('hidden', !archiveOn(S.archive));
+    if ((a.folder !== undefined || a.pst !== undefined) && !$('#settings').classList.contains('hidden') && typeof renderSidePicks === 'function') renderSidePicks();
   }
   renderArchiveNav();
 }
@@ -50,7 +52,7 @@ async function scanArchive(quiet) {
 on('archiveProgress', (p) => { if (p) applyArchiveStatus({ scanning: p }); });
 
 async function showArchive() {
-  S.local = 'archive'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
+  S.local = 'archive'; S.search = null; S.listToken++; S.multi.clear(); resetFilter(); renderSelection();
   const token = S.listToken;
   S.rows = []; S.more = false; S.total = null; $('#search').value = '';
   renderFolders();
@@ -63,8 +65,14 @@ async function showArchive() {
     S.rows = view.rows; S.total = view.total;
     renderList();
     $('#list-sub').textContent = view.total ? T`${view.total} 封 · 只读，只在这台电脑上` : '';
-    if (!view.total) $('#mail-list').innerHTML = `<div class="list-foot">${S.archive.scanning ? T('正在扫描本地存档，完成后显示在这里') : T('本地存档里还没有邮件。请在「设置 → 本地存档」中扫描。')}</div>`;
-  } catch (err) { if (token === S.listToken) $('#mail-list').innerHTML = `<div class="list-foot">${esc(err.message)}</div>`; }
+    if (!view.total) {
+      $('#mail-list').innerHTML = S.archive.scanning
+        ? `<div class="list-foot">${T('正在扫描本地存档，完成后显示在这里')}</div>`
+        : `<div class="list-foot">${T('本地存档里还没有邮件。')}<br><br><button class="btn primary sm" id="archive-scan-now">${T('立即扫描')}</button></div>`;
+      const scanBtn = $('#archive-scan-now');
+      if (scanBtn) scanBtn.onclick = () => scanArchive(false);
+    }
+  } catch (err) { if (token === S.listToken) loadFailed($('#mail-list'), err.message, () => showArchive()); }
 }
 $('#nav-archive').onclick = showArchive;
 
@@ -93,7 +101,7 @@ function saveArchive(pick = {}) {
 }
 $('#archive-rescan').onclick = () => scanArchive(false);
 $('#archive-off').onclick = async () => {
-  if (!(await confirmDialog(T('停用本地存档'), T('左侧将不再显示「本地存档」，搜索和问鸿雁也不再包含这些邮件。官方客户端的文件和 .pst 文件不受影响，以后可以重新选择。'), T('停用')))) return;
+  if (!(await confirmDialog(T('停用本地存档'), T('左侧将不再显示「本地存档」，搜索和问鸿雁也不再包含这些邮件。官方客户端的文件和 .pst 文件不受影响，以后可以重新选择。'), T('停用'), true))) return;
   try {
     applyArchiveStatus(await api('setArchiveFolder', { folder: '', pst: '' }));
     if (S.local === 'archive') selectFolder(S.folderId);

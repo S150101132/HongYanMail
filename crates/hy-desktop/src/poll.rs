@@ -5,7 +5,7 @@ use hy_app::App;
 use hy_core::i18n::pick;
 use hy_core::say;
 use serde_json::{Map, Value, json};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tao::event_loop::EventLoopProxy;
@@ -14,6 +14,8 @@ use tao::event_loop::EventLoopProxy;
 const PUSH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// 推送连着时，定时收信只是保底。
 const PUSH_FALLBACK_SECONDS: u64 = 300;
+/// 没有推送时的定时收信间隔。
+const POLL_SECONDS: u64 = 60;
 
 /// 推送说有变化：稍等一下再收信。在另一个线程上等，不耽误读后面的推送。
 pub fn poll_soon(serial: &mpsc::Sender<Job>) {
@@ -29,17 +31,16 @@ pub fn poll_soon(serial: &mpsc::Sender<Job>) {
     });
 }
 
-/// 定时收信：间隔随时可改，推送断了马上用回短的间隔。
-/// 没登录时不收。
-pub fn keep_polling(app: Arc<App>, interval: Arc<AtomicU64>, pushed: Arc<AtomicBool>, serial: mpsc::Sender<Job>) {
+/// 定时收信：推送连着时保底（5 分钟），推送断了用短间隔（60 秒）；没登录时不收。
+pub fn keep_polling(app: Arc<App>, pushed: Arc<AtomicBool>, serial: mpsc::Sender<Job>) {
     std::thread::spawn(move || {
         const STEP: u64 = 5;
         let mut waited = 0;
         loop {
             std::thread::sleep(Duration::from_secs(STEP));
             waited += STEP;
-            let least = if pushed.load(Ordering::SeqCst) { PUSH_FALLBACK_SECONDS } else { 30 };
-            if waited >= interval.load(Ordering::SeqCst).max(least) {
+            let every = if pushed.load(Ordering::SeqCst) { PUSH_FALLBACK_SECONDS } else { POLL_SECONDS };
+            if waited >= every {
                 waited = 0;
                 if app.account().is_ok() {
                     ask_poll(&serial);
@@ -88,18 +89,18 @@ fn new_mail(polled: &Value) -> Option<(String, String, String)> {
     Some((say!("{n} 封新邮件", "{n} new messages"), subjects.join("\n"), id))
 }
 
-/// 后台发信的结果值得提醒什么：（标题，正文）。
-pub fn sent_notice(results: &[Value]) -> Option<(String, String)> {
+/// 后台发信的结果值得提醒什么：（标题，正文，有没有未发出的）。
+pub fn sent_notice(results: &[Value]) -> Option<(String, String, bool)> {
     let state = |r: &Value| r["state"].as_str().unwrap_or_default().to_owned();
     if results.iter().any(|r| !["Accepted", "Cancelled", "Queued"].contains(&state(r).as_str())) {
         let text = pick(
             "有邮件发送失败或结果待确认，草稿已保留。打开鸿雁查看「待发送」。",
             "A message failed to send or its result is unknown. The draft is kept; open Hongyan and check To send.",
         );
-        return Some((pick("邮件未发出", "Message not sent").to_owned(), text.to_owned()));
+        return Some((pick("邮件未发出", "Message not sent").to_owned(), text.to_owned(), true));
     }
     let done = results.iter().find(|r| state(r) == "Accepted")?;
-    Some((pick("邮件已发送", "Message sent").to_owned(), subject(done).to_owned()))
+    Some((pick("邮件已发送", "Message sent").to_owned(), subject(done).to_owned(), false))
 }
 
 /// 收一次信；成功后补发离线发件箱（原 internal:poll / internal:flush）。断网时 15 秒后重试。
@@ -124,8 +125,8 @@ pub fn poll(app: &Arc<App>, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Se
                 && flushed["results"].as_array().is_some_and(|r| !r.is_empty())
             {
                 emit("outboxFlushed", &flushed);
-                if let Some((title, text)) = sent_notice(rows(&flushed["results"])) {
-                    let _ = proxy.send_event(UserEvent::Sent(title, text));
+                if let Some((title, text, failed)) = sent_notice(rows(&flushed["results"])) {
+                    let _ = proxy.send_event(UserEvent::Sent(title, text, failed));
                 }
             }
         }
@@ -162,8 +163,10 @@ mod tests {
     #[test]
     fn background_sends_report_failures_first() {
         let r = |state: &str| json!({"state": state, "subject": "S"});
-        assert_eq!(sent_notice(&[r("Accepted")]).unwrap().0, "邮件已发送");
-        assert_eq!(sent_notice(&[r("Accepted"), r("Error")]).unwrap().0, "邮件未发出");
+        let ok = sent_notice(&[r("Accepted")]).unwrap();
+        assert_eq!((ok.0.as_str(), ok.2), ("邮件已发送", false));
+        let bad = sent_notice(&[r("Accepted"), r("Error")]).unwrap();
+        assert_eq!((bad.0.as_str(), bad.2), ("邮件未发出", true));
         assert_eq!(sent_notice(&[r("Queued"), r("Cancelled")]), None);
     }
 }

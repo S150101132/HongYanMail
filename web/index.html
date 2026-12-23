@@ -95,7 +95,6 @@
     </header>
     <div id="search-chips" class="search-chips hidden"></div>
     <div id="sync-bar" class="sync-bar hidden"></div>
-    <div id="uc-top" class="uc-top hidden"></div>
     <div id="mail-list" class="mail-list" tabindex="0" role="listbox" aria-label="邮件列表"></div>
     <div id="split-list" class="splitter" title="拖动调整宽度，双击恢复默认"></div>
   </section>
@@ -109,7 +108,7 @@
     </aside>
     <section class="ct-list-pane">
       <div class="list-head">
-        <div class="search"><i data-icon="search"></i><input id="ct-search" type="search" placeholder="筛选本部门 · 回车搜索全公司" spellcheck="false"></div>
+        <div class="search"><i data-icon="search"></i><input id="ct-search" type="search" placeholder="搜索姓名或邮箱" spellcheck="false"></div>
         <div class="list-title-row"><h2 id="ct-title">通讯录</h2><span id="ct-sub" class="muted small"></span></div>
       </div>
       <div id="ct-list" class="mail-list ct-list" role="listbox" aria-label="联系人"></div>
@@ -360,8 +359,6 @@
             <select id="pref-zoom"><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></label>
           <p class="muted small">看邮件时按住 Ctrl 滚动滚轮也可以改，Ctrl+0 恢复。</p>
           <h3>收信与提醒</h3>
-          <label class="pref-row">自动收信间隔
-            <select id="pref-poll"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option><option value="900">15 分钟</option></select></label>
           <label class="check"><input type="checkbox" id="pref-notify"> 新邮件桌面通知</label>
           <label class="check"><input type="checkbox" id="pref-markread"> 打开邮件时自动标为已读</label>
           <h3 id="side-section">左侧栏显示</h3>
@@ -383,8 +380,8 @@
           <details class="st-more"><summary>发出前等几秒，期间可以撤销；发出以后服务器不支持撤回。</summary><p>关到托盘时照常发出；等待期间退出鸿雁则不发送，邮件保留为草稿。</p></details>
           <h3>发送前检查</h3>
           <label class="check"><input type="checkbox" id="pref-precheck"> 发送时检查已经过去的日期、与主送人对不上的称呼、正文中的外部邮箱</label>
-          <details class="st-more"><summary>在本机检查，不联网；没有问题就不打扰。</summary><p>更仔细的检查可以在写信窗口点「AI → 发送前检查」（会把正文发送到 AI 服务）。</p></details>
-          <h3>表格</h3>
+          <p class="muted small">在本机检查，不联网；没有问题就不打扰。</p>
+          <div id="pref-tb-section"><h3>表格</h3>
           <details class="st-more"><summary>粘贴或插入的表格自动排版时用这些。</summary><p>在表格右键菜单里两次做同样的选择，也会提议记到这里。</p></details>
           <label class="pref-row">表格样式
             <select id="pref-tb-theme"><option value="auto">自动（行多列多用紧凑数据，其余简洁商务）</option><option value="business">简洁商务</option><option value="compact">紧凑数据</option><option value="report">正式报告</option></select></label>
@@ -393,7 +390,7 @@
           <label class="pref-row">日期对齐
             <select id="pref-tb-date"><option value="center">居中</option><option value="left">靠左</option><option value="right">靠右</option></select></label>
           <label class="check"><input type="checkbox" id="pref-tb-colors"> 保留原表里的颜色（如表示异常的红色、待处理的黄色）</label>
-          <p><button class="btn ghost sm" id="pref-tb-reset">恢复默认</button></p>
+          <p><button class="btn ghost sm" id="pref-tb-reset">恢复默认</button></p></div>
           <h3 id="pref-signature-head">邮件签名</h3>
           <details class="st-more"><summary>自动加到新邮件、回复和转发里，可以放图片（如公司 LOGO）。</summary><p>点击图片调整大小；图片随邮件内嵌发出，收件人不必联网加载，加密和签名邮件中同样有效。</p></details>
           <div class="cmp-toolbar mini" id="sig-toolbar">
@@ -408,7 +405,7 @@
           <details class="st-more"><summary>发给同事默认加密，含外部收件人时默认不加密；加密的邮件默认同时签名。</summary><p>加密用公司通讯录里的证书，签名用你的个人证书。可以添加多个 .pfx/.p12：旧证书用来解密历史邮件，签名自动选最新的有效证书。</p></details>
           <p class="small" id="cert-status"></p>
           <div class="path-card hidden" id="cert-list"></div>
-          <div class="row-gap"><button class="btn ghost" id="btn-cert">解锁个人证书…</button><button class="btn ghost hidden" id="btn-cert-forget">忘记证书</button></div>
+          <div class="row-gap"><button class="btn ghost" id="btn-cert">解锁个人证书…</button><button class="btn ghost danger hidden" id="btn-cert-forget">忘记证书</button></div>
         </div>
         <div class="modal-body st-pane st-page hidden" data-pane="account">
           <h3>账号</h3>
@@ -434,11 +431,11 @@
             <button class="btn ghost danger hidden" id="ai-clear">清除 Key</button></div>
           <label class="check"><input id="ai-actions" type="checkbox"> 允许 AI 在对话里提议邮件操作（标为已读、星标、移动、移到已删除）</label>
           <p class="muted small">你点「执行」才会操作，之后可以撤销；不会彻底删除，也不会发信。</p>
-          <label class="check"><input id="mcp-on" type="checkbox"> 允许本机 AI 工具读取邮箱（MCP，只读）</label>
+          <div id="mcp-section"><label class="check"><input id="mcp-on" type="checkbox"> 允许本机 AI 工具读取邮箱（MCP，只读）</label>
           <details class="st-more"><summary>Claude Code 等工具只能读，不能改、不能发；读到的内容会交给它所用的 AI 服务。</summary><p>鸿雁运行时，它们可以搜索、阅读邮件和附件文字，查通讯录和任务。加密邮件按下面「加密邮件」的设置。关掉后立即失效，再打开会换新密钥。</p></details>
           <div id="mcp-how" class="hidden"><p class="muted small">在终端里运行一次，把鸿雁加到 Claude Code：</p>
             <div class="tk-commit"><code id="mcp-command"></code><button class="btn ghost sm" id="mcp-copy">复制</button></div>
-            <p class="muted small" id="mcp-use"></p></div>
+            <p class="muted small" id="mcp-use"></p></div></div>
           <h3>加密邮件</h3>
           <label class="check"><input id="uc-enc-allow" type="checkbox" disabled> 允许 AI 读取加密邮件（不再逐封询问）</label>
           <details class="st-more"><summary>解密后的正文会发送到上面的 AI 服务。</summary><p>总结、AI 回复、问鸿雁、任务中心和「理解新邮件」都可以读取。下面排除的文件夹和发件人仍然每封先询问，「理解新邮件」会跳过它们。</p></details>
@@ -503,9 +500,9 @@
           <p class="muted small">先「检查并导入」作为演练（任务文件夹不会被修改），确认无误后「切换为正式」。</p>
           <div class="row-gap"><button class="btn ghost" id="tasks-check">检查并导入…</button><button class="btn ghost" id="tasks-live">切换为正式…</button>
             <button class="btn ghost" id="tasks-compare">对照 Excel</button></div></div>
-          <h3>导出与恢复</h3>
+          <div id="tasks-export-sec"><h3>导出与恢复</h3>
           <div class="row-gap"><button class="btn ghost" id="tasks-export-now">立即导出</button><button class="btn ghost" id="tasks-restore">从 任务数据.json 恢复…</button>
-            <button class="btn ghost danger" id="tasks-stop">停用正式模式…</button></div>
+            <button class="btn ghost danger" id="tasks-stop">停用正式模式…</button></div></div>
         </div>
       </div>
     </div>

@@ -53,21 +53,21 @@ error_codes! {
     UnsupportedLogin = "UNSUPPORTED_LOGIN" => "服务器未返回受支持的登录表单，请确认服务器地址，或稍后重试。", "The server did not return a supported sign-in form. Check the server address or try again later.",
     AttachmentUnavailable = "ATTACHMENT_UNAVAILABLE" => "无法读取所选附件，请检查文件和权限。", "The selected attachment cannot be read. Check the file and its permissions.",
     InvalidAttachment = "INVALID_ATTACHMENT" => "附件名称或类型无效，未上传。", "The attachment name or type is not valid. It was not uploaded.",
-    AttachmentTooLarge = "ATTACHMENT_TOO_LARGE" => "最多 20 个附件，单个不超过 10 MiB，总计不超过 20 MiB。", "Up to 20 attachments, each no larger than 10 MiB and 20 MiB in total.",
+    AttachmentTooLarge = "ATTACHMENT_TOO_LARGE" => "最多 20 个附件，单个不超过 10 MB，总计不超过 20 MB。", "Up to 20 attachments, each no larger than 10 MB and 20 MB in total.",
     AttachmentUploadFailed = "ATTACHMENT_UPLOAD_FAILED" => "附件上传未完整确认，邮件未提交。请检查后重试。", "The attachment upload was not fully confirmed, so the message was not submitted. Check and try again.",
     InvalidSearch = "INVALID_SEARCH" => "请输入 1 至 1000 个字符的搜索内容，或至少选择一个有效的筛选条件。", "Enter 1 to 1000 characters to search for, or choose at least one valid filter.",
-    InvalidContact = "INVALID_CONTACT" => "通讯录参数无效，请重新选择部门。", "The address book request is not valid. Choose the department again.",
-    InvalidMailAction = "INVALID_MAIL_ACTION" => "邮件操作参数无效，未提交修改。", "The mail action is not valid. Nothing was changed.",
+    InvalidContact = "INVALID_CONTACT" => "无法读取这个部门的联系人，请重新选择部门。", "Contacts in this department could not be loaded. Choose the department again.",
+    InvalidMailAction = "INVALID_MAIL_ACTION" => "无法完成这项邮件操作，邮件没有改动。请刷新后重试。", "That mail action could not be completed and nothing was changed. Refresh and try again.",
     MailUpdateUnconfirmed = "MAIL_UPDATE_UNCONFIRMED" => "邮件状态更新结果未确认，请刷新核对后再操作。", "The server did not confirm the change. Refresh and check before trying again.",
     ReplySourceRequired = "REPLY_SOURCE_REQUIRED" => "这份回复缺少原邮件来源，请从原邮件重新发起回复。", "This reply has lost its original message. Start the reply again from the original message.",
     ReplySourceMismatch = "REPLY_SOURCE_MISMATCH" => "原邮件与草稿引用不一致，请从原邮件重新发起回复。", "The original message does not match the draft. Start the reply again from the original message.",
     NetworkError = "NETWORK_ERROR" => "网络连接失败，请检查网络后重试。", "Network connection failed. Check the network and try again.",
-    TlsError = "TLS_ERROR" => "服务器 TLS 证书验证失败，已停止连接。", "The server's TLS certificate could not be verified. The connection was stopped.",
+    TlsError = "TLS_ERROR" => "无法验证邮件服务器的安全证书，已停止连接。请检查网络、代理或本机时间。", "The mail server's security certificate could not be verified, so the connection was stopped. Check the network, proxy or this computer's clock.",
     AuthRejected = "AUTH_REJECTED" => "账号或密码被服务器拒绝。", "The server rejected the account or password.",
-    AuthChallenge = "AUTH_CHALLENGE" => "服务器要求额外身份验证，当前预览版暂不支持。", "The server asks for additional verification, which this version does not support yet.",
+    AuthChallenge = "AUTH_CHALLENGE" => "服务器要求额外身份验证，当前版本暂不支持。请先在网页版完成验证或联系 IT。", "The server asks for additional verification, which this version does not support yet. Sign in on the web or contact IT.",
     NotAuthenticated = "NOT_AUTHENTICATED" => "尚未登录，请先登录再执行此操作。", "You are not signed in. Sign in first.",
     SessionExpired = "SESSION_EXPIRED" => "会话已失效，请重新登录。", "The session has expired. Sign in again.",
-    ResponseIncompatible = "RESPONSE_INCOMPATIBLE" => "服务器返回的结构与当前预览版不兼容，已停止处理。", "The server's response does not match this version. Processing was stopped.",
+    ResponseIncompatible = "RESPONSE_INCOMPATIBLE" => "服务器返回了无法识别的数据，已停止处理。请稍后重试或联系 IT。", "The server returned data this version cannot read. Processing stopped; try again later or contact IT.",
     ParseFailed = "PARSE_FAILED" => "邮件正文无法解析，已保留摘要。", "The message body could not be parsed. The summary was kept.",
     MessageTooLarge = "MESSAGE_TOO_LARGE" => "邮件超过当前大小限制，已保留摘要并停止解析。", "The message exceeds the size limit. The summary was kept and parsing stopped.",
     DraftSaveFailed = "DRAFT_SAVE_FAILED" => "本机草稿保存失败：内容仍保留在窗口中，请勿关闭。", "The local draft could not be saved. The text is still in the window; do not close it.",
@@ -77,22 +77,22 @@ error_codes! {
     CertLocked = "CERT_LOCKED" => "此邮件需要证书：请先解锁本机证书。", "This message needs your certificate. Unlock your local certificate first.",
     CertUnlockFailed = "CERT_UNLOCK_FAILED" => "证书密码不正确或文件已损坏。", "The certificate password is wrong or the file is damaged.",
     CertFileUnavailable = "CERT_FILE_UNAVAILABLE" => "无法读取所选证书文件。", "The selected certificate file cannot be read.",
-    CertFormatUnsupported = "CERT_FORMAT_UNSUPPORTED" => "证书格式不受支持，未做任何猜测处理。", "This certificate format is not supported. Nothing was guessed.",
+    CertFormatUnsupported = "CERT_FORMAT_UNSUPPORTED" => "这个证书文件的格式不受支持，未导入。请选择 .pfx 或 .p12 证书文件。", "This certificate file format is not supported and was not imported. Choose a .pfx or .p12 file.",
     CertKeyMismatch = "CERT_KEY_MISMATCH" => "证书与私钥不匹配。", "The certificate does not match the private key.",
     CertPrivateKeyMissing = "CERT_PRIVATE_KEY_MISSING" => "证书文件不包含私钥。", "The certificate file has no private key.",
     CertAlgorithmUnsupported = "CERT_ALGORITHM_UNSUPPORTED" => "证书算法不在当前支持的范围内。", "The certificate uses an algorithm that is not supported.",
     DecryptFailed = "DECRYPT_FAILED" => "解密失败：私钥与该加密邮件不匹配或内容已损坏。", "Decryption failed: the private key does not match this message, or the content is damaged.",
-    UnsupportedEncryptionFormat = "UNSUPPORTED_ENCRYPTION_FORMAT" => "该加密格式尚未验证支持，未按明文处理。", "This encryption format is not supported yet. It was not treated as plain text.",
-    EncryptedAlgorithmUnsupported = "ENCRYPTED_ALGORITHM_UNSUPPORTED" => "这封邮件使用当前版本还不支持的加密算法（实测为 3DES），已如实报告，不会显示为空正文。", "This message uses an encryption algorithm this version does not support yet (3DES). It is reported as such, not shown as an empty body.",
+    UnsupportedEncryptionFormat = "UNSUPPORTED_ENCRYPTION_FORMAT" => "这封邮件使用了当前版本暂不支持的加密格式，无法解密，也不会按普通邮件显示。", "This message uses an encryption format this version does not support yet. It cannot be decrypted and was not shown as plain text.",
+    EncryptedAlgorithmUnsupported = "ENCRYPTED_ALGORITHM_UNSUPPORTED" => "这封邮件使用了当前版本还不支持的加密方式，暂时无法解密。", "This message uses an encryption method this version does not support yet, so it cannot be decrypted.",
     RecipientCertMissing = "RECIPIENT_CERT_MISSING" => "缺少收件人证书，已阻止加密发送，不会降级为明文。", "A recipient's certificate is missing. Encrypted sending was blocked; it will not fall back to plain text.",
     RecipientCertExpired = "RECIPIENT_CERT_EXPIRED" => "收件人证书已过期，已阻止加密发送。", "A recipient's certificate has expired. Encrypted sending was blocked.",
     RecipientCertUsage = "RECIPIENT_CERT_USAGE" => "收件人证书用途不允许加密，已阻止发送。", "A recipient's certificate does not allow encryption. Sending was blocked.",
     RecipientCertUntrusted = "RECIPIENT_CERT_UNTRUSTED" => "收件人证书尚未由你明确信任，已阻止发送。", "You have not trusted a recipient's certificate yet. Sending was blocked.",
-    EncryptionRequired = "ENCRYPTION_REQUIRED" => "需要可用的收件人证书及已验证的加密提交接口，已阻止发送。", "Encryption needs usable recipient certificates and a verified encrypted submission. Sending was blocked.",
+    EncryptionRequired = "ENCRYPTION_REQUIRED" => "无法确认收件人的加密证书，为保护邮件安全已阻止发送。", "Recipient encryption certificates could not be verified, so sending was blocked to keep the message protected.",
     EncryptedSubmissionUnverified = "ENCRYPTED_SUBMISSION_UNVERIFIED" => "加密邮件不能走明文发送通道，已阻止发送。", "Encrypted mail cannot go through the plain-text channel. Sending was blocked.",
     WriteDenied = "WRITE_DENIED" => "没有写入该位置的权限（可能被本机安全策略阻止），请换一个文件夹，例如鸿雁数据目录旁的文件夹或 D 盘。", "No permission to write there (possibly blocked by a security policy). Choose another folder, such as one next to Hongyan's data folder or on drive D.",
     OwnCertMissing = "OWN_CERT_MISSING" => "公司通讯录中没有你自己的加密证书，已发送的加密邮件将无法再打开，已阻止发送。", "Your own encryption certificate is not in the company directory, so you could not open the encrypted message later. Sending was blocked.",
-    EncryptFailed = "ENCRYPT_FAILED" => "无法生成加密载荷，已阻止发送。", "The encrypted content could not be created. Sending was blocked.",
+    EncryptFailed = "ENCRYPT_FAILED" => "邮件加密失败，已阻止发送，不会以明文发出。", "Encryption failed. Sending was blocked and nothing was sent in plain text.",
     EncryptedTooLarge = "ENCRYPTED_TOO_LARGE" => "加密或签名后邮件超过 25 MB（附件编码后约增大三分之一），未发送。请把附件拆到几封邮件里，或关闭“加密发送”和“签名”后再发。", "After encryption or signing the message is over 25 MB (encoding adds about a third to attachments). It was not sent. Split the attachments across several messages, or turn off Encrypt and Sign.",
     SignFailed = "SIGN_FAILED" => "无法生成数字签名，已阻止发送，不会改为不签名发送。", "The digital signature could not be created. Sending was blocked; it will not be sent unsigned.",
     CertSignUsage = "CERT_SIGN_USAGE" => "个人证书的用途不允许数字签名，请关闭“签名”后发送。", "Your certificate does not allow digital signatures. Turn off Sign and send again.",
@@ -100,25 +100,25 @@ error_codes! {
     SignCertAddressMismatch = "SIGN_CERT_ADDRESS_MISMATCH" => "个人证书上的邮箱与发件地址不一致，请关闭“签名”或改用证书上的地址发送。", "The address on your certificate differs from the sender address. Turn off Sign, or send from the address on the certificate.",
     CertFileTooLarge = "CERT_FILE_TOO_LARGE" => "证书文件超过大小限制，已停止处理。", "The certificate file is too large. Processing was stopped.",
     InvalidEncryptedMessage = "INVALID_ENCRYPTED_MESSAGE" => "加密邮件内容不完整或已损坏，无法解密。", "The encrypted message is incomplete or damaged and cannot be decrypted.",
-    NestedCryptoUnsupported = "NESTED_CRYPTO_UNSUPPORTED" => "该邮件包含嵌套加密，当前预览版不支持。", "This message has nested encryption, which this version does not support.",
+    NestedCryptoUnsupported = "NESTED_CRYPTO_UNSUPPORTED" => "这封邮件经过了多层加密，当前版本暂不支持解密。", "This message uses nested encryption, which this version cannot decrypt yet.",
     InvalidRecipient = "INVALID_RECIPIENT" => "请填写有效的完整邮箱地址。", "Enter a valid, complete email address.",
     RecipientRequired = "RECIPIENT_REQUIRED" => "请填写至少一个有效收件人。", "Enter at least one valid recipient.",
     InvalidSubject = "INVALID_SUBJECT" => "主题不能包含换行。", "The subject cannot contain line breaks.",
-    InvalidEncryptedPayload = "INVALID_ENCRYPTED_PAYLOAD" => "加密载荷为空或格式无效，已阻止发送。", "The encrypted content is empty or not valid. Sending was blocked.",
-    ReplyContractUnverified = "REPLY_CONTRACT_UNVERIFIED" => "回复引用头协议尚未完成真实验证，已阻止提交。", "Reply headers have not been verified with the server yet. Submission was blocked.",
-    InvalidResponse = "INVALID_RESPONSE" => "服务器响应结构无法识别，已停止处理。", "The server's response is not recognized. Processing was stopped.",
-    ResponseTooLarge = "RESPONSE_TOO_LARGE" => "服务器响应超过大小限制，已停止处理。", "The server's response is too large. Processing was stopped.",
+    InvalidEncryptedPayload = "INVALID_ENCRYPTED_PAYLOAD" => "加密内容不完整或格式有误，已阻止发送，请重试。", "The encrypted content is incomplete or invalid. Sending was blocked; try again.",
+    ReplyContractUnverified = "REPLY_CONTRACT_UNVERIFIED" => "这封回复缺少必要的原邮件信息，已阻止发送。请从原邮件重新点回复。", "This reply is missing required information from the original message, so sending was blocked. Start the reply again from the original message.",
+    InvalidResponse = "INVALID_RESPONSE" => "服务器返回了无法识别的内容，已停止处理。请稍后重试。", "The server returned an unrecognized response. Processing stopped; try again later.",
+    ResponseTooLarge = "RESPONSE_TOO_LARGE" => "服务器返回的内容过大，已停止处理。请缩小范围后重试。", "The server's response was too large, so processing stopped. Narrow the request and try again.",
     RpcRejected = "RPC_REJECTED" => "服务器拒绝了该请求。", "The server refused the request.",
-    RpcNotAllowed = "RPC_NOT_ALLOWED" => "当前预览版不允许调用该服务器接口。", "This version does not allow that server request.",
+    RpcNotAllowed = "RPC_NOT_ALLOWED" => "当前版本不支持这项操作，未提交到服务器。", "This version does not support that action; nothing was sent to the server.",
     MessageUnavailable = "MESSAGE_UNAVAILABLE" => "这封邮件的内容在服务器上不可用。", "This message's content is not available on the server.",
-    InvalidPage = "INVALID_PAGE" => "分页参数无效，已停止加载。", "The page request is not valid. Loading was stopped.",
-    UnsafeOrigin = "UNSAFE_ORIGIN" => "检测到跨来源跳转，已停止以保护凭据。", "A redirect to another site was detected. Stopped to protect your credentials.",
-    InvalidLocalId = "INVALID_LOCAL_ID" => "本机草稿标识无效。", "The local draft ID is not valid.",
+    InvalidPage = "INVALID_PAGE" => "无法加载这一页邮件，已停止加载。请刷新后重试。", "This page of mail could not be loaded. Refresh and try again.",
+    UnsafeOrigin = "UNSAFE_ORIGIN" => "登录跳转到了其他网站，为保护账号密码已停止连接。请确认服务器地址正确。", "Sign-in redirected to another website, so the connection was stopped to protect your password. Check the server address.",
+    InvalidLocalId = "INVALID_LOCAL_ID" => "找不到这份本机草稿，可能已被删除。", "This local draft could not be found; it may have been deleted.",
     ProtectionFailed = "PROTECTION_FAILED" => "本机加密保护失败，未保存明文。", "Local encryption failed. Nothing was saved in plain text.",
     UnprotectFailed = "UNPROTECT_FAILED" => "本机加密记录无法解开，已保留原记录。", "A local encrypted record cannot be opened. The original record was kept.",
-    DpapiUnavailable = "DPAPI_UNAVAILABLE" => "当前 Windows 用户级保护不可用。", "Windows user-level protection is not available.",
+    DpapiUnavailable = "DPAPI_UNAVAILABLE" => "Windows 的加密保护当前不可用，无法保存敏感信息。请稍后重试或重新登录 Windows。", "Windows encryption protection is not available, so sensitive data could not be saved. Try again later or sign in to Windows again.",
     SessionClosed = "SESSION_CLOSED" => "会话已关闭。", "The session is closed.",
-    OperationNotAllowed = "OPERATION_NOT_ALLOWED" => "当前预览版不支持该操作。", "This version does not support that action.",
+    OperationNotAllowed = "OPERATION_NOT_ALLOWED" => "当前版本不支持该操作。", "This version does not support that action.",
     InvalidRequest = "INVALID_REQUEST" => "请求无效。", "The request is not valid.",
     DemoWriteDisabled = "DEMO_WRITE_DISABLED" => "演示模式不保存或发送邮件。", "Demo mode does not save or send mail.",
     InvalidSchedule = "INVALID_SCHEDULE" => "定时发送时间需在 1 分钟之后、一年以内，请重新选择。", "The scheduled time must be at least 1 minute from now and within a year. Choose again.",
@@ -163,7 +163,7 @@ error_codes! {
     DraftUnavailable = "DRAFT_UNAVAILABLE" => "无法在这里编辑这份草稿：它属于共享邮箱，或已不在服务器草稿箱中。", "This draft cannot be edited here: it belongs to a shared mailbox, or it is no longer in the server's Drafts.",
     SendNotHeld = "SEND_NOT_HELD" => "这封邮件已经开始发送，无法撤销。", "This message has already started sending and cannot be undone.",
     EmlInvalid = "EML_INVALID" => "这个文件不是有效的邮件（.eml），无法打开。", "This file is not a valid message (.eml) and cannot be opened.",
-    EmlTooLarge = "EML_TOO_LARGE" => "邮件文件超过 40 MiB，无法打开。", "The message file is larger than 40 MiB and cannot be opened.",
+    EmlTooLarge = "EML_TOO_LARGE" => "邮件文件超过 40 MB，无法打开。", "The message file is larger than 40 MB and cannot be opened.",
     CopyFailed = "COPY_FAILED" => "无法复制邮件：本机不允许写入临时文件夹。", "The message cannot be copied: writing to the temporary folder is not allowed.",
     EmlUnreadable = "EML_UNREADABLE" => "无法读取这个邮件文件：它可能已被移动、删除，或正被其他程序占用。", "The message file cannot be read. It may have been moved or deleted, or another program is using it.",
     InvalidFolder = "INVALID_FOLDER" => "找不到这个文件夹，请刷新后重试。", "This folder cannot be found. Refresh and try again.",
@@ -364,37 +364,37 @@ fn truthy(v: &serde_json::Value) -> bool {
     }
 }
 
-/// 登录失败的说明：`INTERNAL_ERROR` 带不含密码的诊断码，其余按代码表（原 `login_message`）。
+/// 登录失败的说明（当前语言）；其余按代码表。
 pub fn login_message(code: &str, category: &str) -> String {
+    login_message_in(code, category, crate::i18n::current())
+}
+
+/// 指定语言的登录失败说明：用直白的语言告诉用户发生了什么和可以怎么做，不暴露内部异常名。
+pub fn login_message_in(code: &str, category: &str, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
     if code == "INTERNAL_ERROR" {
-        const KINDS: &[&str] = &[
-            "PermissionError",
-            "OSError",
-            "TypeError",
-            "ValueError",
-            "AttributeError",
-            "ImportError",
-            "RuntimeError",
-            "Exception",
-        ];
-        let stage = |s: &str| match s {
-            "initialize" => Some("本机初始化"),
-            "login" => Some("登录连接"),
-            "operation" => Some("登录处理"),
-            _ => None,
-        };
-        let parts: Vec<&str> = category.split(':').collect();
-        if let [s, k] = parts.as_slice()
-            && let Some(label) = stage(s)
-            && KINDS.contains(k)
-        {
-            return format!("{label}失败，请重试。诊断码：{s}/{k}（不含密码）。");
+        let stage = category.split(':').next().unwrap_or_default();
+        return match (lang, stage) {
+            (Lang::Zh, "initialize") => "无法准备本机登录数据，请关闭后重新打开鸿雁再试。",
+            (Lang::Zh, "login") => "登录连接遇到意外错误，请检查网络后重试。",
+            (Lang::Zh, "operation") => "登录过程遇到意外错误，请稍后重试。",
+            (Lang::Zh, _) => "登录未完成，请稍后重试。",
+            (Lang::En, "initialize") => "Could not prepare local sign-in data. Restart Hongyan and try again.",
+            (Lang::En, "login") => {
+                "An unexpected error happened while connecting to sign in. Check the network and try again."
+            }
+            (Lang::En, "operation") => "An unexpected error happened while signing in. Try again later.",
+            (Lang::En, _) => "Sign-in did not finish. Try again later.",
         }
-        return "登录未完成，请重试。诊断码：INTERNAL_ERROR。".to_owned();
+        .to_owned();
     }
     match ErrorCode::parse(code) {
-        Some(c) => c.text().to_owned(),
-        None => "登录未完成，服务器返回了尚未识别的错误。请稍后重试。".to_owned(),
+        Some(c) => c.text_in(lang).to_owned(),
+        None => match lang {
+            Lang::Zh => "登录未完成，服务器返回了未能识别的错误，请稍后重试。",
+            Lang::En => "Sign-in did not finish because the server returned an unrecognized error. Try again later.",
+        }
+        .to_owned(),
     }
 }
 
@@ -452,11 +452,22 @@ mod tests {
 
     #[test]
     fn login_message_diagnostics() {
+        use crate::i18n::Lang;
         assert_eq!(
-            login_message("INTERNAL_ERROR", "login:OSError"),
-            "登录连接失败，请重试。诊断码：login/OSError（不含密码）。"
+            login_message_in("INTERNAL_ERROR", "login:OSError", Lang::Zh),
+            "登录连接遇到意外错误，请检查网络后重试。"
         );
-        assert_eq!(login_message("INTERNAL_ERROR", "x:y"), "登录未完成，请重试。诊断码：INTERNAL_ERROR。");
-        assert_eq!(login_message("WHATEVER", ""), "登录未完成，服务器返回了尚未识别的错误。请稍后重试。");
+        assert_eq!(
+            login_message_in("INTERNAL_ERROR", "login:OSError", Lang::En),
+            "An unexpected error happened while connecting to sign in. Check the network and try again."
+        );
+        assert_eq!(login_message_in("INTERNAL_ERROR", "x:y", Lang::Zh), "登录未完成，请稍后重试。");
+        assert_eq!(login_message_in("INTERNAL_ERROR", "x:y", Lang::En), "Sign-in did not finish. Try again later.");
+        assert_eq!(login_message_in("WHATEVER", "", Lang::Zh), "登录未完成，服务器返回了未能识别的错误，请稍后重试。");
+        assert_eq!(
+            login_message_in("WHATEVER", "", Lang::En),
+            "Sign-in did not finish because the server returned an unrecognized error. Try again later."
+        );
+        assert_eq!(login_message_in("AUTH_REJECTED", "", Lang::En), "The server rejected the account or password.");
     }
 }

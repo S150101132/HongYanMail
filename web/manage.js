@@ -58,11 +58,16 @@ const MG = {
     const n = f.total || 0, names = { trash: T('已删除'), inbox: T('收件箱') };
     let mail = 'trash';
     if (n) {
-      mail = await promptDialog({ title: T`删除文件夹「${f.name}」`, okText: T('删除文件夹'),
+      mail = await promptDialog({ title: T`删除文件夹「${f.name}」`, okText: T('删除文件夹'), danger: true,
         text: T`这个文件夹里还有 ${n} 封邮件。删除文件夹时，这些邮件怎么处理？`,
         body: `<label class="mg-choice"><input type="radio" name="mg-mail" value="trash" checked><span>${T`删除文件夹及其中的 ${n} 封邮件`}<small class="muted">${T('邮件移到「已删除」，仍可以在那里找回，不会彻底删除')}</small></span></label>
           <label class="mg-choice"><input type="radio" name="mg-mail" value="inbox"><span>${T`删除文件夹，把 ${n} 封邮件移到「收件箱」`}</span></label>
           <label class="mg-choice"><input type="radio" name="mg-mail" value="keep"><span>${T('保留文件夹和邮件，不删除')}</span></label>`,
+        onOpen: (d) => {
+          const sync = () => $('#prompt-ok').classList.toggle('danger-solid', $('input[name="mg-mail"]:checked', d).value !== 'keep');
+          $$('input[name="mg-mail"]', d).forEach((r) => (r.onchange = sync));
+          sync();
+        },
         collect: () => $('input[name="mg-mail"]:checked').value });
       if (!names[mail]) return;
       toast(T`正在把 ${n} 封邮件移到「${names[mail]}」…`);
@@ -105,8 +110,8 @@ const MG = {
     if (user && (f.depth || 0) + 2 <= 5) items.push({ label: T('新建子文件夹'), icon: 'folderplus', run: () => this.createFolder(f.id) });
     if (user) items.push({ label: T('重命名'), icon: 'pen', run: () => this.renameFolder(f) }, { label: T('删除文件夹…'), icon: 'trash', run: () => this.deleteFolder(f) });
     if (items.length) items.push('-');
-    if ((!box || box.rw) && f.role !== 'sent' && f.role !== 'drafts') items.push({ label: T('全部标为已读'), icon: 'checkall', run: () => this.markAllRead(f.id) });
-    if (!box && (f.role === 'trash' || f.role === 'spam')) items.push({ label: T`清空「${f.name}」…`, icon: 'purge', run: () => this.emptyFolder(f) });
+    if ((!box || box.rw) && f.role !== 'sent' && f.role !== 'drafts' && f.unread) items.push({ label: T('全部标为已读'), icon: 'checkall', run: () => this.markAllRead(f.id) });
+    if (!box && (f.role === 'trash' || f.role === 'spam') && f.total) items.push({ label: T`清空「${f.name}」…`, icon: 'purge', run: () => this.emptyFolder(f) });
     items.push({ label: T('刷新'), icon: 'refresh', run: () => this.refresh(f.id) });
     if (!box) items.push(this.autoSaveItem(f));
     if (!box) items.push('-', { label: T('新建文件夹'), icon: 'folderplus', run: () => this.createFolder(null) });
@@ -143,7 +148,7 @@ const MG = {
   purgeOne(m) {
     return this.purge([m.id], (res) => {
       if (!res.done.length) return;
-      if (READER_MID) { notifyMain({ kind: 'removed', id: m.id, from: m.fid, deleted: true }); api('closeWindow'); } else removeRow(m.id);
+      if (READER_MID) { notifyMain({ kind: 'removed', id: m.id, from: m.fid, deleted: true, purged: true }); api('closeWindow'); } else removeRow(m.id);
     });
   },
   async emptyFolder(f) {
@@ -192,7 +197,7 @@ const MG = {
   // Extra entries for the row, selection and 更多 menus of the user's own mail.
   mailItems(ids, sender) {
     const rows = ids.map((i) => S.rows.find((r) => r.id === i) || (S.message && S.message.id === i ? S.message : null));
-    if (!rows.length || rows.some((r) => !r || r.mailbox)) return [];
+    if (!rows.length || rows.some((r) => !r || r.mailbox || r.archived || r.imported || String(r.id || '').startsWith('arc:'))) return [];
     const n = ids.length > 1 ? T`（${ids.length} 封）` : '', one = ids.length === 1 ? rows[0] : null, items = [];
     if (rows.every((r) => this.role(r.fid) === 'spam')) items.push({ label: T('这不是垃圾邮件') + n, icon: 'inbox', run: () => (one && S.message === one ? this.reportOne(one, false) : this.report(ids, false)) });
     else if (!rows.some((r) => ['sent', 'drafts'].includes(this.role(r.fid)))) items.push({ label: T('举报垃圾邮件') + n, icon: 'spam', run: () => (one && S.message === one ? this.reportOne(one, true) : this.report(ids, true)) });
@@ -219,11 +224,14 @@ const MG = {
     if (f && !$('#btn-empty').classList.contains('hidden')) $('#btn-empty').title = T`清空「${f.name}」（永久删除 ${f.total} 封）`;
   },
   batchButtons() {
-    const rows = selectedRows(), own = rows.length > 1 && rows.every((r) => !r.mailbox);
+    const rows = selectedRows(), own = rows.length > 1 && rows.every((r) => !r.mailbox && !r.archived && !r.imported && !String(r.id || '').startsWith('arc:'));
     const spam = own && rows.every((r) => this.role(r.fid) === 'spam');
+    const purge = own && rows.every((r) => this.purgeable(r.fid));
+    const trash = own && rows.every((r) => this.role(r.fid) === 'trash');
     $('[data-mg="spam"]').classList.toggle('hidden', !own || spam || rows.some((r) => ['sent', 'drafts'].includes(this.role(r.fid))));
     $('[data-mg="notspam"]').classList.toggle('hidden', !spam);
-    $('[data-mg="purge"]').classList.toggle('hidden', !own || !rows.every((r) => this.purgeable(r.fid)));
+    $('[data-mg="purge"]').classList.toggle('hidden', !purge);
+    if (trash) $('#reader-multi [data-batch="delete"]').classList.add('hidden');
   },
 };
 
@@ -233,7 +241,7 @@ const SL = {
   async load() {
     const pane = $('#st-senders');
     pane.innerHTML = `<p class="muted">${T('正在读取…')}</p>`;
-    try { this.lists = await api('senderLists'); this.render(); } catch (err) { pane.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+    try { this.lists = await api('senderLists'); this.render(); } catch (err) { loadFailed(pane, err.message, () => this.load()); }
   },
   render() {
     const pane = $('#st-senders');
@@ -447,8 +455,8 @@ const PV = {
   key(e) {
     const k = e.key;
     if (k === 'Escape') this.close();
-    else if (k === 'ArrowLeft' || k === 'PageUp') this.go(-1);
-    else if (k === 'ArrowRight' || k === 'PageDown') this.go(1);
+    else if (this.kind === 'pdf' && (k === 'ArrowLeft' || k === 'PageUp')) this.go(-1);
+    else if (this.kind === 'pdf' && (k === 'ArrowRight' || k === 'PageDown')) this.go(1);
     else if (k === '+' || k === '=') this.zoomBy(1);
     else if (k === '-') this.zoomBy(-1);
     else if (k === '0') this.act('fit');
@@ -512,7 +520,13 @@ renderSelection = function () { _mgRenderSelection(); if (S.multi.size >= 2) MG.
 const _mgRenderMessage = renderMessage;
 renderMessage = function (m) {
   _mgRenderMessage(m);
-  if (!m.mailbox && MG.role(m.fid) === 'spam') {
+  const delBtn = $('#reader-body [data-act="delete"]');
+  if (delBtn) {
+    const trash = !m.mailbox && !m.imported && MG.role(m.fid) === 'trash';
+    delBtn.classList.toggle('danger', trash);
+    delBtn.title = trash ? T('彻底删除 (Delete)') : T('删除 (Delete)');
+  }
+  if (!m.mailbox && !m.imported && MG.role(m.fid) === 'spam') {
     $('#r-banners').insertAdjacentHTML('afterbegin', `<div class="banner"><i data-icon="spam"></i><span>${T('这封邮件在「垃圾邮件」中。请勿轻信其中的链接和附件。')}</span><span class="spacer"></span><button class="btn ghost" id="b-notspam">${T('这不是垃圾邮件')}</button></div>`);
     renderIcons($('#r-banners'));
     $('#b-notspam').onclick = () => MG.reportOne(m, false);
@@ -548,12 +562,15 @@ $('#mail-list').addEventListener('contextmenu', (e) => {
 const _mgShowMenu = showMenu;
 showMenu = function (x, y, items, anchor) {
   const id = MG.ctx, m = MG.more; MG.ctx = MG.more = null;
-  let extra = [];
+  let extra = [], ownTrash = false;
   if (id) {
     const ids = S.multi.size > 1 && S.multi.has(id) ? [...S.multi] : [id];
     const r = S.rows.find((q) => q.id === id);
     extra = MG.mailItems(ids, ids.length === 1 && r ? r.fromEmail : '');
+    const rows = ids.map((i) => S.rows.find((q) => q.id === i));
+    ownTrash = rows.length > 0 && rows.every((q) => q && !q.mailbox && !q.archived && !q.imported && MG.role(q.fid) === 'trash');
   } else if (m) extra = MG.mailItems([m.id], (m.from[0] || {}).email);
+  if (ownTrash) items = items.filter((it) => it === '-' || it.label !== T('删除')).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i + 1] !== '-'));
   _mgShowMenu(x, y, extra.length ? items.concat(['-'], extra) : items, anchor);
 };
 const _mgMoreMenu = moreMenu;
@@ -563,18 +580,18 @@ moreMenu = function (button, m) { MG.more = m; _mgMoreMenu(button, m); };
 const _mgDeleteMessage = deleteMessage;
 deleteMessage = function (id) {
   const r = S.rows.find((x) => x.id === id) || (S.message && S.message.id === id ? S.message : null);
-  if (r && !r.mailbox && MG.role(r.fid) === 'trash') return MG.purge([id], (res) => res.done.forEach(removeRow));
+  if (r && !r.mailbox && !r.archived && !r.imported && MG.role(r.fid) === 'trash') return MG.purge([id], (res) => res.done.forEach(removeRow));
   return _mgDeleteMessage(id);
 };
 const _mgBatchMove = batchMove;
 batchMove = function (folderId, opts = {}) {
   const ids = opts.ids || [...S.multi], rows = S.rows.filter((r) => ids.includes(r.id));
-  if (opts.delete && rows.length && rows.every((r) => !r.mailbox && MG.role(r.fid) === 'trash')) return MG.purge(ids);
+  if (opts.delete && rows.length && rows.every((r) => !r.mailbox && !r.archived && !r.imported && MG.role(r.fid) === 'trash')) return MG.purge(ids);
   return _mgBatchMove(folderId, opts);
 };
 const _mgReaderAct = readerAct;
 readerAct = async function (act, m) {
-  if (act === 'delete' && !m.mailbox && MG.role(m.fid) === 'trash') { MG.purgeOne(m); return true; }
+  if (act === 'delete' && !m.mailbox && !m.imported && MG.role(m.fid) === 'trash') { MG.purgeOne(m); return true; }
   return _mgReaderAct(act, m);
 };
 
@@ -583,5 +600,5 @@ readerAct = async function (act, m) {
   if (typeof addSettingsPage !== 'function') return;
   addSettingsPage('senders', T('黑白名单'), 'filter');
   const show = RL.show;
-  RL.show = (name) => { show(name); if (name === 'senders') SL.load(); };
+  RL.show = (name, keep) => { show(name, keep); if (!keep && name === 'senders') SL.load(); };
 })();

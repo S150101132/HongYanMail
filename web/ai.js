@@ -84,18 +84,28 @@ function aiMenu(button, m) {
   ]);
 }
 
+// One confirmation dialog for every place that sends decrypted mail to an AI service.
+function confirmEncryptedAi(text) {
+  return confirmDialog(T('把加密邮件发送给 AI 服务？'), text, T('发送'));
+}
+
 // Encrypted mail goes to the AI service only when the user agrees, this once.
 async function allowEncrypted(m, what) {
-  if (m.encryption === 'locked') { toast(T('这是一封加密邮件，请先解锁个人证书'), { error: true }); return null; }
+  if (m.encryption === 'locked') {
+    if (!(await unlockCertificate(m.id))) return null;
+    try { m = await api('openMessage', { mid: m.id, mark_read: false }); } catch (err) { fail(err); return null; }
+    if (m.encryption === 'locked') return null;
+  }
   if (m.encryption !== 'decrypted' || m.aiAllowed) return false;  // aiAllowed: 设置里已允许（不逐封询问）。
-  return (await confirmDialog(T('把加密邮件发送给 AI 服务？'),
-    T`这封邮件是加密的。${what}需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封。`, T('发送'))) ? true : null;
+  return (await confirmEncryptedAi(
+    T`这封邮件是加密的。${what}需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封。`)) ? true : null;
 }
 
 // ---------------------------------------------------------------- 总结整个会话
 async function summarizeThread(m, opts = {}) {
   const current = S.ai.get(m.id);
   if (current && current.loading) return;
+  if (current && current.kind === 'thread' && !current.error && !opts.refresh) { S.ai.delete(m.id); renderAiPanel(m); return; }
   const set = (v) => { S.ai.set(m.id, { kind: 'thread', ...v }); if (S.message && S.message.id === m.id) renderAiPanel(S.message); };
   set({ loading: true, note: T('正在查找会话中的邮件…') });
   try {
@@ -112,8 +122,8 @@ async function summarizeThread(m, opts = {}) {
     }
     let allow = false;
     if (st.encrypted) {
-      allow = await confirmDialog(T('把加密邮件发送给 AI 服务？'), T`这个会话里有 ${st.encrypted} 封加密邮件。一并总结需要把它们解密后的正文发送到外部 AI 服务，` +
-        T('邮件将不再只在你和收件人之间保密。不同意时这些邮件不发送，摘要中会注明。仅这一次；摘要不会保存在本机。'), T('一并发送'));
+      allow = await confirmEncryptedAi(T`这个会话里有 ${st.encrypted} 封加密邮件。一并总结需要把它们解密后的正文发送到外部 AI 服务，` +
+        T('邮件将不再只在你和收件人之间保密。不同意时这些邮件不发送，摘要中会注明。仅这一次；摘要不会保存在本机。'));
     }
     set({ loading: true, count: st.ids.length, note: T`正在总结 ${st.ids.length} 封邮件…（内容已发送到 AI 服务）` });
     set(await api('summarizeThread', { mid: m.id, allow_encrypted: !!allow, refresh: !!opts.refresh }));
@@ -124,6 +134,7 @@ async function summarizeThread(m, opts = {}) {
 async function replyAssist(m) {
   const current = S.ai.get(m.id);
   if (current && current.loading) return;
+  if (current && current.kind === 'reply') { S.ai.delete(m.id); renderAiPanel(m); return; }
   const allow = await allowEncrypted(m, T('起草回复'));
   if (allow === null) return;
   const set = (v) => { S.ai.set(m.id, { kind: 'reply', ...v }); if (S.message && S.message.id === m.id) renderAiPanel(S.message); };
@@ -262,14 +273,18 @@ function keepPoints() {
 }
 function pointsForm(box, a) {
   box.innerHTML = `<div class="ai-head"><i data-icon="spark"></i><b>${esc(a.label)}</b><span class="muted small">${esc(a.part)}</span><span class="spacer"></span>` +
-    `<button class="icon-btn sm" data-cai="close" title="${T('放弃')}"><i data-icon="close"></i></button></div>` +
+    `<button class="icon-btn sm" data-cai="close" title="${T('收起（写下的文字放进正文）')}"><i data-icon="close"></i></button></div>` +
     `<textarea id="ai-note" rows="5" maxlength="8000" placeholder="${T('写下大概要说什么，可以分条、很口语，例如：&#10;1. 同意周四上线&#10;2. 测试报告明天发&#10;3. 有问题找我')}"></textarea>` +
     `<p class="muted small">${T`AI 会整理成正式的邮件正文${a.source ? T('，并参考原邮件') : ''}；中文还是英文按收件人和原邮件判断，也可以在话里说明。也可以直接写在正文里再点这里。`}</p>` +
     `<div class="row-gap"><button class="btn primary sm" data-cai="write">${T('写成邮件')}</button></div>`;
   renderIcons(box);
   const end = (value) => { C.ai = null; renderComposeAi(); a.ask(value); };
-  $('[data-cai="close"]', box).onclick = () => end('');
-  $('[data-cai="write"]', box).onclick = () => { const v = $('#ai-note').value.trim(); if (v) end(v); else { toast(T('请填写要写成邮件的要点（必填）。'), { error: true }); $('#ai-note').focus(); } };
+  $('[data-cai="close"]', box).onclick = keepPoints;
+  const writeBtn = $('[data-cai="write"]', box);
+  writeBtn.onclick = () => { const v = $('#ai-note').value.trim(); if (v) end(v); else { toast(T('请填写要写成邮件的要点（必填）。'), { error: true }); $('#ai-note').focus(); } };
+  $('#ai-note', box).addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); writeBtn.click(); }
+  });
 }
 async function writeFromNote() {
   if (C.ai && C.ai.loading) return;
@@ -280,6 +295,8 @@ async function writeFromNote() {
     if (!(await styleTablesByAi(tables)) || !rangeText(bodyRange(), 'table, img')) return;
   }
   const media = rangeHasMedia(bodyRange()), source = !!(C.draft.sourceMid || C.draft.replySourceId);
+  // Asked before the points are typed, so that saying no loses nothing.
+  if (!(await aiWriteNotice(T`你写的要点${source ? T('和要回复的原邮件') : ''}会发送到「设置 → AI 助手」中配置的 AI 服务，签名不会发送。`))) return;
   let note = media ? '' : rangeText(bodyRange());
   const fromBody = !!note;
   if (!note) {
@@ -287,7 +304,6 @@ async function writeFromNote() {
     if (!note) return;
   }
   if (note.length > 8000) { toast(T('文字太长（最多 8000 字）'), { error: true }); return; }
-  if (!(await aiWriteNotice(T`你写的要点${source ? T('和要回复的原邮件') : ''}会发送到「设置 → AI 助手」中配置的 AI 服务，签名不会发送。`))) return;
   // A table or picture in the body stays, and so does text typed while the points were asked for: the mail goes in above it.
   const range = bodyRange(); if (!fromBody && (rangeHasMedia(range) || rangeText(range))) range.collapse(true);
   const d = C.draft, people = (field) => chipsValue(field).map((a) => parseAddressList(a)[0]).filter(Boolean).map((p) => ({ name: p.name || '', email: p.email }));
@@ -330,7 +346,7 @@ async function noteRun(base) {
   try {
     try { state.text = (await run()).text; } catch (err) {
       if (err.code !== 'AI_ENCRYPTED_CONFIRM') throw err;
-      if (!(await confirmDialog(T('把加密邮件发送给 AI 服务？'), T('要回复的原邮件是加密的。一并参考需要把解密后的正文发送到外部 AI 服务。仅这一次、仅这一封。'), T('发送')))) {
+      if (!(await confirmEncryptedAi(T('要回复的原邮件是加密的。一并参考需要把解密后的正文发送到外部 AI 服务。仅这一次、仅这一封。')))) {
         state.error = { code: 'AI_CANCELLED' };
       } else { state.allow = true; state.text = (await run()).text; }
     }
@@ -372,7 +388,7 @@ function renderComposeAi(onlyText) {
         `<div class="row-gap"><button class="btn ghost sm" data-cai="again">${T('再试一次')}</button></div>`));
   renderIcons(box);
   const want = $('#cmp-ai-want', box);
-  if (want) want.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); noteRevise(a); } };
+  if (want) want.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); noteRevise(a); } };
   $$('[data-cai]', box).forEach((b) => (b.onclick = () => ({
     stop: () => stopStreams().catch(() => {}),
     close: () => { if (a.loading) stopStreams().catch(() => {}); C.ai = null; renderComposeAi(); },
@@ -394,7 +410,7 @@ function placeAi(a) {
   if (last) { const r = document.createRange(); r.setStartAfter(last); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
   ed.focus();
   C.dirty = true; C.ai = null; renderComposeAi();
-  toast(T('已放入正文'), { ms: 8000, action: { label: T('撤销'), run: () => { ed.innerHTML = before; C.dirty = true; } } });
+  undoHtml(ed, before, T('已放入正文'));
 }
 
 // ---------------------------------------------------------------- 发送前检查
@@ -435,14 +451,9 @@ $('#cmp-ai').onclick = () => writeFromNote();
 async function summarizeMessage(m, opts = {}) {
   const current = S.ai.get(m.id);
   if (current && current.loading) return;
-  if (current && !current.error && !opts.refresh) { $('#ai-panel').scrollIntoView({ block: 'nearest' }); return; }
-  if (m.encryption === 'locked') { toast(T('这是一封加密邮件，请先解锁个人证书再总结'), { error: true }); return; }
-  let allow = false;
-  if (m.encryption === 'decrypted' && !m.aiAllowed) {
-    allow = await confirmDialog(T('把加密邮件发送给 AI 服务？'),
-      T('这封邮件是加密的。总结需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封；摘要不会保存在本机。'), T('发送并总结'));
-    if (!allow) return;
-  }
+  if (current && !current.kind && !current.error && !opts.refresh) { S.ai.delete(m.id); renderAiPanel(m); return; }
+  const allow = await allowEncrypted(m, T('总结'));
+  if (allow === null) return;
   S.ai.set(m.id, { loading: true });
   renderAiPanel(m);
   try {
@@ -454,13 +465,15 @@ async function summarizeMessage(m, opts = {}) {
 }
 
 // ---------------------------------------------------------------- settings
-let aiRender = 0, aiState = { hasKey: false, demo: false };  // Answers from before the last switch of 服务商 are dropped.
+let aiRender = 0, aiDirty = false, aiState = { hasKey: false, demo: false, base: '', model: '' };  // Answers from before the last switch of 服务商 are dropped.
+for (const id of ['ai-base', 'ai-model', 'ai-key']) $('#' + id).addEventListener('input', () => { aiDirty = true; });
 function renderAiSettings() {
   const status = $('#ai-status'), pane = $('[data-pane="ai"]'), errEl = $('#ai-error'), seq = ++aiRender;
   bindClearInvalid(pane, errEl);
   api('aiSettings').then((a) => {
     if (seq !== aiRender) return;
-    aiState = { hasKey: !!a.hasKey, demo: !!a.demo, base: a.baseUrl };
+    aiState = { hasKey: !!a.hasKey, demo: !!a.demo, base: a.baseUrl, model: a.model };
+    aiDirty = false;
     $('#ai-base').value = a.baseUrl; $('#ai-key').value = '';
     showProvider(providerOf(a.baseUrl));
     fillModels(a.model, [a.model]);
@@ -483,10 +496,11 @@ const providerOf = (base) => Object.keys(AI_PROVIDERS).find((p) => AI_PROVIDERS[
 function showProvider(p) {
   $('#ai-provider').value = p;
   $('#ai-gemini-note').classList.toggle('hidden', p !== 'gemini');
+  $('#ai-base').closest('.pref-row').classList.toggle('hidden', p !== 'custom');
 }
 $('#ai-provider').onchange = async (e) => {
   const p = AI_PROVIDERS[e.target.value];
-  showProvider(e.target.value); aiRender++;
+  showProvider(e.target.value); aiRender++; aiDirty = false;
   if (!p) {  // 其他: type the address and its key, then 保存 (the key goes with that address only).
     $('#ai-key').value = ''; $('#ai-key').placeholder = T('填这个服务的 Key'); $('#ai-clear').classList.add('hidden');
     $('#ai-base').value = ''; $('#ai-key-req').classList.remove('hidden'); $('#ai-base').focus(); return;  // Never the last service's address: the key would go there.
@@ -504,6 +518,7 @@ function fillModels(current, ids) {
 $('#ai-model-list').onchange = (e) => {
   const manual = !e.target.value;
   $('#ai-model').classList.toggle('hidden', !manual);
+  aiDirty = false;
   if (manual) { $('#ai-model').value = ''; $('#ai-model').focus(); } else { $('#ai-model').value = e.target.value; api('setAiSettings', { model: e.target.value }).then(settingsSaved, fail); }
 };
 function aiValues() {
@@ -525,11 +540,12 @@ function validateAiForm() {
   return v;
 }
 $('#ai-actions').onchange = async (e) => {
-  try { await api('setAiSettings', { actions: e.target.checked }); toast(e.target.checked ? T('对话里可以提议邮件操作') : T('对话里不再提议邮件操作')); } catch (err) { fail(err); renderAiSettings(); }
+  try { await api('setAiSettings', { actions: e.target.checked }); settingsSaved(); } catch (err) { fail(err); renderAiSettings(); }
 };
 // 本机只读 MCP 服务 (X1): off by default; on shows the command that adds 鸿雁 to Claude Code.
 function renderMcp(st) {
   const show = (s) => {
+    $('#mcp-section').classList.toggle('hidden', !s.command && !s.enabled);
     $('#mcp-on').checked = s.enabled;
     $('#mcp-how').classList.toggle('hidden', !s.enabled);
     $('#mcp-command').textContent = s.command || T('安装版暂不支持，请从源码运行鸿雁。');
@@ -539,16 +555,32 @@ function renderMcp(st) {
   if (st) show(st); else api('mcpStatus').then(show).catch(fail);
 }
 $('#mcp-on').onchange = async (e) => {
-  try { renderMcp(await api('setMcp', { enabled: e.target.checked })); toast(e.target.checked ? T('本机 AI 工具可以读取邮箱') : T('已关闭，本机 AI 工具不能再读取邮箱')); }
+  try { renderMcp(await api('setMcp', { enabled: e.target.checked })); settingsSaved(); }
   catch (err) { fail(err); renderMcp(); }
 };
 $('#mcp-copy').onclick = () => copyText($('#mcp-command').textContent, T('命令'));
+async function saveAiIfDirty() {
+  if (!aiDirty) return true;
+  const cur = aiValues();
+  if (!cur.key && cur.base_url === (aiState.base || '') && cur.model === (aiState.model || '')) { aiDirty = false; return true; }
+  const v = validateAiForm();
+  if (!v) { RL.show('ai', true); validateAiForm(); return false; }
+  try {
+    await api('setAiSettings', v);
+    aiDirty = false; settingsSaved(); renderAiSettings();
+    return true;
+  } catch (err) {
+    RL.show('ai', true);
+    showFormError($('[data-pane="ai"]'), $('#ai-error'), T('没有保存。') + ((err && err.message) || ''));
+    return false;
+  }
+}
 $('#ai-save').onclick = async () => {
   const v = validateAiForm(); if (!v) return;
   const b = $('#ai-save'), failed = (text, err) => showFormError($('[data-pane="ai"]'), $('#ai-error'), text + ((err && err.message) || ''));
   b.disabled = true; b.textContent = T('正在测试…');
   try {
-    await api('setAiSettings', v); settingsSaved(); renderAiSettings();
+    await api('setAiSettings', v); aiDirty = false; settingsSaved(); renderAiSettings();
     try { await api('aiTest'); toast(T('已保存，连接成功')); } catch (err) { failed(T('已保存，但连接没有成功。'), err); }
   } catch (err) { failed(T('没有保存。'), err); }
   b.disabled = false; b.textContent = T('保存并测试连接');  // Not saved: what was typed stays.
@@ -628,7 +660,7 @@ async function askMailbox(allow = [], again = null) {
   if (again) turns[turns.length - 1] = turn; else turns.push(turn);
   if (!again) { $('#ask-input').value = ''; fitAsk(); }
   const chat = S.chat;
-  renderAsk();
+  renderAsk({ scroll: true });
   try {
     turn.result = await api('askMailbox', { question, allow, chat: chat.id, redo,
       current: here && here.kind === 'mail' ? here.mid : '', current_task: here && here.kind === 'task' ? here.id : 0 });
@@ -639,8 +671,10 @@ async function askMailbox(allow = [], again = null) {
   if (S.chat === chat) renderAsk();
 }
 
-function renderAsk() {
+const askAtBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+function renderAsk(opts = {}) {
   const out = $('#ask-out'), turns = S.chat.turns, last = turns[turns.length - 1];
+  const stick = opts.scroll || askAtBottom(out), prevTop = out.scrollTop;
   $('#ask-run').disabled = !!(last && last.loading);
   renderHere();
   if (!turns.length) {
@@ -657,13 +691,37 @@ function renderAsk() {
     (t.result && t.result.restarted ? `<div class="chat-sep">${T('之前的对话已失效（例如重新登录过），这次作为新对话回答。')}</div>` : '') +
     (t.result && t.result.turn === CHAT_TURNS + 1 ? `<div class="chat-sep">${T('更早的问答不再带给 AI。换个话题可以点「新对话」。')}</div>` : '')).join('');
   renderIcons(out);
-  out.scrollTop = out.scrollHeight;
+  out.scrollTop = stick ? out.scrollHeight : prevTop;
+}
+function patchPlan(turnIdx, planIdx, focusSel) {
+  const out = $('#ask-out');
+  const card = $(`.chat-plan[data-turn="${turnIdx}"][data-plan="${planIdx}"]`, out);
+  const turn = S.chat.turns[turnIdx], p = turn && turn.result && turn.result.plans && turn.result.plans[planIdx];
+  if (!card || !p) { renderAsk(); return; }
+  const stick = askAtBottom(out), prevTop = out.scrollTop;
+  const oldNudge = card.nextElementSibling && card.nextElementSibling.classList.contains('chat-nudge') ? card.nextElementSibling : null;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = planCard(p, turnIdx, planIdx);
+  renderIcons(tmp);
+  const next = tmp.firstElementChild;
+  card.replaceWith(...tmp.childNodes);
+  if (oldNudge) oldNudge.remove();
+  if (focusSel && next) { const el = $(focusSel, next); if (el) el.focus({ preventScroll: true }); }
+  out.scrollTop = stick ? out.scrollHeight : prevTop;
+}
+function patchPlanObj(p) {
+  for (let i = 0; i < S.chat.turns.length; i++) {
+    const plans = S.chat.turns[i].result && S.chat.turns[i].result.plans;
+    const j = plans ? plans.indexOf(p) : -1;
+    if (j >= 0) { patchPlan(i, j); return; }
+  }
+  renderAsk();
 }
 
 function turnCard(a, index, latest) {
   const stepList = (steps) => steps.length ? `<ol class="ask-steps">${steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>` : '';
   if (a.loading) {
-    return `<div class="ask-card"><div class="ai-head"><i data-icon="spark"></i><b>${T('正在查找')}</b><span class="muted small">${T('搜索和阅读的内容会发送到 AI 服务')}</span>` +
+    return `<div class="ask-card" data-turn="${index}"><div class="ai-head"><i data-icon="spark"></i><b>${T('正在查找')}</b><span class="muted small">${T('搜索和阅读的内容会发送到 AI 服务')}</span>` +
       `<button class="btn ghost" data-ask="cancel">${T('取消')}</button></div><div class="ai-body"><div class="ai-wait"><span></span><span></span><span></span></div>${stepList(a.steps)}</div></div>`;
   }
   if (a.error) {
@@ -721,7 +779,8 @@ function planCard(p, turn, j) {
     const o = p.outcome, c = o.verify.counts;
     foot = `<span class="plan-ok">${T`已执行 ${o.done.length} 项${o.failed.length ? T`，${o.failed.length} 项没有执行` : ''}`}</span>` +
       `<span class="muted small">${T`核验通过：未完成 ${c.open} · 已完成 ${c.done} · 已取消 ${c.canceled}`}</span><span class="spacer"></span>` +
-      `<button class="btn ghost sm" ${at} data-plan-act="verify">${T('核验结果')}</button>`;
+      `<button class="btn ghost sm" ${at} data-plan-act="verify">${T('核验结果')}</button>` +
+      (p.undone ? `<span class="muted small">${T('已撤销')}</span>` : p.seqs && p.seqs.length ? `<button class="btn ghost sm" ${at} data-plan-act="undo">${T('撤销')}</button>` : '');
   } else if (p.state === 'off') foot = `<span class="muted small">${esc(p.note)}</span>`;
   else if (ready) {
     foot = `<span class="muted small">${picking ? T('取消勾选的项不会执行；依赖新任务的项要和新任务一起执行') : T('点「执行」后才会写入任务清单')}</span><span class="spacer"></span>` +
@@ -742,9 +801,8 @@ function nudgeLine(n, at) {
 function nudgeAct(p, turn, act) {
   const n = p.nudge;
   if (n.state) return;
-  if (act === 'nudge-draft') { n.state = 'open'; turn.result.plans.push(n.plan); }
-  else { n.state = 'off'; api('assistantNudgeDismiss', { plan: n.plan.id }).catch(fail); }
-  renderAsk();
+  if (act === 'nudge-draft') { n.state = 'open'; turn.result.plans.push(n.plan); renderAsk(); }
+  else { n.state = 'off'; api('assistantNudgeDismiss', { plan: n.plan.id }).catch(fail); patchPlanObj(p); }
 }
 // 记进「关于我」 (Me2): what the user asked to keep, one line or several (a customer's focal
 // points), all ticked; written only on 记住.
@@ -769,7 +827,7 @@ async function rememberRun(p) {
     const result = await api('assistantRememberRun', p.picks ? { plan: p.id, picks: p.picks } : { plan: p.id });
     p.state = 'done'; p.note = result.kept > 1 ? T`已记住 ${result.kept} 条。` : T('已记住。');
   } catch (err) { p.state = 'off'; p.note = err.message; }
-  renderAsk();
+  patchPlanObj(p);
 }
 // 没有关联邮件 (W4): up to five candidates the AI found; the user ticks and links them.
 function linkCard(p, turn, j) {
@@ -796,7 +854,7 @@ async function linkRun(p) {
     loadMailIndex(); TK.story = null;
     if (S.local === 'tasks') loadTasks().catch(fail);
   } catch (err) { p.state = 'off'; p.note = err.message; }
-  renderAsk();
+  patchPlanObj(p);
 }
 // 操作类工具 (A3): what will happen to how many mails, the first few, and the question it
 // came from. 执行 runs it through the list's batch methods; 撤销 puts each mail back.
@@ -826,33 +884,33 @@ function refreshMail(res) {
 }
 async function mailRun(p) {
   if (p.state) return;
-  p.state = 'running'; renderAsk();
+  p.state = 'running'; patchPlanObj(p);
   try {
     const res = await api('assistantMailRun', { plan: p.id });
     p.state = 'done'; p.undo = res.undo;
     p.note = T`已${p.mail.what} ${res.done.length} 封` + (res.failed.length ? T`，${res.failed.length} 封未完成，请稍后重试` : '');
     refreshMail(res);
   } catch (err) { p.state = 'off'; p.note = err.message; }
-  renderAsk();
+  patchPlanObj(p);
 }
 async function mailUndo(p) {
   const undo = p.undo;
   if (!undo) return;
-  p.undo = ''; renderAsk();
+  p.undo = ''; patchPlanObj(p);
   try {
     const res = await api('assistantMailUndo', { undo });
     p.state = 'undone'; p.note = T`已撤销：${res.done.length} 封已恢复` + (res.failed.length ? T`，${res.failed.length} 封未恢复` : '');
     refreshMail(res);
   } catch (err) { fail(err); }
-  renderAsk();
+  patchPlanObj(p);
 }
 async function runPlan(p) {
   if (p.state) return;
-  p.state = 'running'; renderAsk();
+  p.state = 'running'; patchPlanObj(p);
   try {
     const picks = p.skip && p.skip.size ? p.preview.map((x, i) => i).filter((i) => planReady(p.preview[i]) && !p.skip.has(i)) : null;
     const result = await api('assistantPlanRun', picks ? { plan: p.id, picks } : { plan: p.id });
-    p.state = 'done'; p.outcome = result;
+    p.state = 'done'; p.outcome = result; p.seqs = await undoSeqs(result);
     if (result.failed.length) toast(T`${result.failed.length} 项没有执行：${result.failed.map((f) => (f.id ? '#' + f.id + ' ' : '') + (TK_OP[f.op] || f.op)).join(T('、'))}`, { error: true, ms: 8000 });
     const ex = result.export || {};
     if (ex.state && ex.state !== 'ok') toast(T('已保存；导出未完成，见任务列表上方的提示'), { error: true });
@@ -862,10 +920,10 @@ async function runPlan(p) {
     await loadTasks();
     if (S.local === 'tasks' && result.ids.length) openTask(result.ids[result.ids.length - 1]).catch(fail);
   } catch (err) { p.state = 'off'; p.note = err.message; }
-  renderAsk();
+  patchPlanObj(p);
   if (p.state !== 'done' || !p.outcome.nudge) return;
   try { p.nudge = await api('assistantNudge', { nudge: p.outcome.nudge }); } catch (err) { return; }  // Only a reminder.
-  if (p.nudge) renderAsk();
+  if (p.nudge) patchPlanObj(p);
 }
 // A newer plan for the same tasks replaces an older one still waiting (the backend dropped it too).
 function supersedePlans(result) {
@@ -922,33 +980,40 @@ async function draftFromPlan(p) {
   let draft;
   try { draft = await api('assistantDraftCompose', params); } catch (err) {
     fail(err);
-    if (err.code === 'AI_PLAN_EXPIRED') { p.state = 'off'; p.note = err.message; renderAsk(); }
+    if (err.code === 'AI_PLAN_EXPIRED') { p.state = 'off'; p.note = err.message; patchPlanObj(p); }
     return;
   }
   const points = (p.points !== undefined ? p.points : d.points.join('\n')).split('\n').map((x) => x.trim()).filter(Boolean);
   try {
     await openLetter(draft, { title: T(' · 助理起草'), then: { method: 'assistantDraftWrite', params: { plan: p.id, points, allow_encrypted: false } } });
   } catch (err) { fail(err); return; }
-  p.state = 'drafted'; renderAsk();
+  p.state = 'drafted'; patchPlanObj(p);
 }
 $('#ask-out').addEventListener('change', (e) => {
   const el = e.target.closest('[data-draft]'), card = el && el.closest('.chat-plan[data-plan]');
   if (!card) return;
-  const p = S.chat.turns[+card.dataset.turn].result.plans[+card.dataset.plan];
+  const ti = +card.dataset.turn, pj = +card.dataset.plan;
+  const p = S.chat.turns[ti].result.plans[pj];
   if (el.dataset.draft === 'target') p.target = el.value;
   else if (el.dataset.draft === 'keep') p.keep = el.checked;
   else if (el.dataset.draft === 'contact') p.contacts = $$('[data-draft="contact"]', card).filter((c) => c.checked).map((c) => +c.value);
   else if (el.dataset.draft === 'link') p.picks = $$('[data-draft="link"]', card).filter((c) => c.checked).map((c) => +c.value);
   else if (el.dataset.draft === 'remember') p.picks = $$('[data-draft="remember"]', card).filter((c) => c.checked).map((c) => +c.value);
-  if (el.dataset.draft !== 'points') renderAsk();
+  if (el.dataset.draft !== 'points') {
+    const sel = ['target', 'keep'].includes(el.dataset.draft)
+      ? `[data-draft="${el.dataset.draft}"]`
+      : `[data-draft="${el.dataset.draft}"][value="${CSS.escape(el.value)}"]`;
+    patchPlan(ti, pj, sel);
+  }
 });
 $('#ask-out').addEventListener('change', (e) => {
   const box = e.target.closest('.tk-pick'), card = box && box.closest('.chat-plan[data-plan]');
   if (!card) return;
-  const p = S.chat.turns[+card.dataset.turn].result.plans[+card.dataset.plan];
+  const ti = +card.dataset.turn, pj = +card.dataset.plan;
+  const p = S.chat.turns[ti].result.plans[pj];
   p.skip = p.skip || new Set();
   if (box.checked) p.skip.delete(+box.dataset.pick); else p.skip.add(+box.dataset.pick);
-  renderAsk();
+  patchPlan(ti, pj, `.tk-pick[data-pick="${CSS.escape(box.dataset.pick)}"]`);
 });
 $('#ask-out').addEventListener('input', (e) => {
   const el = e.target.closest('[data-draft="points"]'), card = el && el.closest('.chat-plan[data-plan]');
@@ -994,10 +1059,10 @@ $('#ask-out').addEventListener('click', async (e) => {
     else if (planAct.dataset.planAct === 'link') linkRun(p);
     else if (planAct.dataset.planAct === 'remember') rememberRun(p);
     else if (planAct.dataset.planAct === 'mail') mailRun(p);
-    else if (planAct.dataset.planAct === 'undo') mailUndo(p);
+    else if (planAct.dataset.planAct === 'undo') { if (p.kind === 'mail') mailUndo(p); else if (!p.undone && await undoTasks(p.seqs)) { p.undone = true; patchPlanObj(p); } }
     else if (planAct.dataset.planAct.startsWith('nudge-')) nudgeAct(p, turn, planAct.dataset.planAct);
-    else if (planAct.dataset.planAct === 'skip') { p.state = 'off'; p.note = p.kind === 'link' ? T('没有关联。') : p.kind === 'remember' ? T('没有记。') : T('没有起草。'); renderAsk(); }
-    else { p.state = 'off'; p.note = T('没有执行。在下面说说要怎么改，例如「日期改成昨天」。'); renderAsk(); $('#ask-input').focus(); }
+    else if (planAct.dataset.planAct === 'skip') { p.state = 'off'; p.note = p.kind === 'link' ? T('没有关联。') : p.kind === 'remember' ? T('没有记。') : T('没有起草。'); patchPlanObj(p); }
+    else { p.state = 'off'; p.note = T('没有执行。在下面说说要怎么改，例如「日期改成昨天」。'); patchPlanObj(p); $('#ask-input').focus(); }
   } else if (t.closest('[data-open]')) openSource(t.closest('[data-open]').dataset.open);
   else if (tried) {  // A sample ending in … is only begun: the user finishes it.
     const q = tried.dataset.try; $('#ask-input').value = q.replace(/…$/, '');
@@ -1011,8 +1076,8 @@ $('#ask-out').addEventListener('click', async (e) => {
        new: newChat,
     })[act.dataset.ask]();
   } else if (allow) {
-    if (!(await confirmDialog(T('把这封加密邮件发送给 AI 服务？'),
-      T('回答这个问题需要把这封邮件解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次提问有效。'), T('发送并重新回答')))) return;
+    if (!(await confirmEncryptedAi(
+      T('回答这个问题需要把这封邮件解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次提问有效。')))) return;
     askMailbox([...last.allow, allow.dataset.allow], last);
   } else if (ref) {
     const source = turn && turn.result && turn.result.sources.find((s) => s.ref === ref.dataset.ref);
@@ -1022,8 +1087,16 @@ $('#ask-out').addEventListener('click', async (e) => {
   }
 });
 on('askProgress', (p) => {
-  const last = S.chat.turns[S.chat.turns.length - 1];
-  if (last && last.loading && p) { last.steps.push(p.step); renderAsk(); }
+  const turns = S.chat.turns, idx = turns.length - 1, last = turns[idx];
+  if (!last || !last.loading || !p) return;
+  last.steps.push(p.step);
+  const out = $('#ask-out'), body = $(`.ask-card[data-turn="${idx}"] .ai-body`, out);
+  if (!body) { renderAsk(); return; }
+  const stick = askAtBottom(out);
+  let ol = $('.ask-steps', body);
+  if (!ol) { ol = document.createElement('ol'); ol.className = 'ask-steps'; body.appendChild(ol); }
+  const li = document.createElement('li'); li.textContent = p.step; ol.appendChild(li);
+  if (stick) out.scrollTop = out.scrollHeight;
 });
 function fitAsk() {
   const box = $('#ask-input');
@@ -1033,8 +1106,8 @@ function fitAsk() {
 }
 $('#btn-ask').onclick = () => {  // The words go to the conversation; the list goes back to the folder.
   const q = $('#search').value;
-  if (q.trim()) { $('#search').value = ''; clearSearch(); }
-  showAsk(q);
+  if (q.trim()) { $('#search').value = ''; clearSearch(); showAsk(q); }
+  else toggleChat();
 };
 // In a narrow window the mail list is folded away while chatting: going to a folder or view brings it back.
 $('#app .sidebar').addEventListener('click', (e) => { if (chatOpen() && !WIDE.matches && e.target.closest('a.folder')) hideAsk(); }, true);

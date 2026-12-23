@@ -318,7 +318,7 @@ impl App {
 
     /// 演示：AI 服务和网络检查都不碰网络。
     pub fn go_offline(&self) {
-        self.set_ai_http(Arc::new(demo::NoNetwork));
+        self.set_ai_http(demo::ai_http());
         *guard(&self.probe) = Arc::new(demo::NoNetwork);
     }
 

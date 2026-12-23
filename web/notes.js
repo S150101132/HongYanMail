@@ -2,7 +2,7 @@
 // Reference notes the AI keeps from mail and the user manages: a catalog line goes with every
 // AI call, a note's body when the mail at hand matches it or 问鸿雁 reads it. The AI writes at
 // once (each change undoable in AI 最近整理); the user's lines and locked notes it never changes.
-const NT = { data: null, pick: '', editing: false, query: '', busy: false, stop: false };
+const NT = { data: null, pick: '', editing: false, orig: '', query: '', busy: false, stop: false, saveNow: null };
 const NT_SRC = { mail: T('从邮件整理'), chat: T('问鸿雁里记的'), import: T('导入的'), '': T('你写的') };
 const ntDay = (ts) => ts ? new Date(ts * 1000).toISOString().slice(0, 10) : '';
 const ntAgo = (ts) => {
@@ -17,7 +17,18 @@ const ntStatus = (text, kind = '') => {
 };
 const ntOp = { add: T('新增'), replace: T('改为'), remove: T('删去'), create: T('新建') };
 
-function meTab(name) {
+function ntFormSnap() {
+  return JSON.stringify(['#nt-title', '#nt-folder', '#nt-about', '#nt-domains', '#nt-addresses', '#nt-words', '#nt-text'].map((id) => ($(id) || {}).value || ''));
+}
+function ntDirty() { return NT.editing && !!$('#nt-text') && ntFormSnap() !== NT.orig; }
+async function ntLeaveEdit() {
+  if (!ntDirty()) return true;
+  return !!(await confirmDialog(T('放弃未保存的修改？'), T('正在编辑的资料还没有保存，切换会丢失这些修改。'), T('放弃'), true));
+}
+
+async function meTab(name) {
+  if (name !== 'notes' && !(await ntLeaveEdit())) return;
+  if (name !== 'notes') NT.editing = false;
   $$('[data-me-tab]').forEach((b) => b.classList.toggle('on', b.dataset.meTab === name));
   $('#nt-pane').classList.toggle('hidden', name !== 'notes');
   $('#me-pane-me').classList.toggle('hidden', name !== 'me');
@@ -26,39 +37,59 @@ function meTab(name) {
 $$('[data-me-tab]').forEach((b) => (b.onclick = () => meTab(b.dataset.meTab)));
 
 async function renderNotes() {
+  const recentOpen = !!$('.nt-recent-box', $('#nt-recent'))?.open;
+  const listEl = $('#nt-list'), archOpen = !!$('.nt-archived', listEl)?.open, scrollTop = listEl.scrollTop;
   try { NT.data = await api('notesList'); } catch (err) { NT.data = null; ntStatus((err && err.message) || '', 'error'); return; }
-  const d = NT.data, live = d.notes.filter((n) => n.state !== 'archived'), old = d.notes.filter((n) => n.state === 'archived');
+  const d = NT.data, live = d.notes.filter((n) => n.state !== 'archived');
   $('#nt-count').textContent = live.length ? String(live.length) : '';
   $('#nt-on').checked = !!d.on;
   if (NT.pick && !d.notes.some((n) => n.id === NT.pick)) { NT.pick = ''; NT.editing = false; }
   // AI 最近整理: one line, opened on a click; never pops up by itself.
   const recent = d.recent;
-  $('#nt-recent').innerHTML = recent.length ? `<details class="nt-recent-box"><summary><b>${T('AI 最近整理')}</b><span class="muted small">${T`：7 天内 ${recent.length} 处，点开可逐处撤销`}</span></summary>` +
+  $('#nt-recent').innerHTML = recent.length ? `<details class="nt-recent-box"${recentOpen ? ' open' : ''}><summary><b>${T('AI 最近整理')}</b><span class="muted small">${T`：7 天内 ${recent.length} 处，点开可逐处撤销`}</span></summary>` +
     '<ul class="uc-rule-list">' + recent.map((e) => `<li><span><span class="muted small">${esc(e.title)} · ${ntOp[e.op] || ''} · ${esc(ntDay(e.at))}</span><br>` +
       (e.op === 'replace' ? `<s class="muted">${esc(e.before)}</s> → ${esc(e.after)}` : e.op === 'remove' ? `<s class="muted">${esc(e.before)}</s>` : esc(e.after)) +
       `${e.mid ? ` <a href="#" class="small" data-nt-mail="${esc(e.mid)}">${T('来源邮件')}</a>` : ''}</span>` +
       `<button class="btn ghost sm" data-nt-undo="${esc(e.log_id)}" data-nt-note="${esc(e.note)}">${T('撤销')}</button></li>`).join('') + '</ul></details>' : '';
+  $$('#nt-recent [data-nt-undo]').forEach((b) => (b.onclick = () => api('noteUndo', { note: b.dataset.ntNote, logs: [b.dataset.ntUndo] })
+    .then(() => { toast(T('已撤销这一处')); renderNotes(); }).catch(fail)));
+  $$('#nt-recent [data-nt-mail]').forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); $('#settings').classList.add('hidden'); memOpenMail(a.dataset.ntMail); }));
+  renderNotesList(archOpen, scrollTop);
+  if (!NT.editing) ntEditor();
+}
+
+function renderNotesList(archOpen, scrollTop) {
+  const d = NT.data; if (!d) return;
+  const listEl = $('#nt-list');
+  const wasArch = archOpen !== undefined ? archOpen : !!$('.nt-archived', listEl)?.open;
+  const top = scrollTop !== undefined ? scrollTop : listEl.scrollTop;
+  const live = d.notes.filter((n) => n.state !== 'archived'), old = d.notes.filter((n) => n.state === 'archived');
   const q = NT.query.trim().toLowerCase();
   const hit = (n) => !q || [n.title, n.about, n.folder, ...n.lines.map((x) => x.text)].some((t) => String(t || '').toLowerCase().includes(q));
   const row = (n) => `<li data-nt="${esc(n.id)}" class="${n.id === NT.pick ? 'on' : ''}${n.unused ? ' nt-unused' : ''}"><span><b>${esc(n.title)}</b>` +
     `${n.locked ? ` <i data-icon="lock" title="${T('只由我维护')}"></i>` : ''}${n.stale.length || n.unchecked ? ` <span class="nt-flag">${T('可能过时')}</span>` : ''}` +
     `<br><span class="muted small">${esc(n.about || T('（没有说明）'))} · ${n.unused ? T('很久没用到') : ntAgo(n.used)}</span></span></li>`;
   const folders = [...new Set(live.filter(hit).map((n) => n.folder || ''))];
-  $('#nt-list').innerHTML = (d.cut > 0 ? `<p class="nt-warn small">${T`目录太长，AI 只看到最近用到的 ${live.length - d.cut} 份`}</p>` : '') +
+  listEl.innerHTML = (d.cut > 0 ? `<p class="nt-warn small">${T`目录太长，AI 只看到最近用到的 ${live.length - d.cut} 份`}</p>` : '') +
     (live.length ? folders.map((f) => `<div class="nt-folder muted small">${esc(f || T('未归类'))}</div><ul class="nt-items">` +
       live.filter((n) => hit(n) && (n.folder || '') === f).map(row).join('') + '</ul>').join('') || `<p class="muted small">${T('没有找到。')}</p>`
       : `<p class="muted small">${T('还没有资料。可以「新建」，或开着「理解新邮件」和「从邮件整理资料」，鸿雁读到客户组织、各模块负责人这类信息时会自动建起来。')}</p>`) +
-    (old.length ? `<details class="nt-archived"><summary class="muted small">${T`已归档 ${old.length}`}</summary><ul class="nt-items">${old.filter(hit).map(row).join('')}</ul></details>` : '');
-  renderIcons($('#nt-pane'));
-  $$('#nt-list [data-nt]').forEach((li) => (li.onclick = () => { NT.pick = li.dataset.nt; NT.editing = false; renderNotes(); }));
-  $$('#nt-recent [data-nt-undo]').forEach((b) => (b.onclick = () => api('noteUndo', { note: b.dataset.ntNote, logs: [b.dataset.ntUndo] })
-    .then(() => { toast(T('已撤销这一处')); renderNotes(); }).catch(fail)));
-  $$('#nt-pane [data-nt-mail]').forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); $('#settings').classList.add('hidden'); memOpenMail(a.dataset.ntMail); }));
-  ntEditor();
+    (old.length ? `<details class="nt-archived"${wasArch ? ' open' : ''}><summary class="muted small">${T`已归档 ${old.length}`}</summary><ul class="nt-items">${old.filter(hit).map(row).join('')}</ul></details>` : '');
+  listEl.scrollTop = top;
+  renderIcons(listEl);
+  $$('[data-nt]', listEl).forEach((li) => (li.onclick = async () => {
+    const id = li.dataset.nt;
+    if (id === NT.pick && !NT.editing) return;
+    if (!(await ntLeaveEdit())) return;
+    NT.pick = id; NT.editing = false;
+    $$('#nt-list [data-nt]').forEach((el) => el.classList.toggle('on', el.dataset.nt === id));
+    ntEditor();
+  }));
 }
 
 function ntEditor() {
   const box = $('#nt-edit'), n = NT.data && NT.data.notes.find((x) => x.id === NT.pick);
+  if (!NT.editing) NT.saveNow = null;
   if (!n && !NT.editing) { box.innerHTML = `<p class="muted small nt-empty">${T('在左边选一份资料查看，或点「新建」。')}</p>`; return; }
   if (NT.editing) { ntForm(box, n); return; }
   const m = n.match || {}, matchText = [m.domains.length && T`域名 ${m.domains.join(T('、'))}`, m.addresses.length && T`邮箱 ${m.addresses.join(T('、'))}`,
@@ -75,9 +106,9 @@ function ntEditor() {
       ` title="${x.by === 'ai' ? T`AI 整理${x.mid ? T`，来自 ${ntDay(x.at)} 的邮件` : ''}` : T('你写的')}">${esc(x.text.replace(/^#{1,3} /, ''))}` +
       `${x.by === 'ai' && x.mid ? ` <a href="#" class="small" data-nt-mail="${esc(x.mid)}">${T('来源')}</a>` : ''}</li>`).join('') + '</ul>'
       : `<p class="muted small">${T('还没有内容。')}</p>`) +
-    `<p class="muted small">${T('浅色左边线的是 AI 整理的；你改过或新写的行 AI 以后不会改。')}</p>` +
+    (n.lines.some((x) => x.by === 'ai') ? `<p class="muted small">${T('浅色左边线的是 AI 整理的；你改过或新写的行 AI 以后不会改。')}</p>` : '') +
     '<div class="row-gap nt-actions">' + (archived ? `<button class="btn" data-nt-act="unarchive">${T('恢复')}</button>` :
-      `<button class="btn" data-nt-act="edit">${T('编辑')}</button><button class="btn ghost" data-nt-act="check" title="${T('确认内容还对：刷新「最近核实」')}">${T('仍然有效')}</button>` +
+      `<button class="btn" data-nt-act="edit">${T('编辑')}</button>${n.unchecked && n.stale.length ? `<button class="btn ghost" data-nt-act="check" title="${T('确认内容还对：刷新「最近核实」')}">${T('仍然有效')}</button>` : ''}` +
       `<button class="btn ghost" data-nt-act="lock">${n.locked ? T('允许 AI 更新') : T('只由我维护')}</button>` +
       `<button class="btn ghost" data-nt-act="export">${T('导出 .md')}</button><button class="btn ghost" data-nt-act="archive" title="${T('不进目录、不自动附上、AI 不再写；随时可以恢复')}">${T('归档')}</button>`) +
     `<button class="btn ghost danger" data-nt-act="remove">${T('删除')}</button></div>`;
@@ -97,6 +128,7 @@ function ntEditor() {
       } else {
         await api('noteState', { id: n.id, ...(act === 'check' ? { checked: true } : act === 'lock' ? { locked: !n.locked } : { archived: act === 'archive' }) });
         if (act === 'check') toast(T('已记为仍然有效'));
+        else if (act === 'archive') toast(T('已归档'), { action: { label: T('撤销'), run: () => api('noteState', { id: n.id, archived: false }).then(() => { renderNotes(); toast(T('已撤销')); }).catch(fail) } });
       }
       renderNotes();
     } catch (err) { fail(err); }
@@ -110,7 +142,7 @@ function ntForm(box, n) {
     `<label class="nt-field">${T('文件夹')}<input id="nt-folder" type="text" maxlength="20" spellcheck="false" list="nt-folders" placeholder="${T('客户 / 系统 / 流程')}" value="${esc(n ? n.folder : '')}"></label>` +
     `<datalist id="nt-folders">${[...new Set(NT.data.notes.map((x) => x.folder).filter(Boolean))].map((f) => `<option value="${esc(f)}">`).join('')}</datalist>` +
     `<label class="nt-field">${T('说明')}<input id="nt-about" type="text" maxlength="60" spellcheck="false" placeholder="${T('什么时候该看它，例如「客户各模块负责人和 UAT 焦点人」')}" value="${esc(n ? n.about : '')}"></label>` +
-    `<div class="nt-field">${T('自动附上（处理这些邮件时把正文带给 AI；逗号或空格分开）')}` +
+    `<div class="nt-field">${T('自动附上（处理这些邮件时把正文带给 AI；用逗号分开）')}` +
     `<input id="nt-domains" type="text" spellcheck="false" placeholder="${T('邮箱域名，如 ngrid.sa（含子域名）')}" value="${esc(m.domains.join(', '))}">` +
     `<input id="nt-addresses" type="text" spellcheck="false" placeholder="${T('邮箱地址')}" value="${esc(m.addresses.join(', '))}">` +
     `<input id="nt-words" type="text" spellcheck="false" placeholder="${T('主题关键词（至少 3 个字），如 IPAM')}" value="${esc(m.words.join(', '))}"></div>` +
@@ -122,41 +154,62 @@ function ntForm(box, n) {
   bindClearInvalid(box, errEl);
   const size = () => { const t = $('#nt-text').value.split('\n').map((s) => s.trim()).join(''); $('#nt-size').textContent = T`${t.length} / ${NT.data.body} 字`; };
   $('#nt-text').oninput = size; size();
-  $('#nt-cancel').onclick = () => { NT.editing = false; ntEditor(); };
-  $('#nt-save').onclick = async () => {
+  NT.orig = ntFormSnap();
+  $('#nt-cancel').onclick = () => { NT.editing = false; NT.saveNow = null; ntEditor(); };
+  const doSave = async (opts = {}) => {
     clearFormError(box, errEl);
-    const list = (id) => $(id).value.split(/[,，;；\s]+/).map((s) => s.trim()).filter(Boolean);
+    const bad = (msg, field) => { if (opts.onInvalid) opts.onInvalid(); showFormError(box, errEl, msg, field); return false; };
+    const list = (id) => $(id).value.split(/[,，;；、\s]+/).map((s) => s.trim()).filter(Boolean);
     const title = $('#nt-title').value.trim();
-    if (!title) { showFormError(box, errEl, T('请填写资料标题（必填）。'), '#nt-title'); return; }
+    if (!title) return bad(T('请填写资料标题（必填）。'), '#nt-title');
     const domains = list('#nt-domains').map((x) => x.replace(/^@+/, '').toLowerCase());
     if (domains.some((d) => !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(d)) || domains.length > 20) {
-      showFormError(box, errEl, T('邮箱域名格式无效（例如 ngrid.sa），最多 20 个。'), '#nt-domains'); return;
+      return bad(T('邮箱域名格式无效（例如 ngrid.sa），最多 20 个。'), '#nt-domains');
     }
     const addresses = list('#nt-addresses').map((x) => x.toLowerCase());
     if (addresses.some((a) => !EMAIL_RE.test(a)) || addresses.length > 20) {
-      showFormError(box, errEl, T('自动附上的邮箱地址格式无效，最多 20 个。'), '#nt-addresses'); return;
+      return bad(T('自动附上的邮箱地址格式无效，最多 20 个。'), '#nt-addresses');
     }
-    const words = $('#nt-words').value.split(/[,，;；]+/).map((s) => s.trim()).filter(Boolean);
+    const words = $('#nt-words').value.split(/[,，;；、]+/).map((s) => s.trim()).filter(Boolean);
     if (words.some((w) => w.length < 3) || words.length > 20) {
-      showFormError(box, errEl, T('每个主题关键词至少 3 个字，最多 20 个。'), '#nt-words'); return;
+      return bad(T('每个主题关键词至少 3 个字，最多 20 个。'), '#nt-words');
     }
     const bodyLen = $('#nt-text').value.split('\n').map((s) => s.trim()).join('').length;
-    if (bodyLen > NT.data.body) { showFormError(box, errEl, T`正文最多 ${NT.data.body} 字。`, '#nt-text'); return; }
+    if (bodyLen > NT.data.body) return bad(T`正文最多 ${NT.data.body} 字。`, '#nt-text');
     try {
       const r = await api('noteSave', { id: n ? n.id : '', title, folder: $('#nt-folder').value, about: $('#nt-about').value,
         match: { domains, addresses, words }, text: $('#nt-text').value });
-      NT.pick = r.saved; NT.editing = false; renderNotes();
-    } catch (err) { showFormError(box, errEl, (err && err.message) || T('保存失败，请稍后重试。')); }
+      NT.pick = r.saved; NT.editing = false; NT.saveNow = null; renderNotes();
+      return true;
+    } catch (err) {
+      return bad((err && err.message) || T('保存失败，请稍后重试。'));
+    }
   };
+  NT.saveNow = doSave;
+  $('#nt-save').onclick = () => doSave();
+}
+async function saveNoteIfDirty() {
+  if (!ntDirty() || !NT.saveNow) return true;
+  return NT.saveNow({ onInvalid: () => {
+    RL.show('me', true);
+    $$('[data-me-tab]').forEach((b) => b.classList.toggle('on', b.dataset.meTab === 'notes'));
+    $('#nt-pane').classList.remove('hidden');
+    $('#me-pane-me').classList.add('hidden');
+  } });
 }
 
-$('#nt-search').oninput = () => { NT.query = $('#nt-search').value; renderNotes(); };
-$('#nt-new').onclick = () => { NT.pick = ''; NT.editing = true; ntEditor(); };
+$('#nt-search').oninput = () => { NT.query = $('#nt-search').value; renderNotesList(); };
+$('#nt-new').onclick = async () => {
+  if (!(await ntLeaveEdit())) return;
+  NT.pick = ''; NT.editing = true;
+  $$('#nt-list [data-nt]').forEach((el) => el.classList.remove('on'));
+  ntEditor();
+};
 $('#nt-import').onclick = async () => {
   try { const r = await api('noteImport'); if (r) { NT.pick = r.saved; NT.editing = false; toast(T('已导入，导入的行算你写的')); renderNotes(); } } catch (err) { fail(err); }
 };
 $('#nt-on').onchange = async () => {
-  try { S.prefs = await api('setPrefs', { values: { notesFromMail: $('#nt-on').checked } }); } catch (err) { fail(err); }
+  try { S.prefs = await api('setPrefs', { values: { notesFromMail: $('#nt-on').checked } }); settingsSaved(); } catch (err) { fail(err); }
 };
 
 // 从最近 30 天邮件整理 (Me5): shown first how many mails and tokens; runs mail by mail and can stop.

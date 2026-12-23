@@ -51,8 +51,9 @@ function sendOutcome(res, meta = {}) {
   } else if (res.state === 'Queued') {
     toast(T('网络不可用：邮件已放入「待发送」，恢复连接后自动发送。'), { ms: 7000, action: { label: T('查看待发送'), run: () => showPending() } });
   } else if (res.state === 'Unknown') {
+    const sent = S.folders.find((x) => x.role === 'sent');
     toast(T('发送结果不确定：请先在“已发送”中核对，本应用不会自动重发。草稿已保留。'), { error: true, ms: 9000,
-      action: { label: T('查看待发送'), run: () => showPending() } });
+      action: sent ? { label: T('查看“已发送”'), run: () => selectFolder(sent.id) } : { label: T('查看待发送'), run: () => showPending() } });
   } else if (res.state === 'Cancelled') {
     return;
   } else {
@@ -107,9 +108,13 @@ on('outboxFlushed', outboxFlushed);
 async function outboxOpen(id) {
   const kind = id.slice(0, 2), key = id.slice(2);
   if (kind === 'q:') {
-    await api('outboxRemove', { local_id: key }).catch(() => {});
-    toast(T('已取消自动发送：修改后重新发送即可')); refreshOutbox();
-    openLocalDraft(key);
+    if (!(await confirmDialog(T('编辑待发送邮件'), T('开始编辑会先取消自动发送，转为本机草稿在写信窗口打开；修改后请重新点击「发送」。'), T('编辑')))) return;
+    try {
+      await api('outboxRemove', { local_id: key });
+      toast(T('已取消自动发送：修改后重新发送即可'));
+      refreshOutbox();
+      openLocalDraft(key);
+    } catch (err) { fail(err); }
   } else {
     const r = (S.outbox.review || []).find((x) => x.id === key);
     if (r) openLocalDraft(r.localId);
@@ -225,10 +230,13 @@ function addCol(cell, after) {
   }
 }
 // A changed table is laid out again; one that is not ours yet becomes ours by being worked on.
+const TABLE_DEL_LABEL = { delRow: T('已删除该行'), delCol: T('已删除该列'), delTable: T('已删除表格') };
 function tableOp(cell, op) {
+  const ed = $('#cmp-editor'), before = TABLE_DEL_LABEL[op] ? ed.innerHTML : null;
   const t = cell.closest('table');
   TABLE_OPS[op](cell); C.dirty = true;
   if (t.isConnected && t.rows.length) { t.dataset.hyTable = '1'; tbFormat(t); }
+  if (before !== null) undoHtml(ed, before, TABLE_DEL_LABEL[op]);
 }
 // The cells a selection runs over, or the one right-clicked.
 function selectedCells(cell) {
@@ -239,7 +247,7 @@ function selectedCells(cell) {
 }
 const CELL_FILLS = [[T('无'), ''], [T('浅灰'), '#f2f4f7'], [T('浅黄'), '#fff4d6'], [T('浅绿'), '#e6f4ea'], [T('浅蓝'), '#e8f0fe'], [T('浅红'), '#fde8e8']];
 // By hand, after the automatic layout or the AI: what is chosen here stays (table/controller.js).
-function tableMenu(x, y, cell, picker) {
+function tableMenu(x, y, cell, picker, anchor) {
   const t = cell.closest('table'), tr = cell.parentElement, r = tr.rowIndex, cells = selectedCells(cell);
   const an = tbAnalyze(t, tbPlainFromTable(t)), c = tbColumnOf(cell), col = an.cols[c] || {};
   const role = an.roles[r], align = cell.dataset.hyAl || col.align || 'left', width = cell.dataset.hyW || '';
@@ -250,8 +258,12 @@ function tableMenu(x, y, cell, picker) {
   showMenu(x, y, [
     ...(picker ? [{ label: T('插入新表格…'), icon: 'table', run: picker }, '-'] : []),
     { label: T('插入'), chips: ops([[T('上方行'), 'rowAbove'], [T('下方行'), 'rowBelow'], [T('左侧列'), 'colLeft'], [T('右侧列'), 'colRight']]) },
-    { label: T('删除'), chips: ops([[T('行'), 'delRow'], [T('列'), 'delCol'], [T('整张表'), 'delTable']]) },
-    { label: T('与右侧单元格合并'), run: () => tableOp(cell, 'merge') },
+    { label: T('删除'), chips: [
+      { label: T('行'), run: () => tableOp(cell, 'delRow') },
+      { label: T('列'), run: () => tableOp(cell, 'delCol') },
+      { label: T('整张表'), danger: true, run: () => tableOp(cell, 'delTable') },
+    ] },
+    ...(cell.nextElementSibling ? [{ label: T('与右侧单元格合并'), run: () => tableOp(cell, 'merge') }] : []),
     '-',
     { label: T('本列对齐'), chips: [[T('左'), 'left'], [T('中'), 'center'], [T('右'), 'right']].map(([label, a]) => ({ label, on: align === a, run: set('align', cell, a) })) },
     { label: T('本列宽度'), chips: [[T('不折行'), 'narrow'], [T('自动'), ''], [T('加宽'), 'wide']].map(([label, w]) => ({ label, on: width === w, run: set('width', cell, w) })) },
@@ -263,12 +275,22 @@ function tableMenu(x, y, cell, picker) {
     '-',
     ...(manual ? [{ label: T('清除我的调整'), run: () => tbClearManual(t) }] : []),
     { label: tbAiPlan(t) ? T('让 AI 重新考虑这张表') : T('AI 优化这张表'), icon: 'write-ai', run: () => styleTablesByAi([t], !!tbAiPlan(t)) },
-  ]);
+  ], anchor);
+}
+function hideTablePicker() {
+  const box = $('#tbl-picker');
+  if (!box) return;
+  box.classList.add('hidden');
+  box._anchor = null;
+  if (box._away) { document.removeEventListener('mousedown', box._away); box._away = null; }
 }
 function tablePicker(button) {
-  const range = (() => { const s = getSelection(); return s.rangeCount && $('#cmp-editor').contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null; })();
   let box = $('#tbl-picker');
+  if (box && !box.classList.contains('hidden') && box._anchor === button) { hideTablePicker(); return; }
+  const range = (() => { const s = getSelection(); return s.rangeCount && $('#cmp-editor').contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null; })();
   if (!box) { box = document.createElement('div'); box.id = 'tbl-picker'; box.className = 'tbl-picker'; document.body.appendChild(box); }
+  if (box._away) { document.removeEventListener('mousedown', box._away); box._away = null; }
+  box._anchor = button;
   box.innerHTML = '<div class="tbl-grid">' + Array.from({ length: 80 }, (_, i) => `<span data-r="${Math.floor(i / 10) + 1}" data-c="${i % 10 + 1}"></span>`).join('') +
     `</div><div class="tbl-size muted small">${T('选择表格大小')}</div>`;
   const r = button.getBoundingClientRect();
@@ -282,7 +304,7 @@ function tablePicker(button) {
   box.onmousedown = (e) => e.preventDefault();
   box.onclick = (e) => {
     const s = e.target.closest('span'); if (!s) return;
-    box.classList.add('hidden');
+    hideTablePicker();
     const editor = $('#cmp-editor'); editor.focus();
     if (range) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); }
     document.execCommand('insertHTML', false, tableHtml(+s.dataset.r, +s.dataset.c));
@@ -290,18 +312,20 @@ function tablePicker(button) {
     if (added) { delete added.dataset.hyNew; tbFormat(added); }
     C.dirty = true;
   };
-  setTimeout(() => document.addEventListener('mousedown', function away(e) {
-    if (!box.contains(e.target)) { box.classList.add('hidden'); document.removeEventListener('mousedown', away); }
-  }), 0);
+  setTimeout(() => {
+    if (box.classList.contains('hidden')) return;
+    box._away = (e) => { if (!box.contains(e.target) && !button.contains(e.target)) hideTablePicker(); };
+    document.addEventListener('mousedown', box._away);
+  }, 0);
 }
 $('#cmp-table').onmousedown = (e) => e.preventDefault();
 $('#cmp-table').onclick = (e) => {
   const cell = currentCell(), b = e.currentTarget;
   if (!cell) { tablePicker(b); return; }
   const r = b.getBoundingClientRect();
-  tableMenu(r.left, r.bottom + 4, cell, () => tablePicker(b));
+  tableMenu(r.left, r.bottom + 4, cell, () => tablePicker(b), b);
 };
-// 精简工具栏 (A4): 格式 holds the formats folded off the bar; ▾ beside 发送 holds 定时发送.
+// 精简工具栏 (A4): 格式 holds the formats folded off the bar; ▾ beside 发送 opens 定时发送 directly.
 // Each item does what its folded button does; the editor keeps its selection meanwhile.
 function formatMenu(button) {
   const editor = $('#cmp-editor'), sel = getSelection();
@@ -316,19 +340,12 @@ function formatMenu(button) {
     '-', cmd(T('减少缩进'), 'outdent', 'outdent'), cmd(T('增加缩进'), 'indent', 'indent'), cmd(T('分隔线'), 'insertHorizontalRule'),
     { label: T('表格…'), icon: 'table', run: keep(() => setTimeout(() => $('#cmp-table').onclick({ currentTarget: button }))) },
     '-', cmd(T('清除格式'), 'removeFormat', 'eraser'),
-  ]);
+  ], button);
   $$('#menu button').forEach((b) => (b.onmousedown = (e) => e.preventDefault()));
 }
 $('#cmp-format').onmousedown = (e) => e.preventDefault();
 $('#cmp-format').onclick = (e) => formatMenu(e.currentTarget);
-$('#cmp-send-more').onclick = (e) => {
-  const b = e.currentTarget, r = b.getBoundingClientRect();
-  showMenu(r.left, r.top, [
-    { label: C.draft && C.draft.scheduleAt ? T('修改定时…') : T('定时发送…'), icon: 'clock', run: () => $('#cmp-schedule').click() },
-  ]);
-  const m = $('#menu'), h = m.getBoundingClientRect().height;  // Above the button: the foot is at the window's bottom.
-  m.style.top = Math.max(8, r.top - h - 4) + 'px';
-};
+$('#cmp-send-more').onclick = () => pickSchedule();
 $('#cmp-editor').addEventListener('contextmenu', (e) => {
   const cell = e.target.closest && e.target.closest('td,th');
   if (!cell) return;

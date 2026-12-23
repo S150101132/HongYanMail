@@ -125,7 +125,7 @@ if (typeof document !== 'undefined') {
   const SETTING_WORDS = {
     'pref-lang': [T('语言'), T('英文'), T('中文'), 'english', 'language'], 'pref-notify': [T('通知'), T('提醒'), T('弹窗')], 'pref-markread': [T('已读'), T('标为已读'), T('自动已读')],
     'pref-autostart': [T('开机启动'), T('自启动')], 'pref-close': [T('关闭按钮'), T('最小化'), T('托盘')], 'pref-undo': [T('撤销发送'), T('撤回')], 'pref-zoom': [T('字号'), T('字体大小'), T('放大')],
-    'ai-key': ['key', T('密钥')], 'ai-provider': ['deepseek', 'gemini'], 'mcp-on': ['mcp', 'claude'], 'pref-poll': [T('收信间隔'), T('刷新')], 'pref-signature-head': [T('签名')],
+    'ai-key': ['key', T('密钥')], 'ai-provider': ['deepseek', 'gemini'], 'mcp-on': ['mcp', 'claude'], 'pref-signature-head': [T('签名')],
   };
   const settingName = (el) => [...el.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeName === 'SPAN' && !n.className ? n.firstChild.data || '' : '')).join('').trim();
   const PANE_USE = { me: 'ai.about', archive: 'tools.archive', tasks: 'tasks.core' };  // Pages of a feature the user has hidden.
@@ -138,7 +138,9 @@ if (typeof document !== 'undefined') {
       // The reader's own buttons as they stand, so a command does what its button does.
       // Buttons folded by 精简 (A4) count too, unless they do not apply to this mail.
       const folded = (b) => b.classList.contains('lean-hide') && !b.closest('.hidden');
-      for (const b of $$('#reader-body .reader-toolbar [data-act]')) if ((visible(b) || folded(b)) && b.dataset.act !== 'more') list.push(fromButton(T('这封邮件'), b));
+      for (const b of $$('#reader-body .reader-toolbar [data-act]')) {
+        if ((visible(b) || folded(b)) && !b.disabled && !actHidden(b.dataset.act) && b.dataset.act !== 'more' && b.dataset.act !== 'ask') list.push(fromButton(T('这封邮件'), b));
+      }
       add(T('这封邮件'), 'clip', T('作为附件转发'), () => startCompose('forward_attach', m.id));
       add(T('这封邮件'), 'file', T('导出为 PDF'), () => exportPdf(m), ['pdf']);
       add(T('这封邮件'), 'ask', T('问问这封邮件'), () => { S.chat.attach = m.id; showAsk(); }, [T('问这封'), T('这封说了什么')]);
@@ -160,8 +162,8 @@ if (typeof document !== 'undefined') {
       add(T('命令'), 'star', T('只看星标'), () => $('#filter-seg [data-filter="flagged"]').click(), [T('星标')]);
       add(T('命令'), 'inbox', T('显示全部邮件'), () => $('#filter-seg [data-filter="all"]').click(), [T('全部'), T('取消筛选')]);
       add(T('命令'), 'thread', T('按会话分组（开 / 关）'), () => $('#btn-threads').click(), [T('会话'), T('会话分组'), T('线索')]);
-      const f = folderById(S.folderId);
-      if (f && typeof MG !== 'undefined' && f.role !== 'sent' && f.role !== 'drafts') add(T('命令'), 'checkall', T`「${f.name}」全部标为已读`, () => MG.markAllRead(f.id), [T('全部已读'), T('全部标为已读')]);
+      const f = folderById(S.folderId), box = f && f.mailbox ? boxById(f.mailbox) : null;
+      if (f && f.unread && (!box || box.rw) && typeof MG !== 'undefined' && f.role !== 'sent' && f.role !== 'drafts') add(T('命令'), 'checkall', T`「${f.name}」全部标为已读`, () => MG.markAllRead(f.id), [T('全部已读'), T('全部标为已读')]);
     }
     if (typeof MG !== 'undefined') add(T('命令'), 'folderplus', T('新建文件夹'), () => MG.createFolder(null), [T('建文件夹')]);
     if (typeof toggleSidebar === 'function') add(T('命令'), 'sidebar', T('隐藏 / 显示左侧栏'), () => toggleSidebar(), [T('侧栏'), T('左侧栏')], 'Ctrl+B');
@@ -198,14 +200,14 @@ if (typeof document !== 'undefined') {
       const tab = $(`#st-nav [data-tab="${pane.dataset.pane}"]`), page = tab.textContent.trim();
       if (paneHidden(pane.dataset.pane)) continue;
       for (const el of $$('h3, .pref-row, .check', pane)) {
-        if (el.closest('.side-picks, #uc-enc-folders, #uc-rules, .me-group, #mem-projects, .nt-split') || (el.matches('#pref-accent-row') && S.prefs.theme !== 'color')) continue;
+        if (el.closest('.side-picks, #uc-enc-folders, #uc-rules, .me-group, #mem-projects, .nt-split, #mcp-section.hidden') || (el.matches('#pref-accent-row') && S.prefs.theme !== 'color')) continue;
         const name = settingName(el), field = el.id || (el.querySelector('input[id], select[id], textarea[id]') || el.querySelector('[id]') || {}).id;
         if (name && name !== page) add(T('设置') + ' · ' + page, 'settings', name, () => openSettings(pane.dataset.pane, el), SETTING_WORDS[field] || []);
       }
     }
     for (const f of S.folders) add(T('前往'), ROLE_ICON[f.role] || 'folder', folderTitle(f), () => selectFolder(f.id), [f.name, T('打开') + f.name]);
-    add(T('前往'), 'clock', T('待发送'), showPending, [T('发件箱'), T('定时发送')]);
-    for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el) add(T('前往'), el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), [T('打开') + name, key]); }
+    if ($('#nav-scheduled') && !$('#nav-scheduled').classList.contains('hidden')) add(T('前往'), 'clock', T('待发送'), showPending, [T('发件箱'), T('定时发送')]);
+    for (const [key, name, sel] of LOCAL_NAV) { const el = $(sel); if (el && !el.classList.contains('hidden')) add(T('前往'), el.querySelector('[data-icon]') ? el.querySelector('[data-icon]').dataset.icon : 'folder', name, () => el.click(), [T('打开') + name, key]); }
     add(T('命令'), 'close', T('退出鸿雁'), () => quitApp(), [T('退出'), T('关闭程序')], 'Ctrl+Q');
     add(T('命令'), 'user', T('退出登录'), () => $('#btn-logout').click(), [T('注销'), T('切换账号')]);
     const hiddenCheck = (c) => {

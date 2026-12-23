@@ -51,7 +51,7 @@ impl App {
     /// 从不为这个打开任务中心。
     fn tasks_for_reply(&self, mid: &str) -> AppResult<Vec<Value>> {
         let opened = crate::guard(&self.tasks).is_some() || self.data_dir.join("tasks").exists();
-        if !opened || self.usage.is_hidden("tasks.auto_mail") || self.usage.is_hidden("tasks.core") {
+        if !opened || self.usage.is_hidden("tasks.core") {
             return Ok(Vec::new());
         }
         let center = self.tasks()?;

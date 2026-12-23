@@ -189,7 +189,7 @@ i[data-icon] svg { width: 100%; height: 100%; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .btn.primary:hover { background: var(--accent-2); }
-.btn.primary:disabled { opacity: .6; cursor: default; }
+.btn:disabled { opacity: .55; cursor: default; }
 .btn.ghost { background: transparent; }
 .btn.danger { color: var(--danger); }
 .btn.block { width: 100%; height: 40px; }
@@ -504,6 +504,8 @@ button.side-section[aria-expanded="true"] i { transform: rotate(90deg); }
 .menu-chips > span { min-width: 64px; color: var(--muted); font-size: var(--fs-sm); }
 .menu .menu-chips button { width: auto; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; gap: 0; }
 .menu .menu-chips button.on { border-color: var(--accent); color: var(--accent); }
+.menu .menu-chips button.danger { color: var(--danger); }
+.menu .menu-chips button.danger:hover { border-color: var(--danger); background: var(--danger-bg); }
 .menu .menu-chips button.swatch { width: 22px; height: 22px; padding: 0; background: var(--swatch); }
 .menu .menu-chips button.swatch[style*="transparent"] { background: linear-gradient(135deg, transparent 45%, #d92d20 45% 55%, transparent 55%); }
 .menu i[data-icon] { width: 16px; height: 16px; color: var(--muted); }
@@ -1296,14 +1298,12 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mem-text .mem-edit { width: calc(100% - 70px); margin-right: 6px; }
 .mem-src a { cursor: pointer; color: var(--accent); }
 .mem-ext { margin-left: 4px; padding: 0 4px; border-radius: 3px; background: var(--warn-bg); color: var(--warn); font-size: var(--fs-xs); }
-.uc-top { padding: 0 12px 6px; border-bottom: 1px solid var(--line-2); }
-.mem-week-head { display: flex; align-items: center; gap: 8px; height: 34px; cursor: pointer; font-size: var(--fs-sm); }
+#td-week { padding: 4px 14px 16px; }
+.mem-week-head { display: flex; align-items: center; gap: 8px; height: 34px; font-size: var(--fs-sm); }
 .mem-week-head > * { flex: none; white-space: nowrap; }
 .mem-week-head > .muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mem-week-head > .spacer { flex: 1; }
-.mem-chev { transition: transform var(--t-fast); transform: rotate(-90deg); }
-.mem-chev.open { transform: none; }
-.mem-week { max-height: 38vh; overflow-y: auto; padding-bottom: 4px; }
+.mem-week { padding-bottom: 4px; }
 .mem-week-group { margin: 4px 0 8px; }
 .mem-week-project { font-weight: 600; font-size: var(--fs-sm); cursor: pointer; }
 .mem-week-group ul { margin: 2px 0 0; padding-left: 4px; list-style: none; }
@@ -1333,7 +1333,8 @@ img.hy-picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tb-lean .lean-hide { display: none !important; }
 html:not(.tb-lean) .lean-only { display: none !important; }
 .send-split { display: inline-flex; }
-.tb-lean .send-split #cmp-send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.tb-lean .send-split:has(#cmp-send-more:not(.hidden)) #cmp-send { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+html.feat-hide-mail-scheduled .send-split #cmp-send { border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
 .cmp-foot .btn.primary#cmp-send-more { min-width: 0; padding: 0 8px; margin-left: 1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 #cmp-format { display: inline-flex; align-items: center; gap: 2px; width: auto; padding: 0 6px; }
 #cmp-format i[data-icon] { width: 14px; height: 14px; }
@@ -1413,17 +1414,17 @@ html:not(.tb-lean) .lean-only { display: none !important; }
 .toast.leaving { opacity: 0; transform: translateY(var(--lift)) scale(.98); }
 @keyframes rise { from { transform: translateY(calc(var(--lift) + 4px)) scale(.98); opacity: 0; } }
 /* Strips that push the list down (offline, task banner, search conditions) open and close their height instead of jumping. */
-.sync-bar, .tk-banner, .search-chips, .uc-top, #r-banners > .banner, .ds-note {
+.sync-bar, .tk-banner, .search-chips, #r-banners > .banner, .ds-note {
   interpolate-size: allow-keywords; overflow: clip;
   transition: height var(--t-base) var(--ease-out), opacity var(--t-base) var(--ease-out), padding var(--t-base) var(--ease-out), display var(--t-base) allow-discrete; }
-.sync-bar.hidden, .tk-banner.hidden, .search-chips.hidden, .uc-top.hidden { height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; transition-duration: var(--t-out); }
-@starting-style { .sync-bar, .tk-banner, .search-chips, .uc-top, #r-banners > .banner { height: 0; opacity: 0; } }
+.sync-bar.hidden, .tk-banner.hidden, .search-chips.hidden { height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; transition-duration: var(--t-out); }
+@starting-style { .sync-bar, .tk-banner, .search-chips, #r-banners > .banner { height: 0; opacity: 0; } }
 /* Content swapped in place (a message opened, a page of results) fades up; motion.js plays it. */
 @keyframes swap-in { from { opacity: 0; transform: translateY(calc(var(--lift) * .5)); } }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes tick { 0% { transform: scale(.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
 /* Icons and chevrons that turn (folders, conversations, sections) share one turn. */
-.folder.box .chev, button.side-section i, .twisty i, .ct-twist, .mem-chev, .account-btn > i[data-icon] { transition: transform var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.folder.box .chev, button.side-section i, .twisty i, .ct-twist, .account-btn > i[data-icon] { transition: transform var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 /* A star or a toggle that turns on pops once; turning off is quiet. */
 .tb.on[data-act="flag"] i, .row .marks .star, .weekly-copy.copied i, .chat-note-saved i { animation: tick var(--t-base) var(--ease-spring); }
 .switch span, .switch span::after { transition: background-color var(--t-fast) var(--ease), transform var(--t-base) var(--ease-spring); }
@@ -1585,7 +1586,7 @@ details > summary { transition: color var(--t-fast) var(--ease); }
   :root[data-surface="glass"] .menu:not(.hidden) > :is(button, .menu-chips, hr) { animation: none !important; }
   .seg-lens { transition-property: opacity; }
   /* Heights snap: only opacity eases. */
-  .sync-bar, .tk-banner, .search-chips, .uc-top, #r-banners > .banner, .ds-note, details::details-content { transition-property: opacity, display, content-visibility !important; }
+  .sync-bar, .tk-banner, .search-chips, #r-banners > .banner, .ds-note, details::details-content { transition-property: opacity, display, content-visibility !important; }
 }
 
 /* 设置 → 关于我 (Me1) */
@@ -1725,9 +1726,7 @@ html.feat-hide-mail-scheduled #cmp-send-more,
 html.feat-hide-mail-scheduled .sched-only { display: none !important; }
 html.feat-hide-mail-groups #cmp-groups { display: none !important; }
 html.feat-hide-compose-tables #cmp-table,
-html.feat-hide-compose-tables #pref-tb-theme,
-html.feat-hide-compose-tables #pref-tb-head,
-html.feat-hide-compose-tables #pref-tb-date { display: none !important; }
+html.feat-hide-compose-tables #pref-tb-section { display: none !important; }
 html.feat-hide-compose-ai_write #cmp-ai { display: none !important; }
 html.feat-hide-compose-ai_reply [data-act="aireply"] { display: none !important; }
 html.feat-hide-ai-summary [data-act="summarize"] { display: none !important; }

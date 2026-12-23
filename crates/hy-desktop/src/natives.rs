@@ -84,7 +84,7 @@ pub enum Window {
     Notify(String, String),
     /// 打印（系统打印对话框）或导出 PDF 到这个路径：要打印的独立文档。
     Print(String, Option<PathBuf>),
-    Sync(u64),
+    Sync,
     SyncNow,
 }
 
@@ -98,6 +98,8 @@ fn token(params: &Map<String, Value>) -> AppResult<u64> {
 }
 
 static LAST_SAVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// 最近通过系统对话框选中的证书路径，只允许在紧接着的解锁调用里使用。
+static PICKED_CERT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn writable(dir: &Path) -> bool {
     std::fs::create_dir_all(dir).is_ok() && {
@@ -292,8 +294,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
         "allowRemoteImages" => json!(true), // 远程图片拦截由页面自己的 CSP 管。
         "runtimeStatus" => json!({"sandboxed": true, "dataDir": app.data_dir.display().to_string()}),
         "startSync" => {
-            let seconds = params.get("seconds").and_then(Value::as_u64).unwrap_or(60);
-            window(Window::Sync(seconds.clamp(30, 3600)));
+            window(Window::Sync);
             json!(true)
         }
         "syncNow" => {
@@ -336,43 +337,59 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             };
             let mut out = Vec::new();
             for path in dialog.pick_files().unwrap_or_default() {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
                 if size > 10 * 1024 * 1024 {
-                    return Err(ErrorCode::AttachmentTooLarge.into());
+                    // 超过 10 MB 的文件不读入内存，只带名字和大小给页面逐个提示，其余正常添加。
+                    out.push(json!({"name": name, "type": media_type(&name), "size": size, "data": ""}));
+                    continue;
                 }
                 let data = std::fs::read(&path).map_err(io_error)?;
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 out.push(json!({"name": name, "type": media_type(&name), "size": data.len(),
                     "data": base64::engine::general_purpose::STANDARD.encode(&data)}));
             }
             json!(out)
         }
         "unlockCertificate" => {
-            let start = app
-                .call("certificateStatus", &Map::new())
-                .ok()
-                .and_then(|s| {
-                    ["certificates", "unavailable"].iter().find_map(|k| {
-                        s.get(*k)?.as_array()?.iter().find_map(|i| {
-                            let parent = Path::new(i.get("path")?.as_str()?).parent()?.to_path_buf();
-                            parent.is_dir().then_some(parent)
-                        })
-                    })
-                })
-                .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
-            let mut dialog = dialog()
-                .set_title(pick("选择个人证书", "Choose personal certificate"))
-                .add_filter(pick("证书", "Certificates"), &["pfx", "p12"]);
-            if let Some(dir) = start {
-                dialog = dialog.set_directory(dir);
-            }
-            match dialog.pick_file() {
-                None => json!(false),
-                Some(path) => app.unlock_certificate(
+            let given = str_arg(params, "path");
+            if !given.is_empty() {
+                let picked = PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                let Some(path) = picked.filter(|p| p.display().to_string() == given) else {
+                    return Err(ErrorCode::InvalidRequest.into());
+                };
+                let status = app.unlock_certificate(
                     &path.display().to_string(),
                     str_arg(params, "password"),
                     bool_arg(params, "remember"),
-                )?,
+                )?;
+                *PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                status
+            } else {
+                let start = app
+                    .call("certificateStatus", &Map::new())
+                    .ok()
+                    .and_then(|s| {
+                        ["certificates", "unavailable"].iter().find_map(|k| {
+                            s.get(*k)?.as_array()?.iter().find_map(|i| {
+                                let parent = Path::new(i.get("path")?.as_str()?).parent()?.to_path_buf();
+                                parent.is_dir().then_some(parent)
+                            })
+                        })
+                    })
+                    .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from));
+                let mut dialog = dialog()
+                    .set_title(pick("选择个人证书", "Choose personal certificate"))
+                    .add_filter(pick("证书", "Certificates"), &["pfx", "p12"]);
+                if let Some(dir) = start {
+                    dialog = dialog.set_directory(dir);
+                }
+                let picked = dialog.pick_file();
+                let shown = picked.as_ref().map_or(Value::Null, |path| {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    json!({"path": path.display().to_string(), "name": name})
+                });
+                *PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = picked;
+                shown
             }
         }
         "noteImport" => {

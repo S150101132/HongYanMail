@@ -111,39 +111,116 @@ function parseAddressList(text) {
 
 // ---------------------------------------------------------------- toasts, menus, prompts
 function toast(text, opts = {}) {
+  const box = $('#toasts');
+  const active = () => $$('.toast:not(.leaving)', box);
+  const key = `${opts.error ? 1 : 0}|${text}|${(opts.action && opts.action.label) || ''}`;
+  const life = opts.ms || (opts.action ? 8000 : opts.error ? 6000 : 3500);
+  if (!opts.expire && !opts.onClose) {
+    const same = active().find((t) => !t.classList.contains('hold') && !t.dataset.expire && !t.dataset.unique && t.dataset.toastKey === key);
+    if (same && same._refresh) { same._refresh(opts, life); return same; }
+  }
+  const drop = active().filter((t) => !t.classList.contains('hold') && !t.dataset.keep);
+  for (let over = active().length - 2; over > 0 && drop.length; over--) {
+    const old = drop.shift();
+    if (old._dismiss) old._dismiss(); else MOTION.leave(old);
+  }
   const el = document.createElement('div');
   el.className = 'toast' + (opts.error ? ' err' : '');
+  el.dataset.toastKey = key;
+  if (opts.expire) el.dataset.expire = '1';
+  if (opts.onClose) el.dataset.unique = '1';
+  if (opts.expire || (opts.action && [T('撤销'), T('撤销整理'), T('改用原文')].includes(opts.action.label))) el.dataset.keep = '1';
   el.innerHTML = `<span>${esc(text)}</span>`;
-  let settled = false;
+  let settled = false, curOpts = opts;
   const gone = (acted) => {
     clearTimeout(timer);
     if (settled) return;
     settled = true;
     const b = $('button', el); if (b) b.disabled = true;
     MOTION.leave(el);
-    if (!acted && opts.expire) opts.expire();
+    if (curOpts.onClose) curOpts.onClose();
+    if (!acted && curOpts.expire) curOpts.expire();
   };
   if (opts.action) {
     const b = document.createElement('button'); b.textContent = opts.action.label;
-    b.onclick = () => { if (settled) return; gone(true); opts.action.run(); }; el.appendChild(b);
+    b.onclick = () => { if (settled) return; gone(true); curOpts.action.run(); }; el.appendChild(b);
   }
-  $('#toasts').appendChild(el);
+  box.appendChild(el);
   // Anything that can be undone stays as long everywhere (8 s); the pointer resting on a toast keeps it.
-  const life = opts.ms || (opts.action ? 8000 : opts.error ? 6000 : 3500);
   let timer = setTimeout(gone, life);
+  el._dismiss = () => gone(false);
+  el._refresh = (nextOpts, nextLife) => {
+    curOpts = nextOpts;
+    clearTimeout(timer);
+    timer = setTimeout(gone, nextLife);
+    MOTION.bump(el);
+  };
   el.onmouseenter = () => clearTimeout(timer);
   el.onmouseleave = () => { clearTimeout(timer); timer = setTimeout(gone, 2000); };
   return el;
 }
-function fail(err) { toast((err && err.message) || T('操作未完成，请稍后重试。'), { error: true }); }
+function goSettings(page) {
+  if (POPOUT) api('notifyMain', { name: 'openSettings', value: page }).catch(() => {});
+  else openSettings(page);
+}
+const FAIL_ACTION = {
+  AI_NOT_CONFIGURED: () => ({ label: T('去设置'), run: () => goSettings('ai') }),
+  AI_AUTH_FAILED: () => ({ label: T('去设置'), run: () => goSettings('ai') }),
+  CERT_LOCKED: () => ({ label: T('解锁证书…'), run: () => unlockCertificate() }),
+  ARCHIVE_CHANGED: () => ({ label: T('去设置'), run: () => goSettings('archive') }),
+  ARCHIVE_NOT_FOUND: () => ({ label: T('去设置'), run: () => goSettings('archive') }),
+  ARCHIVE_PST_NOT_FOUND: () => ({ label: T('去设置'), run: () => goSettings('archive') }),
+  TASK_NOT_IMPORTED: () => ({ label: T('去设置'), run: () => goSettings('tasks') }),
+  WEEKLY_WEEK_CHANGED: () => ({ label: T('重新打开'), run: () => { if (typeof Weekly !== 'undefined') Weekly.open(); } }),
+  AUTOREPLY_UNCONFIRMED: () => ({ label: T('刷新'), run: () => { if (typeof AR !== 'undefined') AR.load(); } }),
+};
+function fail(err) {
+  const make = err && FAIL_ACTION[err.code];
+  toast((err && err.message) || T('操作未完成，请稍后重试。'), { error: true, action: make ? make() : null });
+}
 // Something that cannot be taken back once done (a local draft deleted) is done only after its
 // 撤销 toast has gone; 撤销 puts it back. Closing the app meanwhile keeps it (the safe side).
 function afterUndo(text, commit, restore) {
   toast(text, { action: { label: T('撤销'), run: () => restore && restore() }, expire: commit });
 }
+// Undo of a DOM edit (table/row/column or image deletion) stays offered only until the
+// editor changes again, so clicking 撤销 never overwrites typing done meanwhile.
+function undoHtml(editor, before, text) {
+  if (editor._undoDismiss) editor._undoDismiss();
+  const snap = editor.innerHTML;
+  let obs = null;
+  const stop = () => {
+    editor.removeEventListener('input', dismiss);
+    if (obs) { obs.disconnect(); obs = null; }
+    if (editor._undoDismiss === dismissNow) editor._undoDismiss = null;
+  };
+  const dismissNow = () => { stop(); if (el && el._dismiss) el._dismiss(); };
+  const dismiss = () => { if (editor.innerHTML !== snap) dismissNow(); };
+  const el = toast(text, {
+    onClose: stop,
+    action: {
+      label: T('撤销'),
+      run: () => {
+        stop();
+        if (editor.innerHTML !== snap) return;
+        editor.innerHTML = before;
+        if (editor.id === 'cmp-editor') C.dirty = true;
+      },
+    },
+  });
+  editor._undoDismiss = dismissNow;
+  editor.addEventListener('input', dismiss);
+  obs = new MutationObserver(dismiss);
+  obs.observe(editor, { childList: true, subtree: true, characterData: true, attributes: true });
+  return el;
+}
+function loadFailed(el, message, retry) {
+  el.innerHTML = `<div class="list-foot">${esc(message || T('操作未完成，请稍后重试。'))}<br><br><button class="btn ghost sm" data-retry>${T('重试')}</button></div>`;
+  $('[data-retry]', el).onclick = retry;
+}
 
 // Any path shown with class path-link (its data-path) opens in Explorer on click.
-function setPath(el, path) { el.dataset.path = path || ''; el.textContent = path || el.dataset.empty || ''; el.classList.toggle('unset', !path); }
+function setPath(el, path) { el.dataset.path = path || ''; el.textContent = path || el.dataset.empty || ''; el.classList.toggle('unset', !path); const b = $('button', el.closest('.path-item')); if (b) b.textContent = path ? T('更改') : T('选择…'); }
 document.addEventListener('click', (e) => {
   const el = e.target.closest('.path-link');
   const path = el && (el.dataset.path || '').trim();
@@ -156,18 +233,19 @@ function showMenu(x, y, items, anchor) {
   const m = $('#menu');
   const ev = window.event;
   if (!anchor && ev && ev.type === 'click' && ev.target && ev.target.closest) {
-    anchor = ev.target.closest('button, .tb, .icon-btn');
+    anchor = ev.target.closest('button, .tb, .icon-btn, a');
   }
+  if (anchor && !m.classList.contains('hidden') && m._anchor === anchor) { hideMenu(); return; }
   m.innerHTML = '';
   for (const it of items) {
     if (it === '-') { m.appendChild(document.createElement('hr')); continue; }
-    if (it.chips) {  // One row of small choices: {label, chips: [{label, run, on?, swatch?}]}.
+    if (it.chips) {  // One row of small choices: {label, chips: [{label, run, on?, swatch?, danger?}]}.
       const row = document.createElement('div');
       row.className = 'menu-chips';
       row.innerHTML = `<span>${esc(it.label)}</span>`;
       for (const c of it.chips) {
         const b = document.createElement('button');
-        b.className = (c.on ? 'on' : '') + (c.swatch ? ' swatch' : '');
+        b.className = [c.on ? 'on' : '', c.swatch ? 'swatch' : '', c.danger ? 'danger' : ''].filter(Boolean).join(' ');
         b.title = c.label;
         if (c.swatch) b.style.setProperty('--swatch', c.swatch === 'none' ? 'transparent' : c.swatch); else b.textContent = c.label;
         b.onclick = () => { hideMenu(); c.run(); };
@@ -191,11 +269,13 @@ function showMenu(x, y, items, anchor) {
   m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
   m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   MOTION.morphMenu(m, x, y, anchor);
+  m._anchor = anchor || null;
 }
 function hideMenu() {
   const m = $('#menu');
   MOTION.unmorphMenu(m);
   m.classList.add('hidden');
+  m._anchor = null;
 }
 
 // Required-field markers and in-page validation helpers (used by promptDialog and inline forms).
@@ -243,11 +323,30 @@ function bindClearInvalid(root, errorEl) {
 }
 
 let promptSeq = 0;
-function promptDialog({ title, text = '', body = '', okText = T('确定'), onOpen, collect, submit, danger }) {
+const promptStack = [];
+function promptDialog({ title, text = '', body = '', okText = T('确定'), closeText, extra, onOpen, collect, submit, danger }) {
   return new Promise((resolve) => {
-    const d = $('#prompt'), seq = ++promptSeq;
-    let busy = false;
-    const ok = $('#prompt-ok'), error = $('#prompt-error'), host = $('#prompt-body');
+    const d = $('#prompt'), ok = $('#prompt-ok'), error = $('#prompt-error'), host = $('#prompt-body');
+    const foot = $('.modal-foot', d), closeFoot = $('[data-close]', foot);
+    const clearExtra = () => $$('.prompt-extra', foot).forEach((n) => n.remove());
+    if (!d.classList.contains('hidden')) {
+      const frag = document.createDocumentFragment();
+      frag.append(...host.childNodes);
+      const extraFrag = document.createDocumentFragment();
+      extraFrag.append(...$$('.prompt-extra', foot));
+      promptStack.push({
+        seq: promptSeq, title: $('#prompt-title').textContent,
+        text: $('#prompt-text').textContent, textHidden: $('#prompt-text').classList.contains('hidden'),
+        frag, extraFrag, error: error.textContent,
+        okText: ok.textContent, okHidden: ok.classList.contains('hidden'),
+        okDanger: ok.classList.contains('danger-solid'), okDisabled: ok.disabled, okClick: ok.onclick,
+        closeText: closeFoot.textContent, closeClicks: $$('[data-close]', d).map((b) => [b, b.onclick]),
+        keydown: d.onkeydown, active: document.activeElement,
+      });
+    }
+    const seq = ++promptSeq;
+    let busy = false, closed = false;
+    clearExtra();
     ok.classList.toggle('danger-solid', !!danger); ok.disabled = false; error.textContent = '';
     $('#prompt-title').textContent = title;
     $('#prompt-text').textContent = text;
@@ -255,11 +354,48 @@ function promptDialog({ title, text = '', body = '', okText = T('确定'), onOpe
     host.innerHTML = body;
     clearFieldInvalid(host);
     bindClearInvalid(host, error);
-    $('#prompt-ok').textContent = okText;
-    $('#prompt-ok').classList.toggle('hidden', !collect);
+    ok.textContent = okText;
+    ok.classList.toggle('hidden', !collect);
+    const hasPicker = !!$('.pick-list, .rl-pick, .tk-pick-list', host);
+    closeFoot.textContent = closeText || (!collect && !hasPicker ? T('关闭') : T('取消'));
+    const done = (value) => {
+      if (closed) return;
+      closed = true;
+      clearExtra();
+      if (promptStack.length) {
+        const f = promptStack.pop();
+        promptSeq = f.seq;
+        $('#prompt-title').textContent = f.title;
+        $('#prompt-text').textContent = f.text;
+        $('#prompt-text').classList.toggle('hidden', f.textHidden);
+        host.replaceChildren(f.frag);
+        foot.insertBefore(f.extraFrag, ok);
+        error.textContent = f.error;
+        ok.textContent = f.okText;
+        ok.classList.toggle('hidden', f.okHidden);
+        ok.classList.toggle('danger-solid', f.okDanger);
+        ok.disabled = f.okDisabled;
+        ok.onclick = f.okClick;
+        closeFoot.textContent = f.closeText;
+        f.closeClicks.forEach(([b, fn]) => { b.onclick = fn; });
+        d.onkeydown = f.keydown;
+        if (f.active && f.active.isConnected) setTimeout(() => f.active.focus(), 0);
+      } else {
+        d.classList.add('hidden'); d.onkeydown = null; error.textContent = ''; closeFoot.textContent = T('取消');
+      }
+      resolve(value);
+    };
+    if (extra) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn ghost prompt-extra' + (extra.danger ? ' danger' : '');
+      if (extra.id) b.id = extra.id;
+      b.textContent = extra.label;
+      b.onclick = () => { if (!busy) extra.onClick(done); };
+      foot.insertBefore(b, ok);
+    }
     renderIcons(d);
     d.classList.remove('hidden');
-    const done = (value) => { d.classList.add('hidden'); d.onkeydown = null; error.textContent = ''; resolve(value); };
     $$('[data-close]', d).forEach((b) => (b.onclick = () => { if (!busy) done(null); }));
     // With submit: the dialog stays while it runs; an error (thrown {message, field}) shows in the dialog, nothing closes and reopens.
     const finish = async () => {
@@ -299,6 +435,7 @@ function stepBodyZoom(dir) {
 function zoomWheel(e) { if (!e.ctrlKey || !S.message) return; e.preventDefault(); stepBodyZoom(e.deltaY < 0 ? 1 : -1); }
 $('.reader-scroll').addEventListener('wheel', zoomWheel, { passive: false });
 function applyTheme(theme, density, surface) {
+  const prevTheme = document.documentElement.dataset.theme;
   const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = theme === 'color' ? 'color' : dark ? 'dark' : 'light';
   if (density) document.documentElement.dataset.density = density;
@@ -313,7 +450,7 @@ function applyTheme(theme, density, surface) {
   applyAccent(accent);
   try { localStorage.setItem('hy-theme', theme); if (density) localStorage.setItem('hy-density', density); localStorage.setItem('hy-surface', document.documentElement.dataset.surface); } catch (e) { /* optional */ }
   $$('.seg').forEach((s) => MOTION.syncSeg(s, true));
-  if (S.message) renderBody(S.message);
+  if (S.message && document.documentElement.dataset.theme !== prevTheme) renderBody(S.message);
 }
 // 多彩 with the user's own colour: the theme's tokens worked out from one colour, at the
 // hue offsets and lightness of the built-in violet palette (style.css), so any colour reads the same way.
@@ -420,7 +557,7 @@ ${profile.account}
   selectFolder(inbox);
   api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(fail);
   loadShared();
-  api('startSync', { seconds: S.prefs.pollSeconds });
+  api('startSync');
   if (window.HY_USAGE) HY_USAGE.load();
   refreshDraftCount();
   refreshOutbox();
@@ -444,6 +581,7 @@ function popOut(id) { if (id) api('openReader', { mid: id }).catch(fail); }
 function notifyMain(value) { if (POPOUT) api('notifyMain', { name: 'mailChanged', value }).catch(() => {}); }
 async function readerAct(act, m) {
   if (m.imported && ['flag', 'unread', 'delete', 'move'].includes(act)) { toast(m.archived ? T('这是本地存档中的邮件，只能阅读、回复和转发') : T('这是从本机文件打开的邮件，只能阅读、回复和转发')); return true; }
+  if (m.mailbox && !m.mailbox.rw && ['flag', 'unread', 'delete', 'move'].includes(act)) return true;
   if (act === 'flag' || act === 'unread') {
     const flags = act === 'flag' ? { flagged: !m.flags.flagged } : { read: false };
     const before = { ...m.flags };
@@ -460,7 +598,7 @@ async function readerAct(act, m) {
   };
   if (act === 'delete') {
     const trash = foldersFor(m.fid).find((f) => f.role === 'trash');
-    if (trash && m.fid === trash.id) { toast(T('邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。')); return true; }
+    if (trash && m.fid === trash.id) { toast(T('共享邮箱的邮件已在已删除文件夹中，不支持在这里彻底删除。')); return true; }
     leave(api('delete', { mid: m.id }), { kind: 'removed', id: m.id, from: m.fid, deleted: true });
     return true;
   }
@@ -487,8 +625,11 @@ on('mailChanged', (v) => {
     if (S.message && S.message.id === v.id) { Object.assign(S.message.flags, v.flags); renderFlagButton(); }
   } else if (v.kind === 'removed') {
     if (r) removeRow(v.id);
-    const name = v.deleted ? T('已删除') : (folderById(v.to) || {}).name || T('文件夹');
-    toast(T`已移到「${name}」`, { ms: 8000, action: v.from ? { label: T('撤销'), run: () => moveMessage(v.id, v.from, true) } : null });
+    if (v.purged) toast(T('已彻底删除'));
+    else {
+      const name = v.deleted ? T('已删除') : (folderById(v.to) || {}).name || T('文件夹');
+      toast(T`已移到「${name}」`, { ms: 8000, action: v.from ? { label: T('撤销'), run: () => moveMessage(v.id, v.from, true) } : null });
+    }
     api('folders', { refresh: false }).then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
   } else if (v.kind === 'scheduled') {
     refreshScheduled();
@@ -573,6 +714,8 @@ function renderFolders() {
     };
   });
   renderPending();
+  $('#btn-threads').classList.toggle('hidden', !!S.local);
+  $('#filter-seg').classList.toggle('hidden', S.local === 'scheduled');
   $('#nav-contacts').classList.toggle('on', S.local === 'contacts');
   $('#app').classList.toggle('contacts-mode', S.local === 'contacts');
   SF.renderChips();
@@ -581,6 +724,10 @@ function renderFolders() {
   const inbox = S.folders.find((f) => f.role === 'inbox');
   api('setUnread', { count: (inbox && inbox.unread) || 0 });
   renderShared();
+}
+function resetFilter() {
+  S.filter = 'all';
+  $$('#filter-seg button[data-filter]').forEach((x) => x.classList.toggle('on', x.dataset.filter === 'all'));
 }
 const folderById = (id) => S.folders.find((f) => f.id === String(id)) || S.shared.flatMap((b) => b.folders).find((f) => f.id === String(id));
 
@@ -592,8 +739,16 @@ function boxOf(fid) { const f = folderById(fid); return f && f.mailbox ? boxById
 function currentBox() { return !S.local && !S.search ? boxOf(S.folderId) : null; }
 function foldersFor(fid) { const b = boxOf(fid); return b ? b.folders : S.folders; }
 function folderTitle(f) { const b = f.mailbox && boxById(f.mailbox); return b ? `${f.name} · ${b.name || b.email}` : f.name; }
-function writable(items) {
-  const b = currentBox(); if (!b || b.rw) return items;
+function isReadOnlyRow(r) {
+  if (!r) return false;
+  if (r.archived || r.imported || String(r.id || '').startsWith('arc:')) return true;
+  const b = r.mailbox ? (typeof r.mailbox === 'object' ? r.mailbox : boxById(r.mailbox)) : boxOf(r.fid);
+  return !!(b && !b.rw);
+}
+function writable(items, target) {
+  const b = currentBox();
+  const ro = S.local === 'archive' || !!(b && !b.rw) || (Array.isArray(target) ? target.some(isReadOnlyRow) : isReadOnlyRow(target));
+  if (!ro) return items;
   return items.filter((it) => it === '-' || !it.write).filter((it, i, a) => it !== '-' || (i > 0 && i < a.length - 1 && a[i + 1] !== '-'));
 }
 function loadShared() { api('sharedMailboxes').then((b) => { S.shared = b; renderFolders(); }).catch(() => {}); }
@@ -659,7 +814,7 @@ async function loadList(reset) {
     const offline = err && (err.code === 'NETWORK_ERROR' || err.code === 'TLS_ERROR');
     if (S.rows.length && offline) showOffline(T('无法连接服务器，正在显示本机缓存。'));
     else if (S.rows.length) showListError(T`${err.message || T('收信失败')} 正在显示本机缓存。`);
-    else $('#mail-list').innerHTML = localRows() + `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" onclick="loadList(true)">${T('重试')}</button></div>`;
+    else $('#mail-list').innerHTML = localRows() + `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" id="list-retry">${T('重试')}</button></div>`;
   } finally { if (token === S.listToken) S.loading = false; }
   // Still at the bottom (a short page, or the scroll ended while this page loaded): keep going.
   if (token === S.listToken) requestAnimationFrame(loadMoreIfNear);
@@ -885,6 +1040,7 @@ $('#mail-list').addEventListener('click', (e) => {
   if (e.target.closest('#search-more')) { moreSearch(); return; }
   if (e.target.closest('#outbox-retry')) { flushOutboxNow(); return; }
   if (e.target.closest('#list-more')) { S.moreFailed = false; loadList(false); return; }
+  if (e.target.closest('#list-retry')) { loadList(true); return; }
   const twisty = e.target.closest('[data-twisty]');
   if (twisty) { toggleThread(twisty.dataset.twisty); return; }
   const row = e.target.closest('.row'); if (!row) return;
@@ -897,13 +1053,19 @@ $('#mail-list').addEventListener('click', (e) => {
   S.anchor = row.dataset.id;
   selectMessage(row.dataset.id, { child });
 });
+function openRow(id) {
+  if (!id) return;
+  const r = rowOf(id);
+  if (r && r.flags && schedPending(r)) { editScheduled(r.id); return; }
+  const f = r && folderById(r.fid);
+  if (f && f.role === 'drafts' && !f.mailbox && !r.archived) { editServerDraft(r.id); return; }
+  if (!S.local) popOut(id);
+}
 $('#mail-list').addEventListener('dblclick', (e) => {
   if (e.target.closest('[data-twisty]')) return;
   const row = e.target.closest('.row');
   if (!row || row.dataset.local) return;
-  const r = rowOf(row.dataset.id);
-  if (r && r.flags && schedPending(r)) { editScheduled(r.id); return; }
-  if (!S.local) (inDraftsFolder() ? editServerDraft(S.selected) : popOut(S.selected));
+  openRow(row.dataset.id);
 });
 $('#mail-list').addEventListener('dragstart', (e) => {
   const row = e.target.closest('.row'); if (!row || S.local || row.dataset.local) return;
@@ -918,7 +1080,7 @@ $('#mail-list').addEventListener('contextmenu', (e) => {
   if (row.dataset.local === 'out') { outboxMenu(e, row.dataset.id); return; }
   if (row.dataset.local === 'draft') {
     showMenu(e.clientX, e.clientY, [{ label: T('打开草稿'), icon: 'pen', run: () => openLocalDraft(row.dataset.id) },
-      { label: T('删除草稿'), icon: 'trash', run: () => deleteLocalDraft(row.dataset.id) }]);
+      { label: T('丢弃草稿'), icon: 'trash', run: () => deleteLocalDraft(row.dataset.id) }]);
     return;
   }
   const r = rowOf(row.dataset.id); if (!r) return;
@@ -933,7 +1095,7 @@ $('#mail-list').addEventListener('contextmenu', (e) => {
       ...(typeof mailTaskItems === 'function' ? mailTaskItems([...S.multi]) : []),
       '-',
       { label: T('删除'), icon: 'trash', run: () => batchMove(null, { delete: true }), write: true },
-    ]);
+    ], selectedRows());
     if (items.length) showMenu(e.clientX, e.clientY, items);
     return;
   }
@@ -953,11 +1115,11 @@ $('#mail-list').addEventListener('contextmenu', (e) => {
     { label: r.flags.flagged ? T('取消星标') : T('添加星标'), icon: 'star', run: () => setFlags(r.id, { flagged: !r.flags.flagged }), write: true },
     { label: T('移动到…'), icon: 'folder', run: () => pickFolder(r.id), write: true },
     ...(typeof mailTaskItems === 'function' ? mailTaskItems([r.id], r) : []),
-    ...(typeof ruleFromMail === 'function' && !boxOf(r.fid) ? [{ label: T('用这封邮件创建规则…'), icon: 'rule', run: () => ruleFromMail(r) }] : []),
+    ...(typeof ruleFromMail === 'function' && !r.archived && !r.imported && !boxOf(r.fid) ? [{ label: T('用这封邮件创建规则…'), icon: 'rule', run: () => ruleFromMail(r) }] : []),
     ...(window.UC ? UC.menu(r) : []),
     '-',
     { label: T('删除'), icon: 'trash', run: () => deleteMessage(r.id), write: true },
-  ]));
+  ], r));
 });
 
 $$('#filter-seg button[data-filter]').forEach((b) => (b.onclick = () => {
@@ -968,7 +1130,12 @@ $('#btn-refresh').onclick = async () => {
   const b = $('#btn-refresh'); if (b.classList.contains('busy')) return;
   b.classList.add('busy');
   api('syncNow'); loadShared();
-  await Promise.all([S.local ? null : loadList(true), api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {})]);
+  const refreshView = !S.local ? loadList(true)
+    : S.local === 'archive' && typeof showArchive === 'function' ? showArchive()
+    : S.local === 'scheduled' ? refreshOutbox().then(refreshScheduled)
+    : S.local === 'today' && typeof showToday === 'function' ? showToday(TD.sub, true)
+    : null;
+  await Promise.all([refreshView, api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {})]);
   spinDone(b);
 };
 // A spinning icon stops at the end of its turn, never mid-way.
@@ -1021,13 +1188,13 @@ async function moreSearch() {
 function clearSearch() { if (S.search) { searchToken++; selectFolder(S.folderId); } else SF.reset(); }
 $('#search').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runSearch(e.target.value);
-  if (e.key === 'Escape') { e.target.value = ''; clearSearch(); e.target.blur(); }
+  if (e.key === 'Escape') { e.stopPropagation(); if (!closeTopLayer()) { e.target.value = ''; clearSearch(); e.target.blur(); } }
   if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); SF.open(); }
 });
 var searchTimer = null;  // var: selectFolder may clear it before this line has run.
 $('#search').addEventListener('input', (e) => {
   clearTimeout(searchTimer);
-  if (!e.target.value.trim()) { if (!Object.keys(SF.active()).length) clearSearch(); return; }
+  if (!e.target.value.trim()) { if (Object.keys(SF.active()).length) runSearch(''); else clearSearch(); return; }
   searchTimer = setTimeout(async () => {  // Instant local results while typing.
     const q = e.target.value.trim(); if (!q) return;
     const token = ++searchToken;
@@ -1082,7 +1249,7 @@ async function selectMessage(id, opts = {}) {
   // Shown read at once: the server is told after the body has loaded, which can take a
   // while; if the backend does not mark it after all, the unread mark comes back.
   const box = currentBox();
-  const early = !!(summary && !summary.flags.read && S.prefs && S.prefs.markReadOnOpen && (!box || box.rw));
+  const early = !!(summary && !summary.flags.read && S.prefs && S.prefs.markReadOnOpen && (!box || box.rw) && !isReadOnlyRow(summary));
   if (early) showRead(true);
   try {
     const m = await api('openMessage', { mid: id });
@@ -1194,7 +1361,12 @@ function renderMessage(m) {
     $$('[data-open]', atts).forEach((b) => (b.onclick = () => api('openAttachment', { mid: m.id, part: b.dataset.open })
       .then(() => toast(T('正在用系统中的程序打开…'))).catch(fail)));
     $$('[data-save]', atts).forEach((b) => (b.onclick = () => api('saveAttachment', { mid: m.id, part: b.dataset.save }).then((ok) => ok && toast(T('附件已保存'))).catch(fail)));
-    $$('.att[data-part]', atts).forEach((el) => (el.ondragstart = (e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(ATT_DRAG, JSON.stringify({ mid: m.id, part: el.dataset.part })); }));
+    $$('.att[data-part]', atts).forEach((el) => {
+      const open = () => { const b = $('[data-open]', el); if (b) b.click(); };
+      const name = $('.name', el); name.classList.add('pv-link'); name.onclick = open;
+      el.ondblclick = (e) => { if (!e.target.closest('button, .name')) open(); };
+      el.ondragstart = (e) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(ATT_DRAG, JSON.stringify({ mid: m.id, part: el.dataset.part })); };
+    });
     const all = $('#save-all'); if (all) all.onclick = () => api('saveAllAttachments', { mid: m.id }).then((n) => n && toast(T`已保存 ${n} 个附件`)).catch(fail);
     const moreAtts = $('#att-more', atts);
     if (moreAtts) moreAtts.onclick = () => {
@@ -1439,18 +1611,23 @@ $('#reader-body').addEventListener('click', async (e) => {
     recall: () => recallMessage(m), status: () => loadDeliveryStatus(m, true),
     edit_scheduled: () => editScheduled(m.id), reschedule: () => rescheduleMessage(m), unschedule: () => unscheduleMessage(m),
     print: () => printMessage(m), more: () => moreMenu(b, m), summarize: () => aiMenu(b.offsetParent ? b : $('#reader-body [data-act="more"]'), m), aireply: () => replyAssist(m),
-    ask: () => { const here = chatHere(); if (here) S.chat.attach = here.key; showAsk(); },
+    ask: () => {
+      const here = chatHere();
+      if (chatOpen() && (!here || S.chat.attach === here.key)) { hideAsk(); return; }
+      if (here) S.chat.attach = here.key;
+      showAsk();
+    },
   }[b.dataset.act] || (() => {}))();
 });
 
 // ---------------------------------------------------------------- print and export
 function printMessage(m) {
-  if (m.encryption === 'locked') { toast(T('加密邮件需要先解锁证书才能打印'), { error: true }); return; }
+  if (m.encryption === 'locked') { toast(T('加密邮件需要先解锁证书才能打印'), { error: true, action: { label: T('解锁证书…'), run: () => unlockCertificate(m.id) } }); return; }
   api('printMessage', { mid: m.id, remote: S.allowRemote.has(m.id) }).catch(fail);
 }
 const PLAIN_COPY_TEXT = T('导出的文件不再加密，任何能打开这个文件的人都能阅读邮件内容。请只保存到受保护的位置。');
 async function exportPdf(m) {
-  if (m.encryption === 'locked') { toast(T('加密邮件需要先解锁证书才能导出 PDF'), { error: true }); return; }
+  if (m.encryption === 'locked') { toast(T('加密邮件需要先解锁证书才能导出 PDF'), { error: true, action: { label: T('解锁证书…'), run: () => unlockCertificate(m.id) } }); return; }
   if (m.encryption === 'decrypted' && !(await confirmDialog(T('导出未加密的 PDF'), PLAIN_COPY_TEXT, T('仍然导出')))) return;
   api('exportPdf', { mid: m.id, remote: S.allowRemote.has(m.id) }).catch(fail);
 }
@@ -1474,10 +1651,12 @@ on('imageMenu', ({ x, y }) => showMenu(x, y, [{ label: T('复制图片'), icon: 
 // 精简工具栏 (A4): the buttons folded away in scope, as they stand for this mail (sent, scheduled,
 // read-only), offered as menu items that click them — the same handlers and checks as on the bar
 // (总结 opens its menu at ⋯ when its own button is folded).
+const ACT_FEATURE = { summarize: 'ai.summary', aireply: 'compose.ai_reply', ask: 'ask.chat', unschedule: 'mail.scheduled' };
+const actHidden = (act) => !!(window.HY_USAGE && ACT_FEATURE[act] && HY_USAGE.isHidden(ACT_FEATURE[act]));
 const leanBars = () => document.documentElement.classList.contains('tb-lean');
 function foldedItems(scope) {
   if (!leanBars()) return [];
-  return $$('.lean-hide[data-label]', scope).filter((b) => !b.classList.contains('hidden') && !b.disabled && !(READER_MID && b.classList.contains('main-only')))
+  return $$('.lean-hide[data-label]', scope).filter((b) => !b.classList.contains('hidden') && !b.disabled && !actHidden(b.dataset.act) && !(READER_MID && b.classList.contains('main-only')))
     .map((b) => ({ label: b.dataset.label, icon: b.dataset.menuIcon, run: () => setTimeout(() => b.click()) }));  // After this click: 总结 opens a menu.
 }
 function moreMenu(button, m) {
@@ -1531,13 +1710,16 @@ function removeRow(id) {
 }
 async function deleteMessage(id) {
   const r = rowOf(id);
+  if (isReadOnlyRow(r || (S.message && S.message.id === id ? S.message : null))) return;
   const trash = foldersFor(r ? r.fid : S.folderId).find((f) => f.role === 'trash');
-  if (r && trash && r.fid === trash.id) { toast(T('邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。')); return; }
+  if (r && trash && r.fid === trash.id) { toast(T('共享邮箱的邮件已在已删除文件夹中，不支持在这里彻底删除。')); return; }
   removeRow(id);
   try {
     await api('delete', { mid: id });
     toast(T('已移到「已删除」'), { action: trash && r ? { label: T('撤销'), run: () => moveMessage(id, r.fid, true) } : null });
-  } catch (err) { fail(err); loadList(true); }
+    api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
+    if (r && boxOf(r.fid)) loadShared();
+  } catch (err) { fail(err); if (S.search) runSearch(S.search); else if (!S.local) loadList(true); }
 }
 async function moveMessage(id, folderId, undo) {
   const r = rowOf(id);
@@ -1547,11 +1729,14 @@ async function moveMessage(id, folderId, undo) {
     const from = r && r.fid;
     await api('move', { mid: id, folder_id: String(folderId) });
     if (r) r.fid = String(folderId);
-    if (undo) { toast(T('已撤销')); loadList(true); }
-    else toast(T`已移到「${(folderById(folderId) || {}).name || T('文件夹')}」`, { action: from ? { label: T('撤销'), run: () => moveMessage(id, from, true) } : null });
+    if (undo) { toast(T('已撤销')); if (S.search) runSearch(S.search); else loadList(true); }
+    else {
+      if (S.search) renderList();
+      toast(T`已移到「${(folderById(folderId) || {}).name || T('文件夹')}」`, { action: from ? { label: T('撤销'), run: () => moveMessage(id, from, true) } : null });
+    }
     api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
     if (boxOf(folderId)) loadShared();
-  } catch (err) { fail(err); loadList(true); }
+  } catch (err) { fail(err); if (S.search) runSearch(S.search); else loadList(true); }
 }
 async function pickFolder(id) {
   const r = rowOf(id) || {};
@@ -1602,10 +1787,16 @@ function renderSelection() {
   const unread = rows.filter((r) => !r.flags.read).length, flagged = rows.filter((r) => r.flags.flagged).length;
   $('#multi-sub').textContent = [T`来自 ${senders.length} 位发件人`, unread ? T`${unread} 封未读` : '', flagged ? T`${flagged} 封星标` : ''].filter(Boolean).join(' · ');
   $('#multi-flag').textContent = rows.length && flagged === rows.length ? T('取消星标') : T('添加星标');
+  const ro = S.local === 'archive' || !!(currentBox() && !currentBox().rw) || rows.some(isReadOnlyRow);
+  $$('#reader-multi [data-batch]').forEach((b) => {
+    if (['read', 'unread', 'flag', 'move', 'delete'].includes(b.dataset.batch)) b.classList.toggle('hidden', ro);
+  });
 }
 $('#reader-multi').addEventListener('click', (e) => {
   const b = e.target.closest('[data-batch]'); if (!b) return;
   const rows = selectedRows();
+  const ro = S.local === 'archive' || !!(currentBox() && !currentBox().rw) || rows.some(isReadOnlyRow);
+  if (ro && ['read', 'unread', 'flag', 'move', 'delete'].includes(b.dataset.batch)) return;
   ({
     read: () => batchFlags({ read: true }), unread: () => batchFlags({ read: false }),
     flag: () => batchFlags({ flagged: !(rows.length && rows.every((r) => r.flags.flagged)) }),
@@ -1642,7 +1833,7 @@ async function batchMove(folderId, opts = {}) {
   const rows = S.rows.filter((r) => ids.includes(r.id));
   const origin = new Map(rows.map((r) => [r.id, r.fid]));
   const moving = rows.filter((r) => r.fid !== target).map((r) => r.id);
-  if (!moving.length) { toast(opts.delete ? T('所选邮件已在已删除文件夹中。为避免误删，本应用不提供彻底删除。') : T('所选邮件已在该文件夹中')); return; }
+  if (!moving.length) { toast(opts.delete ? T('所选共享邮箱邮件已在已删除文件夹中，不支持在这里彻底删除。') : T('所选邮件已在该文件夹中')); return; }
   S.multi.clear();
   if (S.search) { rows.forEach((r) => moving.includes(r.id) && (r.fid = target)); renderList(); } else removeRows(moving);
   renderSelection();
@@ -1704,22 +1895,28 @@ function signatureBanner(s) {
 
 async function unlockCertificate(reloadId) {
   const hasCert = !!(S.profile && S.profile.certificate && S.profile.certificate.unlocked);
-  const got = await promptDialog({
+  let picked;
+  try { picked = await api('unlockCertificate'); } catch (err) { fail(err); return; }
+  if (!picked || !picked.path) return;
+  const res = await promptDialog({
     title: hasCert ? T('添加个人证书') : T('解锁个人证书'),
-    text: hasCert ? T('输入新证书密码，然后选择 .pfx / .p12 文件（会保留已解锁的旧证书用于读取历史邮件）。') : T('输入证书密码，然后选择 .pfx 证书文件。'),
+    text: hasCert ? T`已选择「${picked.name}」。输入密码以添加（会保留已解锁的旧证书用于读取历史邮件）。`
+      : T`已选择「${picked.name}」。输入证书密码以解锁。`,
     body: `<input type="password" id="cert-pw" placeholder="${T('证书密码')}"><label class="check" style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="cert-remember" checked> ${T('记住证书（Windows 加密保存，下次自动解锁）')}</label>`,
-    okText: T('选择证书文件…'), collect: () => ({ password: $('#cert-pw').value, remember: $('#cert-remember').checked }) });
-  if (got == null) return;
-  try {
-    const res = await api('unlockCertificate', got);
-    if (!res) return;
-    S.profile.certificate = res;
-    renderCertStatus();
-    toast(hasCert ? T('已添加个人证书') : T('证书已解锁'));
-    const targetId = (typeof reloadId === 'string' && reloadId) || (S.message && S.message.id);
-    if (targetId) selectMessage(targetId, { noScroll: true });
-    return true;
-  } catch (err) { fail(err); }
+    okText: hasCert ? T('添加') : T('解锁'),
+    collect: () => ({ password: $('#cert-pw').value, remember: $('#cert-remember').checked }),
+    submit: async (got) => {
+      try { return await api('unlockCertificate', { path: picked.path, ...got }); }
+      catch (err) { throw { message: (err && err.message) || T('操作未完成，请稍后重试。'), field: '#cert-pw' }; }
+    },
+  });
+  if (!res) return;
+  S.profile.certificate = res;
+  renderCertStatus();
+  toast(hasCert ? T('已添加个人证书') : T('证书已解锁'));
+  const targetId = (typeof reloadId === 'string' && reloadId) || (S.message && S.message.id);
+  if (targetId) selectMessage(targetId, { noScroll: true });
+  return true;
 }
 
 // find in body
@@ -1727,7 +1924,7 @@ function openFind() { $('#find-bar').classList.remove('hidden'); $('#find-input'
 function closeFind() { $('#find-bar').classList.add('hidden'); api('findText', { text: '' }); }
 $('#find-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') api('findText', { text: e.target.value, backward: e.shiftKey });
-  if (e.key === 'Escape') closeFind();
+  if (e.key === 'Escape') { e.stopPropagation(); closeFind(); }
 });
 $('#find-next').onclick = () => api('findText', { text: $('#find-input').value });
 $('#find-prev').onclick = () => api('findText', { text: $('#find-input').value, backward: true });
@@ -1755,7 +1952,7 @@ function localRows() {
       <div class="main"><div class="line1"><span class="who">${esc(subject || T('（无主题）'))}</span><span class="when">${esc(when)}</span></div>
       <div class="prev">${note}</div></div></div>`;
   const group = (name, rows) => rows.length ? `<div class="group-head" data-flip="g:${name}">${name}</div>` + rows.join('') : '';
-  if (inDraftsFolder()) return group(T('只在这台电脑上'), localDrafts().map((d) => row('draft', d.local_id, 'draft', '#64748b', d.subject, d.modified, T('点击继续编辑 · 右键删除'))));
+  if (inDraftsFolder()) return group(T('只在这台电脑上'), localDrafts().map((d) => row('draft', d.local_id, 'draft', '#64748b', d.subject, d.modified, T('点击继续编辑 · 右键丢弃'))));
   if (S.local !== 'scheduled' || !S.outbox) return '';
   const { queued, review } = S.outbox;
   return group(T('结果待确认'), review.map((r) => row('out', 'r:' + r.id, 'alert', '#b54708', r.subject, r.at, T('可能已经发出。请先到“已发送”核对，本应用不会自动重发'))))
@@ -1799,7 +1996,7 @@ function renderPending() {
   if (here) $('#list-sub').textContent = n ? T`${n} 封等待发出` : '';
 }
 function showPending() {
-  S.local = 'scheduled'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
+  S.local = 'scheduled'; S.search = null; S.listToken++; S.multi.clear(); resetFilter(); renderSelection();
   S.rows = []; S.total = null; renderFolders();
   $('#list-title').textContent = T('待发送');
   $('#mail-list').innerHTML = localRows() + '<div class="skeleton"></div>'.repeat(3);
@@ -1960,9 +2157,14 @@ function showSuggest(box, input, items, opts = {}) {
   if (!items.length) { hideSuggest(); return; }
   const r = opts.rect || input.getBoundingClientRect();
   const el = $('#suggest');
-  el.style.left = r.left + 'px'; el.style.top = r.bottom + 4 + 'px';
+  el.style.left = '0px'; el.style.top = '0px';
   el.classList.remove('hidden');
   drawSuggest();
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const topEdge = r.top != null ? r.top : r.bottom - 18;
+  const below = r.bottom + 4 + h <= innerHeight - 8;
+  el.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  el.style.top = (below ? r.bottom + 4 : Math.max(8, topEdge - h - 4)) + 'px';
 }
 function drawSuggest() {
   const el = $('#suggest');
@@ -1986,11 +2188,15 @@ function renderAtts() {
   $('#cmp-size').textContent = atts.length ? T`${atts.length} 个附件 · ${size(total)}` : '';
 }
 function addAttachments(list) {
-  const atts = C.draft.attachments || (C.draft.attachments = []);
+  const atts = C.draft.attachments || (C.draft.attachments = []), big = [];
+  let added = 0;
   for (const a of list) {
-    if (a.size > 10 * 1048576) { toast(T`「${a.name}」超过 10 MB，未添加`, { error: true }); continue; }
-    atts.push(a);
+    if (a.size > 10 * 1048576) { big.push(a.name); continue; }
+    atts.push(a); added++;
   }
+  if (big.length === 1) toast(T`「${big[0]}」超过 10 MB，未添加`, { error: true });
+  else if (big.length > 1) toast(T`${big.map((n) => T`「${n}」`).join(T('、'))}超过 10 MB，未添加`, { error: true });
+  if (!added) return;
   const total = atts.reduce((s, a) => s + (a.size || 0), 0);
   if (total > 20 * 1048576 || atts.length > 20) toast(T('附件总计不能超过 20 MB / 20 个，发送前请删减'), { error: true });
   C.dirty = true; renderAtts();
@@ -2040,9 +2246,18 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
   C.plainPaste = false;
   if (!keepPlain && (!types.includes('text/html') || types.includes('vscode-editor-data')) && !(e.clipboardData.files || []).length && mdLooksLike(plain)) {
     e.preventDefault();
+    const ed = $('#cmp-editor'), raw = plain.replace(/\r\n?/g, '\n');
     const md = tbPaste(mdToHtml(plain));  // Its tables get the same look as any other.
     document.execCommand('insertHTML', false, md ? md.html : mdToHtml(plain));
-    toast(T('已按 Markdown 排版；要原文请撤销（Ctrl+Z）后按 Ctrl+Shift+V 粘贴'));
+    C.dirty = true;
+    const after = ed.innerHTML;
+    toast(T('已按 Markdown 排版'), { ms: 8000, action: { label: T('改用原文'), run: () => {
+      if (ed.innerHTML !== after) { toast(T('正文已经改动，无法自动替换')); return; }
+      ed.focus();
+      document.execCommand('undo');
+      document.execCommand('insertText', false, raw);
+      C.dirty = true;
+    } } });
     return;
   }
   if (types.includes('text/html')) {
@@ -2155,6 +2370,7 @@ function renderSchedule() {
   const chip = $('#cmp-schedule-chip');
   chip.classList.toggle('hidden', !at);
   $('#cmp-schedule').classList.toggle('hidden', !!at);
+  $('#cmp-send-more').classList.toggle('hidden', !!at);
   if (at) $('span', chip).textContent = scheduleText(at) + T(' 发送');
   const clash = !!at && encryptOn();
   chip.classList.toggle('warn', clash);
@@ -2214,7 +2430,7 @@ async function saveDraft(quiet, server) {
     say(res.serverError ? T('已保存到本机 ') + time : (res.serverDraftId ? T('已保存到服务器草稿箱 ') : T('已保存 ')) + time);
     if (res.serverError) toast(res.serverError, { error: res.serverErrorCode !== 'DRAFT_ENCRYPTED_LOCAL' });
     else if (!quiet) toast(res.serverDraftId ? T('草稿已保存到服务器草稿箱') : T('草稿已保存到本机'));
-    tellMain('letterSaved', { localId: letter.localId, server: !!res.serverDraftId });
+    tellMain('letterSaved', { localId: letter.localId, server: !!res.serverDraftId, serverDraftId: res.serverDraftId || '' });
     return res;
   } catch (err) {
     // The sign-in ran out after this computer had kept the copy: count it, or every later save would look out of date.
@@ -2249,7 +2465,8 @@ async function sendLetter(letter) {
   if (S.prefs.precheck !== false && !(await precheckBeforeSend(value))) return;
   if (C.closing) return;  // Closed while a question was on screen: it stays a draft.
   let posted; C.posting = new Promise((r) => { posted = r; });
-  const btn = $('#cmp-send'); btn.disabled = true; btn.innerHTML = value.scheduleAt ? `<i data-icon="clock"></i>${T('提交中…')}` : `<i data-icon="send"></i>${T('发送中…')}`; renderIcons(btn);
+  const btn = $('#cmp-send'), moreBtn = $('#cmp-send-more');
+  btn.disabled = moreBtn.disabled = true; btn.innerHTML = value.scheduleAt ? `<i data-icon="clock"></i>${T('提交中…')}` : `<i data-icon="send"></i>${T('发送中…')}`; renderIcons(btn);
   $('#cmp-status').textContent = (value.attachments || []).length ? T('正在上传附件并发送…') : T('正在发送…');
   try {
     const res = await api('send', { value, hold: true });
@@ -2274,8 +2491,8 @@ async function sendLetter(letter) {
     if (res.state === 'NeedsSigningKey') {
       $('#cmp-status').textContent = T('签名需要解锁个人证书');
       const go = await promptDialog({ title: T('需要个人证书'), text: T('这封邮件要求数字签名，需要先解锁你的个人证书。'),
-        body: `<p class="muted small">${T('如果不需要签名，可以关闭写信窗口顶部的“签名”后再发送。')}</p>`,
-        okText: T('解锁证书…'), collect: () => true });
+        okText: T('解锁证书…'), collect: () => true, extra: { label: T('这封不签名，直接发送'), onClick: (done) => done('plain') } });
+      if (go === 'plain') { C.sign = false; renderEncrypt(); setTimeout(sendMail, 0); return; }
       if (go && (await unlockCertificate())) setTimeout(sendMail, 0);
       return;
     }
@@ -2287,7 +2504,7 @@ async function sendLetter(letter) {
       fail({ message: res.failureMessage || T('发送失败，草稿已保存在本机，可修改后重试。') });
     }
   } catch (err) { $('#cmp-status').textContent = T('发送失败，草稿已保留'); fail(err); }
-  finally { C.posting = null; posted(); btn.disabled = false; renderSchedule(); }
+  finally { C.posting = null; posted(); btn.disabled = moreBtn.disabled = false; renderSchedule(); }
 }
 $('#cmp-send').onclick = sendMail;
 $('#cmp-save').onclick = () => saveDraft(false);
@@ -2296,7 +2513,7 @@ $('#btn-compose').onclick = () => startCompose('new');
 composer.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); sendMail(); }
   else if (e.ctrlKey && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveDraft(false); }
-  else if (e.key === 'Escape' && $('#suggest').classList.contains('hidden')) { e.preventDefault(); closeLetter(false); }
+  else if (e.key === 'Escape') { e.preventDefault(); if (!closeTopLayer()) closeLetter(false); }
   e.stopPropagation();
 });
 
@@ -2313,7 +2530,6 @@ function openSettings() {
   $('#pref-accent').value = p.colorAccent || ACCENT_DEFAULT;
   $('#pref-accent').dataset.custom = p.colorAccent ? '1' : '';
   $('#pref-accent-row').classList.toggle('hidden', p.theme !== 'color');
-  $('#pref-poll').value = String(p.pollSeconds);
   $('#pref-notify').checked = !!p.notify; $('#pref-markread').checked = !!p.markReadOnOpen;
   $('#pref-autostart').checked = !!p.autostart;
   $('#pref-close').value = p.closeAction || '';
@@ -2336,8 +2552,9 @@ function openSettings() {
 function renderSidePicks() {
   const hidden = S.prefs.hiddenFolders || [];
   const pick = (id, name, depth, locked) => `<label class="check" style="padding-left:${depth * 18}px"><input type="checkbox" data-side="${esc(id)}"${hidden.includes(id) ? '' : ' checked'}${locked ? ' checked disabled' : ''}> ${esc(name)}</label>`;
+  const localItems = LOCAL_NAV.filter(([key]) => key !== 'archive' || (typeof archiveOn === 'function' && archiveOn(S.archive)));
   $('#pref-side').innerHTML = `<div class="side-col"><b>${T('邮件文件夹')}</b>` + S.folders.map((f) => pick(f.id, f.name, f.depth || 0, f.role === 'inbox')).join('')
-    + `</div><div class="side-col"><b>${T('本机')}</b>` + LOCAL_NAV.map(([key, name]) => pick('local:' + key, name, 0, false)).join('') + '</div>';
+    + `</div><div class="side-col"><b>${T('本机')}</b>` + localItems.map(([key, name]) => pick('local:' + key, name, 0, false)).join('') + '</div>';
 }
 function renderCertStatus() {
   const c = (S.profile && S.profile.certificate) || {};
@@ -2367,12 +2584,12 @@ function renderCertStatus() {
       ].filter(Boolean).join(' · ');
       return `<div class="path-item"><div class="path-main"><div class="path-label">${title} ${badges}</div>` +
         `<span class="small muted">${esc(meta)}</span></div>` +
-        `<button class="btn ghost sm" data-cert-remove data-fp="${esc(item.fingerprint)}" data-path="${esc(item.path || '')}">${T('移除')}</button></div>`;
+        `<button class="btn ghost sm danger" data-cert-remove data-fp="${esc(item.fingerprint)}" data-path="${esc(item.path || '')}">${T('移除')}</button></div>`;
     });
     for (const item of unavailable) {
       rows.push(`<div class="path-item"><div class="path-main"><div class="path-label">${esc(item.name || item.path || T('未知证书'))} <span class="usage-badge cand-tag">${T('文件不可用')}</span></div>` +
         `<span class="small muted">${esc(item.path || '')}</span></div>` +
-        `<button class="btn ghost sm" data-cert-remove data-fp="${esc(item.fingerprint || '')}" data-path="${esc(item.path || '')}">${T('移除')}</button></div>`);
+        `<button class="btn ghost sm danger" data-cert-remove data-fp="${esc(item.fingerprint || '')}" data-path="${esc(item.path || '')}">${T('移除')}</button></div>`);
     }
     listEl.innerHTML = rows.join('');
     listEl.classList.toggle('hidden', !rows.length);
@@ -2385,6 +2602,7 @@ function renderCertStatus() {
 $('#cert-list').onclick = async (e) => {
   const btn = e.target.closest('[data-cert-remove]');
   if (!btn) return;
+  if (!(await confirmDialog(T('移除个人证书'), T('移除后将锁定该证书并清除本机记住的密码，之后阅读或签名相关邮件需要重新选择证书并输入密码。'), T('移除'), true))) return;
   try {
     S.profile.certificate = await api('forgetCertificate', {
       fingerprint: btn.dataset.fp || '',
@@ -2397,9 +2615,15 @@ $('#cert-list').onclick = async (e) => {
 $('#btn-cert-forget').onclick = async () => {
   const c = (S.profile && S.profile.certificate) || {};
   const total = (c.certificates ? c.certificates.length : (c.unlocked ? 1 : 0)) + (c.unavailable ? c.unavailable.length : 0);
-  S.profile.certificate = await api('forgetCertificate').catch(() => S.profile.certificate);
-  renderCertStatus();
-  toast(total > 1 ? T('已忘记全部证书') : T('已忘记证书'));
+  const many = total > 1;
+  if (!(await confirmDialog(many ? T('忘记全部证书') : T('忘记证书'),
+    T('忘记后将锁定已解锁的证书并清除本机记住的密码，之后阅读加密邮件或签名发送需要重新选择证书并输入密码。'),
+    many ? T('全部忘记') : T('忘记证书'), true))) return;
+  try {
+    S.profile.certificate = await api('forgetCertificate');
+    renderCertStatus();
+    toast(many ? T('已忘记全部证书') : T('已忘记证书'));
+  } catch (err) { fail(err); }
 };
 $('#pref-lang').value = LANG;
 $('#pref-lang').onchange = async (e) => {  // 重新载入页面才换文字；开着的写信窗口不受影响，下一封起换。
@@ -2434,7 +2658,7 @@ const settingsDirty = new Set();
 const SETTING_READ = {  // pref key -> its value on the page now
   theme: () => $('#theme-seg .on').dataset.theme, density: () => $('#density-seg .on').dataset.density, toolbar: () => $('#toolbar-seg .on').dataset.toolbar,
   surface: () => $('#surface-seg .on').dataset.surface, bodyZoom: () => +$('#pref-zoom').value,
-  colorAccent: () => accentDraft(), pollSeconds: () => +$('#pref-poll').value, notify: () => $('#pref-notify').checked, markReadOnOpen: () => $('#pref-markread').checked,
+  colorAccent: () => accentDraft(), notify: () => $('#pref-notify').checked, markReadOnOpen: () => $('#pref-markread').checked,
   autostart: () => $('#pref-autostart').checked, undoSeconds: () => +$('#pref-undo').value, precheck: () => $('#pref-precheck').checked,
   signature: () => signatureHtml(), tables: () => tablePrefs(), closeAction: () => $('#pref-close').value,
   // Folders not drawn (not loaded yet) keep their saved choice.
@@ -2442,7 +2666,7 @@ const SETTING_READ = {  // pref key -> its value on the page now
     return [...(S.prefs.hiddenFolders || []).filter((id) => !ids.has(id)), ...drawn.filter((c) => !c.checked).map((c) => c.dataset.side)]; },
 };
 const SETTING_OF = { 'theme-seg': 'theme', 'density-seg': 'density', 'toolbar-seg': 'toolbar', 'surface-seg': 'surface', 'pref-zoom': 'bodyZoom', 'pref-accent': 'colorAccent', 'pref-accent-reset': 'colorAccent',
-  'pref-poll': 'pollSeconds', 'pref-notify': 'notify', 'pref-markread': 'markReadOnOpen', 'pref-autostart': 'autostart', 'pref-undo': 'undoSeconds',
+  'pref-notify': 'notify', 'pref-markread': 'markReadOnOpen', 'pref-autostart': 'autostart', 'pref-undo': 'undoSeconds',
   'pref-precheck': 'precheck', 'pref-close': 'closeAction', 'pref-side': 'hiddenFolders', 'pref-tb-reset': 'tables', 'pref-tb-theme': 'tables',
   'pref-tb-head': 'tables', 'pref-tb-date': 'tables', 'pref-tb-colors': 'tables' };
 function settingChanged(key, ms = 0) {
@@ -2453,6 +2677,7 @@ function settingChanged(key, ms = 0) {
 const saveSettingsSoon = (ms = 0) => Object.keys(SETTING_READ).forEach((k) => settingChanged(k, ms));  // Tools: write the whole page.
 // Writes the changed preferences (and only those). The page's own copy (S.prefs) takes them at once, so
 // reopening 设置 while the write is on its way shows them; a reply is kept only if nothing newer was queued.
+const VISUAL_PREFS = new Set(['theme', 'density', 'toolbar', 'surface', 'colorAccent']);
 let settingsSeq = 0;
 function saveSettingsNow() {
   clearTimeout(settingsTimer); settingsTimer = null;
@@ -2466,9 +2691,8 @@ function saveSettingsNow() {
       const prefs = await api('setPrefs', { values });
       if (seq === settingsSeq) S.prefs = prefs;
       if ('bodyZoom' in values) document.documentElement.style.setProperty('--body-zoom', bodyZoom() / 100);
-      if (Object.keys(values).some((k) => k !== 'bodyZoom')) applyTheme(S.prefs.theme, S.prefs.density);  // It draws the open mail again.
+      if (Object.keys(values).some((k) => VISUAL_PREFS.has(k))) applyTheme(S.prefs.theme, S.prefs.density);
       if ('hiddenFolders' in values) renderFolders();
-      if ('pollSeconds' in values) api('startSync', { seconds: prefs.pollSeconds });
       if ('autostart' in values && prefs.autostart !== values.autostart) { $('#pref-autostart').checked = !!prefs.autostart; toast(T('本机不允许修改开机启动项'), { error: true }); }
       else settingsSaved();
     } catch (err) { fail(err); }
@@ -2486,9 +2710,26 @@ for (const pane of ['general', 'compose']) {
   el.addEventListener('click', (e) => { const b = e.target.closest('.seg button, #pref-tb-reset, #pref-accent-reset'); if (b) settingChanged(settingOf(b)); });
 }
 $('#pref-accent').addEventListener('input', () => settingChanged('colorAccent', 400));
-// The signature changes by typing, pasting, its toolbar and its image tools (sizes, removal): watch the editor itself.
-new MutationObserver(() => settingChanged('signature', 800)).observe($('#pref-signature'), { childList: true, subtree: true, characterData: true, attributes: true });
-$$('#settings [data-close]').forEach((b) => (b.onclick = () => { saveSettingsNow(); $('#settings').classList.add('hidden'); }));
+// The signature changes by typing, pasting, its toolbar and its image tools (sizes, removal): watch the editor itself,
+// ignoring hy-picked-only class toggles on images so picking an image to resize does not trigger a save.
+const sigPickOnly = (m) => m.type === 'attributes' && m.attributeName === 'class' && m.target.tagName === 'IMG' &&
+  (m.oldValue || '').replace(/\bhy-picked\b/g, '').trim() === (m.target.getAttribute('class') || '').replace(/\bhy-picked\b/g, '').trim();
+new MutationObserver((list) => { if (list.some((m) => !sigPickOnly(m))) settingChanged('signature', 800); })
+  .observe($('#pref-signature'), { childList: true, subtree: true, characterData: true, attributes: true, attributeOldValue: true });
+let settingsClosing = false;
+async function closeSettings() {
+  if (settingsClosing) return;
+  settingsClosing = true;
+  try {
+    if (typeof hideImageTools === 'function') hideImageTools();
+    saveSettingsNow();
+    if (typeof AR !== 'undefined' && AR.saveIfDirty && !(await AR.saveIfDirty())) return;
+    if (typeof saveAiIfDirty === 'function' && !(await saveAiIfDirty())) return;
+    if (typeof saveNoteIfDirty === 'function' && !(await saveNoteIfDirty())) return;
+    $('#settings').classList.add('hidden');
+  } finally { settingsClosing = false; }
+}
+$$('#settings [data-close]').forEach((b) => (b.onclick = closeSettings));
 $('#btn-cert').onclick = () => unlockCertificate();
 async function quitApp() {
   await saveSettingsNow();
@@ -2497,7 +2738,7 @@ async function quitApp() {
 }
 $('#btn-quit').onclick = quitApp;
 $('#btn-logout').onclick = async () => {
-  if (!(await confirmDialog(T('退出登录'), T('退出后需要重新输入密码。本机缓存保持加密保存。'), T('退出登录')))) return;
+  if (!(await confirmDialog(T('退出登录'), T('退出后需要重新输入密码。本机缓存保持加密保存。'), T('退出登录'), true))) return;
   await saveSettingsNow();
   if (!(await closeLetters())) { toast(T('有一封正在写的邮件没能保存，请先处理它的写信窗口'), { error: true }); return; }
   $('#settings').classList.add('hidden');
@@ -2507,32 +2748,63 @@ $('#btn-logout').onclick = async () => {
 };
 
 // ---------------------------------------------------------------- keyboard
+// Close the topmost open floating layer / modal across main, letter and reader windows.
+function closeTopLayer() {
+  if ($('#person-pop')) { if (typeof closePersonPop === 'function') closePersonPop(); else $('#person-pop').remove(); return true; }
+  const tp = $('#tbl-picker');
+  if (tp && !tp.classList.contains('hidden')) { if (typeof hideTablePicker === 'function') hideTablePicker(); else tp.classList.add('hidden'); return true; }
+  if (!$('#menu').classList.contains('hidden')) { hideMenu(); return true; }
+  if (!$('#img-tools').classList.contains('hidden')) { hideImageTools(); return true; }
+  if (!$('#suggest').classList.contains('hidden')) { if (typeof hideSuggestIfMention === 'function') hideSuggestIfMention(); hideSuggest(); return true; }
+  if (!$('#prompt').classList.contains('hidden')) { const b = $('#prompt [data-close]'); if (b) b.click(); return true; }
+  if (!$('#palette').classList.contains('hidden')) { if (window.CP) CP.close(); else $('#palette').classList.add('hidden'); return true; }
+  if (!$('#weekly').classList.contains('hidden')) { const b = $('#weekly-close'); if (b) b.click(); return true; }
+  if (!$('#settings').classList.contains('hidden')) { const b = $('#settings [data-close]'); if (b) b.click(); return true; }
+  if (typeof PV !== 'undefined' && PV.isOpen()) { PV.close(); return true; }
+  if (!$('#search-panel').classList.contains('hidden')) { if (typeof SF !== 'undefined') SF.close(); else $('#search-panel').classList.add('hidden'); return true; }
+  if (!$('#find-bar').classList.contains('hidden')) { closeFind(); return true; }
+  const cai = $('#cmp-ai-panel');
+  if (cai && !cai.closest('.hidden')) { const b = $('[data-cai="close"]', cai); if (b) b.click(); return true; }
+  const ai = $('#ai-panel');
+  if (ai && !ai.closest('.hidden')) { const b = $('[data-ai="close"]', ai); if (b) b.click(); return true; }
+  return false;
+}
 function handleKey(e) {
   const t = e.target;
-  if (!$('#prompt').classList.contains('hidden') || !$('#settings').classList.contains('hidden')) {
-    if (e.key === 'Escape') { $$('#prompt [data-close], #settings [data-close]').forEach((b) => !b.closest('.hidden') && b.click()); }
+  if (!$('#palette').classList.contains('hidden')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeTopLayer(); }
+    else if ((e.key === 'k' || e.key === 'K') && e.ctrlKey) { e.preventDefault(); if (window.CP) CP.close(); }
     return;
   }
-  if (!$('#weekly').classList.contains('hidden')) { Weekly.key(e); return; }
+  if (!$('#prompt').classList.contains('hidden') || !$('#settings').classList.contains('hidden')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeTopLayer(); }
+    return;
+  }
+  if (!$('#weekly').classList.contains('hidden')) {
+    if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); closeTopLayer(); return; }
+    Weekly.key(e); return;
+  }
   if (e.ctrlKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quitApp(); return; }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'c' || e.key === 'C') && (READER_MID || (!$('#app').classList.contains('hidden') && !['tasks', 'contacts'].includes(S.local)))
       && copyMail(e)) return;
-  if (e.ctrlKey && !e.altKey && /^[-+=0]$/.test(e.key) && S.message && !$('#reader-body').classList.contains('hidden') && !isTyping(t)) { e.preventDefault(); stepBodyZoom(e.key === '0' ? 0 : e.key === '-' ? -1 : 1); return; }
-  if (LETTER) { if (e.key === 'Escape') closeLetter(false); return; }
+  if (e.ctrlKey && !e.altKey && /^[-+=0]$/.test(e.key) && !['tasks', 'contacts'].includes(S.local) && S.message && !$('#reader-body').classList.contains('hidden') && !isTyping(t)) { e.preventDefault(); stepBodyZoom(e.key === '0' ? 0 : e.key === '-' ? -1 : 1); return; }
+  if (LETTER) { if (e.key === 'Escape') { e.preventDefault(); if (!closeTopLayer()) closeLetter(false); } return; }
   if (READER_MID) { readerKey(e); return; }
-  if (e.ctrlKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); if (S.message && S.multi.size < 2 && !$('#reader-body').classList.contains('hidden')) printMessage(S.message); return; }
-  if (e.key === 'Escape') { const menu = !$('#menu').classList.contains('hidden'); hideMenu(); closeFind(); if (!isTyping(t)) clearSelection(); void menu; }
+  if (e.ctrlKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); if (!['tasks', 'contacts'].includes(S.local) && S.message && S.multi.size < 2 && !$('#reader-body').classList.contains('hidden')) printMessage(S.message); return; }
+  if (e.key === 'Escape') { if (!closeTopLayer() && !isTyping(t)) clearSelection(); return; }
   if (e.ctrlKey && (e.key === 'a' || e.key === 'A') && !isTyping(t) && t.ownerDocument === document && !(t.closest && t.closest('.reader-scroll, #composer'))
       && !$('#app').classList.contains('hidden') && !S.local) { e.preventDefault(); selectAll(); return; }
   if (e.ctrlKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); startCompose('new'); return; }
   if (e.ctrlKey && (e.key === 'b' || e.key === 'B') && !isTyping(t) && !$('#app').classList.contains('hidden')) { e.preventDefault(); toggleSidebar(); return; }
-  if (e.ctrlKey && (e.key === 'j' || e.key === 'J') && !$('#app').classList.contains('hidden')) { e.preventDefault(); toggleChat(); return; }
+  if (e.ctrlKey && (e.key === 'j' || e.key === 'J') && !$('#app').classList.contains('hidden') && !(window.HY_USAGE && HY_USAGE.isHidden('ask.chat'))) { e.preventDefault(); toggleChat(); return; }
   if (e.ctrlKey && (e.key === 'k' || e.key === 'K') && !$('#app').classList.contains('hidden') && window.CP) { e.preventDefault(); CP.open(); return; }
   if (e.key === 'F5') { e.preventDefault(); $('#btn-refresh').click(); return; }
   if ((e.ctrlKey && (e.key === 'f' || e.key === 'F')) || (e.key === '/' && !isTyping(t))) {
-    e.preventDefault(); const box = $(S.local === 'tasks' ? '#tk-filter' : '#search'); box.focus(); box.select(); return;
+    e.preventDefault(); const box = $(S.local === 'tasks' ? '#tk-filter' : S.local === 'contacts' ? '#ct-search' : '#search'); box.focus(); box.select(); return;
   }
-  if (isTyping(t) || e.ctrlKey || e.altKey || $('#app').classList.contains('hidden') || S.local === 'tasks') return;
+  if (isTyping(t) || e.ctrlKey || e.altKey || $('#app').classList.contains('hidden') || S.local === 'contacts') return;
+  if (S.local === 'tasks') { if (typeof tkKey === 'function') tkKey(e); return; }
+  if (S.local === 'today' && typeof tdKey === 'function' && tdKey(e)) return;
   const m = S.message;
   // J/K walk the lines as shown: list rows, and the messages of expanded conversations.
   const lines = $$('#mail-list .row:not([data-local])').filter((el) => !el.classList.contains('open'));
@@ -2541,34 +2813,41 @@ function handleKey(e) {
   const go = (el) => el && selectMessage(el.dataset.id, { child: !!el.dataset.child });
   const k = e.key;
   const many = S.multi.size >= 2;
+  const manyRo = many && (S.local === 'archive' || !!(currentBox() && !currentBox().rw) || selectedRows().some(isReadOnlyRow));
+  const mRo = isReadOnlyRow(m);
   const conv = S.items.find((it) => it.key && it.ids.includes(S.selected));
   if (k === 'j' || k === 'ArrowDown') { e.preventDefault(); go(lines[Math.min(lines.length - 1, i + 1)]); }
   else if (k === 'k' || k === 'ArrowUp') { e.preventDefault(); go(lines[Math.max(0, i - 1)]); }
   else if (k === 'ArrowRight' && conv && !threadOf(S.selected) && threadSize(conv) > 1) { e.preventDefault(); toggleThread(conv.id, true); }
   else if (k === 'ArrowLeft' && threadOf(S.selected)) { e.preventDefault(); const it = threadOf(S.selected); toggleThread(it.id, false); selectMessage(it.id); }
   else if (k === 'c') startCompose('new');
-  else if (k === 'Enter' && i >= 0 && !many && (t === document.body || t.closest('#mail-list'))) { e.preventDefault(); popOut(S.selected); }
+  else if (k === 'Enter' && i >= 0 && !many && (t === document.body || t.closest('#mail-list'))) { e.preventDefault(); openRow(S.selected); }
   else if (k === 'x') { if (S.selected && !S.local) toggleItem(S.selected); }
-  else if (many && (k === 'Delete' || k === '#')) batchMove(null, { delete: true });
-  else if (many && k === 'u') batchFlags({ read: false });
-  else if (many && k === 's') batchFlags({ flagged: !selectedRows().every((r) => r.flags.flagged) });
-  else if (many && k === 'v') pickBatchFolder();
+  else if (many && !manyRo && (k === 'Delete' || k === '#')) batchMove(null, { delete: true });
+  else if (many && !manyRo && k === 'u') batchFlags({ read: false });
+  else if (many && !manyRo && k === 's') batchFlags({ flagged: !selectedRows().every((r) => r.flags.flagged) });
+  else if (many && !manyRo && k === 'v') pickBatchFolder();
   else if (many || !m) return;
   else if (k === 'r') startCompose('reply', m.id);
   else if (k === 'a') startCompose('reply_all', m.id);
   else if (k === 'f') startCompose('forward', m.id);
-  else if (k === 'Delete' || k === '#') deleteMessage(m.id);
-  else if (k === 'u') setFlags(m.id, { read: false });
-  else if (k === 's') setFlags(m.id, { flagged: !m.flags.flagged });
-  else if (k === 'v') pickFolder(m.id);
+  else if (!mRo && (k === 'Delete' || k === '#')) deleteMessage(m.id);
+  else if (!mRo && k === 'u') setFlags(m.id, { read: false });
+  else if (!mRo && k === 's') setFlags(m.id, { flagged: !m.flags.flagged });
+  else if (!mRo && k === 'v') pickFolder(m.id);
 }
 // A pop-out window: the open message only. Escape or Ctrl+W closes the window.
 function readerKey(e) {
-  const t = e.target, k = e.key, m = S.message;
-  if (e.ctrlKey && (k === 'p' || k === 'P')) { e.preventDefault(); if (m) printMessage(m); return; }
+  const t = e.target, k = e.key, lo = k.toLowerCase(), m = S.message;
+  if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+    if (lo === 'p') { e.preventDefault(); if (m) printMessage(m); return; }
+    if (lo === 'w') { e.preventDefault(); api('closeWindow'); return; }
+    if (lo === 'f') { e.preventDefault(); openFind(); return; }
+    if (lo === 'n') { e.preventDefault(); startCompose('new'); return; }
+  }
   if (k === 'Escape') {
-    if (!$('#menu').classList.contains('hidden') || !$('#find-bar').classList.contains('hidden')) { hideMenu(); closeFind(); }
-    else api('closeWindow');
+    e.preventDefault();
+    if (!closeTopLayer()) api('closeWindow');
     return;
   }
   if (isTyping(t) || e.ctrlKey || e.altKey || !m) return;
@@ -2628,10 +2907,9 @@ on('askClose', async ({ tray }) => {
   let remember = false;
   const action = await promptDialog({
     title: T('关闭鸿雁'), text: T('关闭窗口后，鸿雁要继续在后台收信吗？'), okText: T('最小化，继续收信'),
-    body: `<p class="muted">${esc(where)}</p><label class="check"><input type="checkbox" id="close-remember"> ${T('记住我的选择，不再询问')}</label>` +
-      `<p><button type="button" class="btn" id="close-quit">${T('退出鸿雁')}</button></p>`,
+    body: `<p class="muted">${esc(where)}</p><label class="check"><input type="checkbox" id="close-remember"> ${T('记住我的选择，不再询问')}</label>`,
+    extra: { id: 'close-quit', label: T('退出鸿雁'), onClick: (done) => { remember = $('#close-remember').checked; done('quit'); } },
     collect: () => { remember = $('#close-remember').checked; return 'tray'; },
-    onOpen: (d, done) => { $('#close-quit').onclick = () => { remember = $('#close-remember').checked; done('quit'); }; },
   });
   if (!action) return;
   if (remember) await api('setPrefs', { values: { closeAction: action } }).then((p) => { S.prefs = p; }).catch(() => {});
@@ -2639,6 +2917,7 @@ on('askClose', async ({ tray }) => {
 });
 on('compose', () => startCompose('new'));
 on('mailto', (addr) => startCompose('new', null, { to: [decodeURIComponent(addr || '')] }));
+on('showPending', () => showPending());
 on('openMessage', async (id) => {
   if (!id) return;
   const inbox = S.folders.find((f) => f.role === 'inbox');

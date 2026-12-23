@@ -259,7 +259,7 @@ impl App {
 
     /// 未完成任务的会话里自动更新还没看过的新邮件，一条任务一项：[{task, mids, subject}]，最多 10 项。
     fn tasks_new_mail(&self) -> AppResult<Value> {
-        if self.usage.is_hidden("tasks.auto_mail") || self.usage.is_hidden("tasks.core") {
+        if self.usage.is_hidden("tasks.core") {
             return Ok(json!([]));
         }
         let center = self.tasks()?;

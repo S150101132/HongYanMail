@@ -1194,9 +1194,6 @@ fn mcp_answers_read_only_tools_while_on() {
     let status = ok(call(&s.app, "mcpStatus", json!({})));
     assert!(status["calls"] == json!(1) && status["last"].as_str().is_some_and(|l| l.len() == 16), "{status}");
 
-    ok(call(&s.app, "setFeatureHidden", json!({"feature_id": "ask.mcp", "hidden": true})));
-    assert!(s.app.mcp_record().is_none());
-    ok(call(&s.app, "setFeatureHidden", json!({"feature_id": "ask.mcp", "hidden": false})));
     assert_eq!(ok(call(&s.app, "setMcp", json!({"enabled": false})))["enabled"], json!(false));
     assert!(!s.app.data_dir.join("mcp.key").exists());
     assert!(call(&s.app, "setMcp", json!({"enabled": "yes"})).is_err());

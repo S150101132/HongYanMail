@@ -243,6 +243,29 @@ impl hy_llm::Http for NoNetwork {
     }
 }
 
+/// 走查用：`HONGYAN_DEMO_AI=<端口>` 时，演示的 AI 请求都转给本机这个端口上的假服务（scripts/demo-ai.mjs）。
+struct LocalAi(hy_llm::UreqHttp, u16);
+
+impl hy_llm::Http for LocalAi {
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Box<dyn io::Read + Send>), hy_llm::Failure> {
+        let path = url.rsplit('/').next().unwrap_or_default();
+        self.0.send(method, &format!("http://127.0.0.1:{}/{path}", self.1), headers, body)
+    }
+}
+
+pub fn ai_http() -> Arc<dyn hy_llm::Http> {
+    match std::env::var("HONGYAN_DEMO_AI").ok().and_then(|p| p.parse().ok()) {
+        Some(port) => Arc::new(LocalAi(hy_llm::UreqHttp::local(std::time::Duration::from_secs(30)), port)),
+        None => Arc::new(NoNetwork),
+    }
+}
+
 impl Probe for NoNetwork {
     fn local_address(&self) -> io::Result<()> {
         Err(io::ErrorKind::NotConnected.into())

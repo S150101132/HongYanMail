@@ -63,8 +63,7 @@ function dropRemoteImages() {
 }
 function signatureHtml() {
   dropRemoteImages();
-  hideImageTools();
-  return $('#pref-signature').innerHTML.replace(/^(<br>)+$/, '');
+  return cleanPicked($('#pref-signature').innerHTML).replace(/^(<br>)+$/, '');
 }
 
 // ---------------------------------------------------------------- picture size
@@ -110,14 +109,22 @@ $('#img-tools').onmousedown = (e) => { if (e.target.tagName !== 'INPUT') e.preve
 $('#img-tools').onclick = (e) => {
   const b = e.target.closest('button'); if (!b || !IT.img) return;
   const img = IT.img;
-  if (b.dataset.w === 'del') { hideImageTools(); img.remove(); imageEdited(); return; }
+  if (b.dataset.w === 'del') {
+    const ed = IT.editor;
+    hideImageTools();
+    const before = ed ? ed.innerHTML : null;
+    img.remove();
+    if (ed && ed.id === 'cmp-editor') C.dirty = true;
+    if (ed && before !== null) undoHtml(ed, before, T('已删除图片'));
+    return;
+  }
   const width = b.dataset.w === 'orig' ? img.naturalWidth : +b.dataset.w;
   if (width) { setImageWidth(img, Math.min(width, 1200)); $('#img-tools input').value = width; $('#img-tools .w').textContent = width + ' px'; imageEdited(); placeImageTools(); }
 };
 for (const id of ['pref-signature', 'cmp-editor']) {
   const editor = $('#' + id);
   editor.addEventListener('click', (e) => { if (e.target.tagName === 'IMG') showImageTools(e.target, editor); else hideImageTools(); });
-  editor.addEventListener('keydown', () => hideImageTools());
+  editor.addEventListener('keydown', (e) => { if (e.key !== 'Escape') hideImageTools(); });
 }
 document.addEventListener('scroll', () => IT.img && placeImageTools(), true);
 document.addEventListener('mousedown', (e) => {
@@ -125,4 +132,7 @@ document.addEventListener('mousedown', (e) => {
 }, true);
 addEventListener('resize', () => IT.img && placeImageTools());
 // The highlight of the picked picture never goes into a draft or a message.
-const cleanPicked = (html) => html.replace(/\sclass="hy-picked"/g, '').replace(/(class="[^"]*?)\s*hy-picked/g, '$1');
+const cleanPicked = (html) => html.replace(/\sclass="([^"]*)"/g, (_, cls) => {
+  const rest = cls.split(/\s+/).filter((c) => c && c !== 'hy-picked').join(' ');
+  return rest ? ` class="${rest}"` : '';
+});

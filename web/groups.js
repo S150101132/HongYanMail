@@ -18,6 +18,8 @@ async function applyGroup(g) {
   } catch (err) { fail(err); }
 }
 async function groupMenu(anchor) {
+  const m = $('#menu');
+  if (!m.classList.contains('hidden') && m._anchor === anchor) { hideMenu(); return; }
   await loadGroups();
   const r = anchor.getBoundingClientRect();
   const used = S.groups.slice(0, 15).map((g) => ({ label: T`${g.name}（${g.members.length}）`, icon: 'contacts', run: () => applyGroup(g) }));
@@ -25,7 +27,7 @@ async function groupMenu(anchor) {
   const current = [...chipsValue('to').map((a) => [a, 'to']), ...chipsValue('cc').map((a) => [a, 'cc'])];
   showMenu(r.left, r.bottom + 4, [...used, ...(used.length ? ['-'] : []),
     ...(current.length ? [{ label: T('将当前收件人存为组…'), icon: 'draft', run: () => editGroup(null, current.map(([a, field]) => ({ ...(parseAddressList(a)[0] || { email: a }), field }))) }] : []),
-    { label: T('新建收件人组…'), icon: 'contacts', run: () => editGroup(null) }]);  // Edit and delete live in 通讯录 › 收件人组.
+    { label: T('新建收件人组…'), icon: 'contacts', run: () => editGroup(null) }], anchor);  // Edit and delete live in 通讯录 › 收件人组.
 }
 $('#cmp-groups').onclick = (e) => groupMenu(e.currentTarget);
 // More groups than the menu shows: type part of a name (or a member) and pick one.
@@ -81,13 +83,19 @@ function groupDialog(group, state, submit) {
       const draw = () => drawGroupMembers(state);
       $('#grp-name', d).oninput = (e) => { state.name = e.target.value; };
       const add = (p) => {
-        if (!p || !EMAIL_RE.test(p.email)) { toast(T`邮箱地址无效：${(p && p.email) || ''}`, { error: true }); return; }
+        if (!p || !EMAIL_RE.test(p.email)) {
+          showFormError(d, $('#prompt-error'), T`邮箱地址无效：${(p && p.email) || ''}`, input);
+          return false;
+        }
+        clearFormError(d, $('#prompt-error'));
         const same = state.members.find((m) => m.email.toLowerCase() === p.email.toLowerCase());
         if (same) toast(T`${same.name || same.email} 已在组里`);
         else state.members.push({ name: p.name || '', email: p.email, field: $('#grp-field', d).value });
-        input.value = ''; draw(); input.focus();
+        draw();
         const list = $('#grp-members', d); list.scrollTop = list.scrollHeight;
+        return true;
       };
+      const pickOne = (p) => { if (add(p)) { input.value = ''; input.focus(); } };
       let timer = null, token = 0;
       input.addEventListener('input', () => {
         clearTimeout(timer);
@@ -96,7 +104,7 @@ function groupDialog(group, state, submit) {
         timer = setTimeout(async () => {
           const mine = ++token;
           const items = await api('suggest', { query: q }).catch(() => []);
-          if (mine === token && input.value.trim() === q) showSuggest(null, input, items, { pick: add });
+          if (mine === token && input.value.trim() === q) showSuggest(null, input, items, { pick: pickOne });
         }, 160);
       });
       input.addEventListener('keydown', (e) => {
@@ -107,8 +115,15 @@ function groupDialog(group, state, submit) {
         if (e.key === 'Enter' || (e.key === 'Tab' && open)) {
           e.stopPropagation();  // Enter here adds a member; it does not save the dialog.
           if (open && sug.items.length) { e.preventDefault(); pickSuggest(sug.index); return; }
-          if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); hideSuggest(); for (const p of parseAddressList(input.value)) add(p); }
-          else if (e.key === 'Enter') e.preventDefault();
+          if (e.key === 'Enter' && input.value.trim()) {
+            e.preventDefault(); hideSuggest();
+            const bad = [];
+            for (const p of parseAddressList(input.value)) if (!add(p)) bad.push(p.email);
+            if (bad.length) {
+              input.value = bad.join(', ');
+              showFormError(d, $('#prompt-error'), T`邮箱地址无效：${bad[0]}`, input);
+            } else { input.value = ''; input.focus(); }
+          } else if (e.key === 'Enter') e.preventDefault();
         }
         if (e.key === 'Escape' && open) { e.stopPropagation(); hideSuggest(); }
       });
@@ -148,6 +163,7 @@ function renderGroups() {
 }
 function showGroups() {
   CT.token++; CT.mode = 'groups'; CT.dn = null; CT.person = null; CT.group = null;
+  if (typeof updateContactsSearch === 'function') updateContactsSearch();
   renderTree(); $('#ct-title').textContent = T('收件人组'); drawGroups(); renderCard(null);
 }
 function drawGroups() {
@@ -183,8 +199,19 @@ function showGroup(id) {
   $('#grp-write').onclick = () => writeToGroup(g);
   $('#grp-edit').onclick = () => editGroup(g);
   $('#grp-delete').onclick = async () => {
-    if (!(await confirmDialog(T('删除收件人组'), T`确定删除收件人组「${g.name}」吗？已写好的邮件不受影响。`, T('删除'), true))) return;
-    try { S.groups = await api('deleteRecipientGroup', { group_id: g.id }); CT.group = null; renderGroups(); renderCard(null); } catch (err) { fail(err); }
+    const snap = { name: g.name, members: g.members.map((m) => ({ ...m })) };
+    try {
+      S.groups = await api('deleteRecipientGroup', { group_id: g.id });
+      CT.group = null; renderGroups(); renderCard(null);
+      toast(T`已删除收件人组「${snap.name}」`, { action: { label: T('撤销'), run: async () => {
+        try {
+          const back = await api('saveRecipientGroup', { value: { id: null, name: snap.name, members: snap.members } });
+          await loadGroups(); renderGroups();
+          if (S.local === 'contacts' && CT.mode === 'groups' && back && back.id) showGroup(back.id);
+          toast(T('已撤销'));
+        } catch (err) { fail(err); }
+      } } });
+    } catch (err) { fail(err); }
   };
 }
 function writeToGroup(g) {

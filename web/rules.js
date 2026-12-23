@@ -118,30 +118,31 @@ const RL = {
   async load() {
     const pane = $('#st-rules');
     pane.innerHTML = `<p class="muted">${T('正在读取服务器上的收信规则…')}</p>`;
-    try { this.rules = (await api('rules')).rules; this.loaded = true; this.render(); } catch (err) { pane.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+    try { this.rules = (await api('rules')).rules; this.loaded = true; this.render(); } catch (err) { loadFailed(pane, err.message, () => this.load()); }
   },
   render() {
     const pane = $('#st-rules');
+    const canMove = this.rules.length >= 2;
     pane.innerHTML = `<div class="st-intro"><p class="muted small">${T('新邮件到达时，服务器按从上到下的顺序执行这些规则（与网页版共用）。也可以在邮件的「⋯」菜单里「用这封邮件创建规则」。')}</p>
       <button class="btn primary" id="rl-new"><i data-icon="rule"></i>${T('新建规则')}</button></div>
       <div class="rl-list">${this.rules.length ? this.rules.map((r, i) => `<div class="rl-item${r.enabled ? '' : ' off'}" data-id="${esc(r.id)}">
         <label class="switch" title="${r.enabled ? T('已启用，点击停用') : T('已停用，点击启用')}"><input type="checkbox" data-on ${r.enabled ? 'checked' : ''}><span></span></label>
         <div class="rl-main"><div class="rl-name">${esc(r.name)}${r.editable ? '' : `<span class="iv-badge" title="${T('含鸿雁暂不支持的条件或动作，只能在网页版修改')}">${T('网页版规则')}</span>`}${r.stop ? `<span class="iv-badge">${T('执行后停止')}</span>` : ''}</div>
           <div class="rl-sum muted small">${r.match === 'any' ? T('满足任一：') : ''}${this.sentence(r)}</div></div>
-        <button class="icon-btn" data-run ${this.applicable(r) ? '' : 'disabled'} title="${this.applicable(r) ? T('对收件箱已有邮件执行') : T('只有移动、标为已读、星标的规则可以对已有邮件执行')}"><i data-icon="play"></i></button>
-        <button class="icon-btn" data-up ${i ? '' : 'disabled'} title="${T('上移')}"><i data-icon="up"></i></button>
-        <button class="icon-btn" data-down ${i < this.rules.length - 1 ? '' : 'disabled'} title="${T('下移')}"><i data-icon="down"></i></button>
-        <button class="icon-btn" data-edit ${r.editable ? '' : 'disabled'} title="${r.editable ? T('编辑') : T('请在网页版中编辑')}"><i data-icon="pen"></i></button>
+        ${this.applicable(r) ? `<button class="icon-btn" data-run title="${T('对收件箱已有邮件执行')}"><i data-icon="play"></i></button>` : ''}
+        ${canMove ? `<button class="icon-btn" data-up ${i ? '' : 'disabled'} title="${T('上移')}"><i data-icon="up"></i></button>
+        <button class="icon-btn" data-down ${i < this.rules.length - 1 ? '' : 'disabled'} title="${T('下移')}"><i data-icon="down"></i></button>` : ''}
+        ${r.editable ? `<button class="icon-btn" data-edit title="${T('编辑')}"><i data-icon="pen"></i></button>` : ''}
         <button class="icon-btn" data-del title="${T('删除')}"><i data-icon="trash"></i></button></div>`).join('') : `<p class="muted">${T('还没有收信规则。')}</p>`}</div>`;
     renderIcons(pane);
     $('#rl-new').onclick = () => this.edit(null);
     $$('.rl-item', pane).forEach((el) => {
       const rule = this.rules.find((r) => String(r.id) === el.dataset.id), id = rule.id;
       $('[data-on]', el).onchange = (e) => this.run('setRuleEnabled', { rule_id: id, enabled: e.target.checked }, e.target.checked ? T('规则已启用') : T('规则已停用'));
-      $('[data-run]', el).onclick = () => this.offerApply(rule, true);
-      $('[data-up]', el).onclick = () => this.run('moveRule', { rule_id: id, step: -1 }, T('已调整顺序'));
-      $('[data-down]', el).onclick = () => this.run('moveRule', { rule_id: id, step: 1 }, T('已调整顺序'));
-      $('[data-edit]', el).onclick = () => this.edit(rule);
+      const runBtn = $('[data-run]', el); if (runBtn) runBtn.onclick = () => this.offerApply(rule, true);
+      const upBtn = $('[data-up]', el); if (upBtn) upBtn.onclick = () => this.run('moveRule', { rule_id: id, step: -1 }, T('已调整顺序'));
+      const downBtn = $('[data-down]', el); if (downBtn) downBtn.onclick = () => this.run('moveRule', { rule_id: id, step: 1 }, T('已调整顺序'));
+      const editBtn = $('[data-edit]', el); if (editBtn) editBtn.onclick = () => this.edit(rule);
       $('[data-del]', el).onclick = async () => {
         if (await confirmDialog(T('删除收信规则'), T`删除规则「${rule.name}」后，服务器不再对新邮件执行它。已经处理过的邮件不受影响。`, T('删除'), true)) this.run('deleteRule', { rule_id: id }, T('规则已删除'));
       };
@@ -402,7 +403,21 @@ const AR = {
   async load() {
     const pane = $('#st-autoreply');
     pane.innerHTML = `<p class="muted">${T('正在读取自动回复设置…')}</p>`;
-    try { this.data = await api('autoReply'); this.render(); } catch (err) { pane.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
+    try { this.data = await api('autoReply'); this.render(); } catch (err) { loadFailed(pane, err.message, () => this.load()); }
+  },
+  isDirty() {
+    const form = $('#st-autoreply .ar-form');
+    if (!this.data || !form) return false;
+    const d = this.data;
+    return $('#ar-on', form).checked !== !!d.enabled
+      || $('#ar-start', form).value !== this.local(d.start)
+      || $('#ar-end', form).value !== this.local(d.end)
+      || $('#ar-internal', form).checked !== !!d.internalOnly
+      || $('#ar-text', form).value.trim() !== String(d.text || '').trim();
+  },
+  async saveIfDirty() {
+    if (!this.isDirty()) return true;
+    return this.save({ onInvalid: () => RL.show('autoreply', true) });
   },
   render() {
     const d = this.data;
@@ -437,21 +452,33 @@ const AR = {
     };
     $('#ar-save').onclick = () => this.save();
   },
-  async save() {
+  async save(opts = {}) {
     const form = $('.ar-form'), errEl = $('#ar-error');
     clearFormError(form, errEl);
+    const bad = (msg, field) => { if (opts.onInvalid) opts.onInvalid(); showFormError(form, errEl, msg, field); return false; };
     const rawStart = $('#ar-start').value, rawEnd = $('#ar-end').value;
     const v = { enabled: $('#ar-on').checked, start: this.server(rawStart), end: this.server(rawEnd),
       internalOnly: $('#ar-internal').checked, text: $('#ar-text').value.trim(), welcomeTip: !!this.data.welcomeTip };
-    if (v.enabled && !rawStart) { showFormError(form, errEl, T('开启自动回复时请填写开始时间（必填）。'), '#ar-start'); return; }
-    if (v.enabled && !v.text) { showFormError(form, errEl, T('开启自动回复时请填写自动回复内容（必填）。'), '#ar-text'); return; }
-    if (rawStart && rawEnd && rawEnd < rawStart) { showFormError(form, errEl, T('结束时间不能早于开始时间。'), '#ar-end'); return; }
-    if (v.enabled && rawEnd && rawEnd < localInput(new Date())) { showFormError(form, errEl, T('结束时间已经过去，请调整时间后再开启自动回复。'), '#ar-end'); return; }
-    const who = v.internalOnly ? T('本单位的同事') : T('所有发信人（包括外部联系人）');
-    const text = v.enabled ? T`保存后，${v.start ? v.start.slice(0, 16) : T('现在')} 起${v.end ? T`到 ${v.end.slice(0, 16)}` : T('（没有结束时间，需手动关闭）')}，${who}给你发信时会收到这段自动回复。`
-      : T('保存后，自动回复保持关闭，任何人都不会收到自动回复。');
-    if (!(await confirmDialog(T('保存休假自动回复'), text, T('保存')))) return;
-    try { this.data = await api('setAutoReply', { values: v }); this.render(); toast(v.enabled ? T('自动回复已开启') : T('自动回复设置已保存')); } catch (err) { showFormError(form, errEl, (err && err.message) || T('保存失败，请稍后重试。')); }
+    if (v.enabled && !rawStart) return bad(T('开启自动回复时请填写开始时间（必填）。'), '#ar-start');
+    if (v.enabled && !v.text) return bad(T('开启自动回复时请填写自动回复内容（必填）。'), '#ar-text');
+    if (rawStart && rawEnd && rawEnd < rawStart) return bad(T('结束时间不能早于开始时间。'), '#ar-end');
+    if (v.enabled && rawEnd && rawEnd < localInput(new Date())) return bad(T('结束时间已经过去，请调整时间后再开启自动回复。'), '#ar-end');
+    if (v.enabled) {
+      if (opts.onInvalid) opts.onInvalid();
+      const who = v.internalOnly ? T('本单位的同事') : T('所有发信人（包括外部联系人）');
+      const text = T`保存后，${v.start ? v.start.slice(0, 16) : T('现在')} 起${v.end ? T`到 ${v.end.slice(0, 16)}` : T('（没有结束时间，需手动关闭）')}，${who}给你发信时会收到这段自动回复。`;
+      if (!(await confirmDialog(T('保存休假自动回复'), text, T('保存')))) return false;
+    }
+    try {
+      this.data = await api('setAutoReply', { values: v }); this.render();
+      toast(v.enabled ? T('自动回复已开启') : T('自动回复设置已保存'));
+      return true;
+    } catch (err) {
+      if (opts.onInvalid) opts.onInvalid();
+      showFormError(form, errEl, (err && err.message) || T('保存失败，请稍后重试。'));
+      if (err && err.code === 'AUTOREPLY_UNCONFIRMED') { fail(err); this.load(); }
+      return false;
+    }
   },
 };
 
@@ -469,13 +496,13 @@ function addSettingsPage(name, label, icon) {
 (function settingsTabs() {
   addSettingsPage('rules', T('收信规则'), 'route');
   addSettingsPage('autoreply', T('休假自动回复'), 'clock');
-  const show = (name) => {
+  const show = (name, keep) => {
     if (!$(`#st-nav [data-tab="${name}"]`)) name = 'general';
     $$('#st-nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('#settings [data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== name));
     $('#st-main').scrollTop = 0;
-    if (name === 'rules') TG.load().then(() => RL.load());
-    if (name === 'autoreply') AR.load();
+    if (!keep && name === 'rules') TG.load().then(() => RL.load());
+    if (!keep && name === 'autoreply') AR.load();
   };
   $('#st-nav').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) RL.show(b.dataset.tab); });
   RL.show = show;

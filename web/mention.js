@@ -69,6 +69,7 @@ editorEl.addEventListener('input', () => {
 });
 // Arrow keys / Enter / Tab / Esc steer the list while it is open over the text.
 editorEl.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
   if (sug.input !== editorEl || $('#suggest').classList.contains('hidden')) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault(); sug.index = (sug.index + (e.key === 'ArrowDown' ? 1 : -1) + sug.items.length) % sug.items.length; drawSuggest();
@@ -112,13 +113,36 @@ async function checkRemovedMentions() {
   const gone = [...MN.seen.entries()].filter(([key]) => !now.has(key)).map(([, v]) => v);
   MN.seen = now;
   const chipsOf = (email) => ['to', 'cc'].flatMap((f) => $$(`.chips[data-field="${f}"] .chip`)).filter((c) => c.dataset.email.toLowerCase() === email.toLowerCase());
-  for (const person of gone) {
-    if (!chipsOf(person.email).length) continue;
-    toast(T`正文中已没有 @${person.name}，要同时移出收件人吗？`, { action: { label: T('移出'), run: () => {
-      if ([...mentionsIn().values()].some((v) => v.email === person.email)) return;
-      chipsOf(person.email).forEach((c) => c.remove()); C.dirty = true; renderEncrypt(); toast(T`已从收件人中移除 ${person.name}`);
+  const targets = gone.filter((p) => chipsOf(p.email).length);
+  if (!targets.length) return;
+  const msg = targets.length === 1
+    ? T`正文中已没有 @${targets[0].name}，要同时移出收件人吗？`
+    : T`正文中已没有 ${targets.map((p) => '@' + p.name).join(T('、'))}，要同时移出收件人吗？`;
+  toast(msg, { action: { label: T('移出'), run: () => {
+    const still = mentionsIn(), removed = [];
+    for (const person of targets) {
+      if (still.has(person.email.toLowerCase())) continue;
+      for (const f of ['to', 'cc']) {
+        for (const c of $$(`.chips[data-field="${f}"] .chip`).filter((x) => x.dataset.email.toLowerCase() === person.email.toLowerCase())) {
+          removed.push({ field: f, name: c.dataset.name || '', email: c.dataset.email });
+          c.remove();
+        }
+      }
+    }
+    if (!removed.length) return;
+    C.dirty = true; renderEncrypt();
+    const who = targets.filter((p) => !still.has(p.email.toLowerCase())).map((p) => p.name).join(T('、'));
+    toast(T`已从收件人中移除 ${who}`, { action: { label: T('撤销'), run: () => {
+      for (const r of removed) {
+        const box = $(`.chips[data-field="${r.field}"]`); if (!box) continue;
+        if (r.field === 'cc') $('#row-cc').classList.remove('hidden');
+        if (!$$('.chip', box).some((c) => c.dataset.email.toLowerCase() === r.email.toLowerCase())) {
+          addChip(box, $('input', box), { name: r.name, email: r.email });
+        }
+      }
+      C.dirty = true; renderEncrypt();
     } } });
-  }
+  } } });
 }
 
 // What leaves the composer: the mention stays highlighted text; the editing-only

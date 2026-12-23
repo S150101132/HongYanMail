@@ -23,7 +23,7 @@ pub fn defaults() -> Map<String, Value> {
         "readingPane": "right", "threads": false, "autostart": false, "precheck": true, "sidebarWidth": 232, "listWidth": 400, "undoSeconds": 10, "bodyZoom": 100,
         "ctTreeWidth": 250, "ctListWidth": 340, "tkListWidth": 460, "tagsOpen": false, "sidebarHidden": false, "closeAction": "", "understand": "",
         "listGist": true, "colorAccent": "", "toolbar": "lean", "surface": "glass", "memoryFacts": false, "notesFromMail": true,
-        "hiddenFolders": [], "autoSave": {}, "tables": {}});
+        "hiddenFolders": [], "autoSave": {}, "tables": {}, "toldTray": false});
     value.as_object().cloned().unwrap_or_default()
 }
 

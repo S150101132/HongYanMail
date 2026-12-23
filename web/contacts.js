@@ -20,12 +20,15 @@ const SF = {
     $('#sp-folder').innerHTML = `<option value="">${T('所有文件夹')}</option>` + S.folders.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
     $('#sp-folder').value = f.folder || '';
     for (const k of ['attachment', 'unread', 'flagged']) $('#sp-' + k).checked = !!f[k];
-    const unsupported = Object.keys(SF_LABELS).filter((k) => this.server && !this.server.includes(k));
-    $('#sp-note').textContent = this.server == null ? '' : unsupported.length
-      ? T`带 * 的条件服务器不支持，只筛选已取回的邮件：${unsupported.map((k) => SF_LABELS[k]).join(T('、'))}` : T('所有条件都由服务器筛选，结果覆盖整个邮箱。');
+    this.renderNote();
     p.classList.remove('hidden');
     $('#btn-search-filters').classList.add('on');
     setTimeout(() => $('#sp-from').focus(), 30);
+  },
+  renderNote() {
+    const unsupported = Object.keys(SF_LABELS).filter((k) => this.server && !this.server.includes(k));
+    $('#sp-note').textContent = this.server == null ? '' : unsupported.length
+      ? T`带 * 的条件服务器不支持，只筛选已取回的邮件：${unsupported.map((k) => SF_LABELS[k]).join(T('、'))}` : T('所有条件都由服务器筛选，结果覆盖整个邮箱。');
   },
   close() { $('#search-panel').classList.add('hidden'); $('#btn-search-filters').classList.toggle('on', Object.keys(this.f).length > 0); },
   collect() {
@@ -59,7 +62,7 @@ function isoDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padSt
 $('#btn-search-filters').onclick = (e) => {
   e.stopPropagation();
   if ($('#search-panel').classList.contains('hidden')) {
-    if (SF.server == null) api('searchCapabilities').then((c) => { SF.server = c.server; if (!$('#search-panel').classList.contains('hidden')) SF.open(); }).catch(() => {});
+    if (SF.server == null) api('searchCapabilities').then((c) => { SF.server = c.server; if (!$('#search-panel').classList.contains('hidden')) SF.renderNote(); }).catch(() => {});
     SF.open();
   } else SF.close();
 };
@@ -94,7 +97,12 @@ $('#search-chips').addEventListener('click', (e) => {
 });
 
 // ---------------------------------------------------------------- contacts (通讯录, read-only)
-const CT = { tree: [], open: new Set(), companies: new Set(), dn: null, rows: [], total: 0, title: '', mode: 'dept', person: null, token: 0, personal: [], loaded: false };
+const CT = { tree: [], open: new Set(), companies: new Set(), dn: null, rows: [], total: 0, title: '', mode: 'dept', prevMode: 'dept', person: null, token: 0, personal: [], loaded: false };
+function updateContactsSearch() {
+  $('#ct-search').placeholder = CT.mode === 'groups' ? T('筛选收件人组（组名或成员）')
+    : CT.mode === 'personal' ? T('搜索姓名或邮箱')
+    : T('搜索姓名或邮箱');
+}
 
 async function openContacts() {
   S.local = 'contacts'; S.search = null; S.listToken++; S.multi.clear(); renderSelection();
@@ -120,13 +128,12 @@ async function loadDirectory(refresh) {
     $('#ct-tree-note').textContent = dir.at ? `${dir.cached ? T('本机缓存') : T('已更新')} · ${new Date(dir.at * 1000).toLocaleString('zh-CN', { hour12: false })}` : '';
     if (!CT.dn && CT.mode === 'dept' && !CT.rows.length) showContactsHint();
   } catch (err) {
-    if (!CT.tree.length) $('#ct-tree').innerHTML = `<div class="list-foot">${esc(err.message)}<br><br><button class="btn ghost" id="ct-retry">${T('重试')}</button></div>`;
+    if (!CT.tree.length) loadFailed($('#ct-tree'), err.message, () => { CT.loaded = false; openContacts(); });
     else if (refresh) $('#ct-tree-note').textContent = T('无法连接服务器，正在显示本机缓存');
     CT.loaded = CT.tree.length > 0;
   }
 }
 $('#ct-tree').addEventListener('click', (e) => {
-  if (e.target.closest('#ct-retry')) { CT.loaded = false; openContacts(); return; }
   const node = e.target.closest('.ct-node'); if (!node) return;
   const id = node.dataset.id;
   if (e.target.closest('.ct-twist')) { CT.open.has(id) ? CT.open.delete(id) : CT.open.add(id); renderTree(); return; }
@@ -138,6 +145,7 @@ $('#ct-tree').addEventListener('click', (e) => {
 $('#ct-refresh').onclick = () => { loadDirectory(true); if (CT.dn) openDepartment(CT.dn, CT.title, true); };
 
 function renderTree() {
+  const treeEl = $('#ct-tree'), top = treeEl.scrollTop;
   const draw = (nodes, depth) => nodes.map((n) => {
     const kids = n.children && n.children.length;
     const open = CT.open.has(n.id);
@@ -148,19 +156,22 @@ function renderTree() {
   const mine = (id, mode, icon, name, n) => `<div class="ct-node${CT.mode === mode ? ' on' : ''}" data-id="${id}" style="padding-left:8px"><span class="ct-twist none"></span><i data-icon="${icon}"></i><span class="ct-name">${name}</span><span class="count">${n}</span></div>`;
   const personal = (CT.personal.length ? mine('@personal', 'personal', 'user', T('个人通讯录'), CT.personal.length) : '')
     + mine('@groups', 'groups', 'contacts', T('收件人组'), S.groups.length) + '<div class="ct-sep"></div>';
-  $('#ct-tree').innerHTML = personal + (CT.tree.length ? draw(CT.tree, 0) : `<div class="list-foot">${T('服务器没有返回组织架构')}</div>`);
-  renderIcons($('#ct-tree'));
+  treeEl.innerHTML = personal + (CT.tree.length ? draw(CT.tree, 0) : `<div class="list-foot">${T('服务器没有返回组织架构')}</div>`);
+  treeEl.scrollTop = top;
+  renderIcons(treeEl);
 }
 
 function showContactsHint() {
+  updateContactsSearch();
   $('#ct-title').textContent = T('通讯录'); $('#ct-sub').textContent = '';
-  $('#ct-list').innerHTML = `<div class="list-foot">${T('选择左侧部门查看成员，或在上方输入姓名、邮箱后回车搜索全公司。')}</div>`;
+  $('#ct-list').innerHTML = `<div class="list-foot">${T('选择左侧部门查看成员，或在上方输入姓名或邮箱搜索全公司。')}</div>`;
   renderCard(null);
 }
 
 async function openDepartment(dn, name, refresh = false) {
   const token = ++CT.token;
   CT.mode = 'dept'; CT.dn = dn; CT.title = name; CT.person = null; CT.page = null;
+  updateContactsSearch();
   renderTree();
   $('#ct-title').textContent = name || T('部门'); $('#ct-sub').textContent = T('正在读取…');
   if (!refresh) $('#ct-list').innerHTML = '<div class="skeleton"></div>'.repeat(5);
@@ -174,7 +185,7 @@ async function openDepartment(dn, name, refresh = false) {
     }
   } catch (err) {
     if (token !== CT.token) return;
-    if (!CT.rows.length || refresh) $('#ct-list').innerHTML = `<div class="list-foot">${esc(err.message)}</div>`;
+    if (!CT.rows.length || refresh) loadFailed($('#ct-list'), err.message, () => openDepartment(dn, name, true));
     $('#ct-sub').textContent = '';
   }
 }
@@ -184,7 +195,7 @@ function showMembers(page) {
 }
 function showPersonal() {
   CT.token++; CT.mode = 'personal'; CT.dn = null; CT.title = T('个人通讯录'); CT.rows = CT.personal; CT.total = CT.personal.length; CT.person = null;
-  renderTree(); $('#ct-title').textContent = T('个人通讯录'); drawMembers();
+  updateContactsSearch(); renderTree(); $('#ct-title').textContent = T('个人通讯录'); drawMembers();
 }
 function showPersonalRows(pab) {
   CT.personal = pab.rows || [];
@@ -246,10 +257,10 @@ function drawMembers() {
   const scope = page.departments ? T` · 含 ${page.departments} 个子部门${page.direct ? T`，直属 ${page.direct} 人` : ''}` : '';
   $('#ct-sub').textContent = CT.mode === 'search' ? T`${rows.length} 人` : q ? T`${rows.length} / ${CT.rows.length} 人`
     : T`${CT.total} 人${scope}` + (more ? T` · 显示前 ${CT.rows.length} 人` : '') + (CT.mode === 'personal' && CT.collecting ? ` · ${CT.collecting}` : '');
-  const empty = q ? (CT.mode === 'search' ? T('全公司没有找到匹配的人') : T('本部门没有匹配的人 · 回车搜索全公司'))
-    : page.departments ? `${T('这个部门及其子部门在组织通讯录中都没有登记成员。')}<br>${T('可在上方输入姓名，回车搜索全公司。')}`
-    : CT.mode === 'dept' && CT.tree.some((n) => n.id === CT.dn) ? T('请选择下级部门查看成员，或在上方输入姓名，回车搜索全公司。')
-    : CT.mode === 'dept' ? `${T('组织通讯录中这个部门没有登记成员。')}<br>${T('同事可能登记在上级部门或其他部门，可在上方输入姓名，回车搜索全公司。')}` : T('没有联系人');
+  const empty = q ? (CT.mode === 'search' ? T('全公司没有找到匹配的人') : CT.mode === 'personal' ? T('个人通讯录没有匹配的人') : T('本部门没有匹配的人'))
+    : page.departments ? `${T('这个部门及其子部门在组织通讯录中都没有登记成员。')}<br>${T('可在上方输入姓名搜索全公司。')}`
+    : CT.mode === 'dept' && CT.tree.some((n) => n.id === CT.dn) ? T('请选择下级部门查看成员，或在上方输入姓名搜索全公司。')
+    : CT.mode === 'dept' ? `${T('组织通讯录中这个部门没有登记成员。')}<br>${T('同事可能登记在上级部门或其他部门，可在上方输入姓名搜索全公司。')}` : T('没有联系人');
   const list = $('#ct-list');
   const sizes = {};
   if (CT.mode === 'personal') rows.forEach((p) => { sizes[p.company] = (sizes[p.company] || 0) + 1; });
@@ -263,12 +274,13 @@ function drawMembers() {
       <div class="main"><div class="line1"><span class="who">${esc(p.name || p.email)}</span>${p.title ? `<span class="tag">${esc(p.title)}</span>` : ''}</div>
       <div class="prev">${esc(p.email)}${p.unit ? `<span class="ct-unit"> · ${esc(p.unit)}</span>` : ''}</div></div></div>`}`).join('')
     + (more && !q ? `<div class="list-foot">${T('人数较多，只显示一部分。请在上方输入姓名搜索。')}</div>` : '')
-    + (page.partial && !more && !q ? `<div class="list-foot">${T('部分子部门没能读取，名单可能不完整。点击刷新重试。')}</div>` : '')
+    + (page.partial && !more && !q ? `<div class="list-foot">${T('部分子部门没能读取，名单可能不完整。')} <button class="btn ghost sm" id="ct-partial-retry">${T('重试')}</button></div>` : '')
     : `<div class="list-foot">${empty}</div>`;
   renderIcons(list);
   if (!CT.person) renderCard(null);  // A new list starts without a selection.
 }
 $('#ct-list').addEventListener('click', (e) => {
+  if (e.target.closest('#ct-partial-retry')) { if (CT.dn) openDepartment(CT.dn, CT.title, true); return; }
   if (e.target.closest('#ct-grp-new')) { editGroup(null); return; }
   const edit = e.target.closest('.ct-company-edit'); if (edit) { renameCompany(edit.dataset.company); return; }
   const fold = e.target.closest('.ct-company-toggle');
@@ -284,15 +296,35 @@ $('#ct-list').addEventListener('dblclick', (e) => {
   const row = e.target.closest('.ct-row'); if (row) writeTo(CT.rows[+row.dataset.i]); });
 
 let ctTimer = null;
-$('#ct-search').addEventListener('input', () => {
+$('#ct-search').addEventListener('input', (e) => {
   clearTimeout(ctTimer);
-  if (CT.mode === 'search' && !$('#ct-search').value.trim()) { CT.mode = 'dept'; if (CT.dn) openDepartment(CT.dn, CT.title); else showContactsHint(); return; }
-  ctTimer = setTimeout(() => { if (CT.mode === 'groups') drawGroups(); else if (CT.mode !== 'search') drawMembers(); }, 120);
+  if (CT.mode === 'search' && !$('#ct-search').value.trim()) {
+    const back = CT.prevMode || 'dept';
+    if (back === 'personal') showPersonal();
+    else if (back === 'groups') showGroups();
+    else if (CT.dn) openDepartment(CT.dn, CT.title);
+    else { CT.mode = 'dept'; showContactsHint(); }
+    return;
+  }
+  if (e.isComposing) return;  // Half-typed pinyin is not a name yet; compositionend comes next.
+  // Nobody here by that name: the whole company is searched by itself.
+  ctTimer = setTimeout(() => {
+    if (CT.mode === 'groups') { drawGroups(); return; }
+    if (CT.mode !== 'search') { drawMembers(); if ($('#ct-list .ct-row')) return; }
+    const q = $('#ct-search').value.trim();
+    if (q.length > 1) ctTimer = setTimeout(() => searchCompany(q), 380);
+  }, 120);
 });
-$('#ct-search').addEventListener('keydown', async (e) => {
+$('#ct-search').addEventListener('compositionend', (e) => e.target.dispatchEvent(new Event('input')));
+$('#ct-search').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.target.value = ''; e.target.dispatchEvent(new Event('input')); return; }
   if (e.key !== 'Enter') return;
-  const q = e.target.value.trim(); if (!q) return;
+  if (CT.mode === 'groups') { e.preventDefault(); drawGroups(); return; }
+  clearTimeout(ctTimer);
+  const q = e.target.value.trim(); if (q) searchCompany(q);
+});
+async function searchCompany(q) {
+  if (CT.mode !== 'search') CT.prevMode = CT.mode;
   const token = ++CT.token;
   $('#ct-title').textContent = T('全公司搜索'); $('#ct-sub').textContent = T('正在搜索…');
   try {
@@ -302,7 +334,7 @@ $('#ct-search').addEventListener('keydown', async (e) => {
     drawMembers();  // Every server match is shown (the directory also matches pinyin).
     $('#ct-sub').textContent = T`${rows.length} 人` + (rows.length >= 20 ? T(' · 最多显示 20 人') : '');
   } catch (err) { if (token === CT.token) { $('#ct-sub').textContent = ''; fail(err); } }
-});
+}
 
 // A colleague's details come from the directory (backend.person: encrypted cache,
 // refreshed daily). Fields the directory leaves empty are not shown (this server
@@ -346,7 +378,13 @@ document.addEventListener('click', (e) => {
 
 function renderCard(p, details) {
   const card = $('#ct-card');
-  if (!p) { card.innerHTML = `<div class="empty"><div class="empty-art">${iconHtml('contacts')}</div><p>${T('选择一位同事查看详情')}</p><p class="muted small">${T('双击联系人直接写邮件')}</p></div>`; return; }
+  if (!p) {
+    const [main, sub] = CT.mode === 'groups' ? [T('选择一个收件人组查看成员'), T('双击收件人组直接写邮件')]
+      : CT.mode === 'personal' ? [T('选择一位联系人查看详情'), T('双击联系人直接写邮件')]
+      : [T('选择一位同事查看详情'), T('双击联系人直接写邮件')];
+    card.innerHTML = `<div class="empty"><div class="empty-art">${iconHtml('contacts')}</div><p>${main}</p><p class="muted small">${sub}</p></div>`;
+    return;
+  }
   const shown = mergePerson({ ...p, dept: p.dept || (CT.mode === 'dept' ? CT.title : '') }, details);
   card.innerHTML = `<div class="ct-card">
     ${personAvatar(shown, 'xl')}
@@ -373,9 +411,12 @@ function renderCard(p, details) {
 function closePersonPop() { const pop = $('#person-pop'); if (pop) pop.remove(); }
 // hover: the compose chips' card — no buttons (writing to them is already under way).
 function personPopover(anchor, person, hover = false) {
+  const cur = $('#person-pop');
+  if (!hover && cur && !cur.classList.contains('hover') && cur._anchor === anchor) { closePersonPop(); return; }
   closePersonPop();
   const pop = document.createElement('div');
   pop.id = 'person-pop'; pop.className = 'person-pop' + (hover ? ' hover' : ''); pop.setAttribute('role', 'dialog');
+  pop._anchor = anchor;
   document.body.appendChild(pop);
   const draw = (details) => {
     const p = mergePerson(person, details);
@@ -400,7 +441,11 @@ function personPopover(anchor, person, hover = false) {
   draw(undefined);
   personDetails(person.email).then((d) => { if (pop.isConnected) draw(d); });
 }
-document.addEventListener('mousedown', (e) => { if (!e.target.closest('#person-pop')) closePersonPop(); });
+document.addEventListener('mousedown', (e) => {
+  const pop = $('#person-pop');
+  if (!pop || e.target.closest('#person-pop') || (pop._anchor && pop._anchor.contains(e.target))) return;
+  closePersonPop();
+});
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#person-pop')) { e.stopPropagation(); closePersonPop(); } }, true);
 $('.reader-scroll').addEventListener('scroll', closePersonPop);
 $('#r-from-name').addEventListener('click', (e) => {

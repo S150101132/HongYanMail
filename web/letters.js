@@ -28,6 +28,7 @@ async function openLocalDraft(id) {
   try { if (!(await api('frontLetter', { id }))) await openLetter(await api('restoreDraft', { local_id: id })); } catch (err) { fail(err); }
 }
 async function editServerDraft(mid) {
+  PENDING_DELETE.delete(mid);  // Opened again during its undo window: it stays.
   try { if (!(await api('frontLetter', { id: mid }))) await openLetter(await api('editServerDraft', { mid })); } catch (err) { fail(err); }
 }
 async function deleteLocalDraft(id) {
@@ -35,7 +36,7 @@ async function deleteLocalDraft(id) {
   const row = $(`#mail-list .row[data-id="${CSS.escape(id)}"]`);
   if (row) MOTION.list($('#mail-list'), () => row.remove());
   const mine = pendingDelete(id);
-  afterUndo(T('已删除草稿'), () => {
+  afterUndo(T('已丢弃草稿'), () => {
     if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(fail);
   }, () => { PENDING_DELETE.delete(id); renderFolders(); if (inDraftsFolder()) renderList(); });
   renderFolders();
@@ -50,24 +51,40 @@ function closeLetters() {
   return new Promise((done) => { lettersSettled = done; api('closeLetters').catch(() => done(false)); });
 }
 on('lettersClosed', (ok) => { if (lettersSettled) lettersSettled(ok); lettersSettled = null; });
-on('letterSaved', ({ localId, server }) => {
-  PENDING_DELETE.delete(localId);  // Saved again: a deletion still waiting out its 撤销 must not take it.
+on('letterSaved', ({ localId, server, serverDraftId }) => {
+  PENDING_DELETE.delete(localId);  // Saved again: a deletion still waiting out its undo must not take it.
+  if (serverDraftId) PENDING_DELETE.delete(serverDraftId);
   if (server) serverDraftSaved();
   refreshDraftCount();
 });
-on('letterKept', ({ localId, server }) => toast(server ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'),
-  { action: server ? null : { label: T('继续写'), run: () => openLocalDraft(localId) } }));
+on('letterKept', ({ localId, server, serverDraftId }) => toast(server ? T('已保存到服务器草稿箱') : T('已保存到本机草稿'),
+  { action: { label: T('继续写'), run: () => (server && serverDraftId ? editServerDraft(serverDraftId) : openLocalDraft(localId)) } }));
 on('letterSent', ({ res, meta }) => {
   if (res.state === 'Held') { showHold(res, meta); return; }  // 撤销发送: the bar counts down and can bring it back.
   sendOutcome(res, meta); showAfter(res.after);
 });
-// 丢弃: gone at once, no question. 撤销 brings the letter back exactly as it was on screen; its local copy is
-// deleted only when the toast has gone, and not at all if it was opened again meanwhile.
+// Discard: gone at once, no question. Undo brings the letter back as it was; its local copy
+// (and server draft, moved to Deleted so it stays recoverable) is deleted only when the toast expires.
 on('letterDiscarded', (snap) => {
-  const id = snap.localId, mine = pendingDelete(id);
+  const id = snap.localId, serverId = snap.serverDraftId || '', mine = pendingDelete(id);
+  const mineServer = serverId ? pendingDelete(serverId) : null;
+  if (serverId) {
+    if (S.selected === serverId) removeRow(serverId);
+    else if (rowOf(serverId)) S.rows = S.rows.filter((r) => r.id !== serverId);
+  }
   renderFolders(); if (inDraftsFolder()) renderList();
-  afterUndo(T('已丢弃草稿'), () => { if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(() => {}); },
-    () => { PENDING_DELETE.delete(id); openLetter(snap, { dirty: true }).catch(fail); });
+  afterUndo(T('已丢弃草稿'), () => {
+    if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(() => {});
+    if (mineServer && mineServer()) api('delete', { mid: serverId }).then(() => {
+      api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
+      if (inDraftsFolder()) loadList(true);
+    }).catch(fail);
+  }, () => {
+    PENDING_DELETE.delete(id);
+    if (serverId) PENDING_DELETE.delete(serverId);
+    if (serverId && inDraftsFolder()) loadList(true);
+    openLetter(snap, { dirty: true }).catch(fail);
+  });
 });
 on('openSettings', (page) => openSettings(page));
 
@@ -101,7 +118,7 @@ async function lastSaved(draft) {
 async function writeInto({ method, params }) {
   try { await streamIntoComposer(method, params); } catch (err) {
     if (err.code === 'AI_ENCRYPTED_CONFIRM' && !params.allow_encrypted) {
-      if (await confirmDialog(T('把加密邮件发送给 AI 服务？'), T('要回复的邮件是加密的。起草需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封。'), T('发送并起草'))) {
+      if (await confirmEncryptedAi(T('要回复的邮件是加密的。起草需要把解密后的正文发送到外部 AI 服务，邮件将不再只在你和收件人之间保密。仅这一次、仅这一封。'))) {
         await writeInto({ method, params: { ...params, allow_encrypted: true } });
       }
     } else if (err.code !== 'AI_CANCELLED') fail(err);
@@ -126,7 +143,7 @@ async function closeLetter(all) {
     res = await saveDraft(true) || (C.draft.serverDraftId ? await saveDraft(true, false) : null);  // The server cannot take it now: this computer keeps it.
     if (!res) { C.closing = false; startAutosave(); unsavedLetter(); return; }
   }
-  if (res && !all) await tellMain('letterKept', { localId: C.draft.localId, server: !!res.serverDraftId && !res.serverError });
+  if (res && !all) await tellMain('letterKept', { localId: C.draft.localId, server: !!res.serverDraftId && !res.serverError, serverDraftId: res.serverDraftId || '' });
   api('closeWindow');
 }
 async function unsavedLetter() {  // Quitting stops here too: the window stays until the user decides.

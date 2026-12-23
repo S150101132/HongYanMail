@@ -143,9 +143,6 @@ impl App {
     fn understand_pending(&self) -> AppResult<Value> {
         let empty = json!({"ids": [], "missing": [], "left": 0});
         let Some(memory) = self.understand_on() else { return Ok(empty) };
-        if self.usage.is_hidden("ai.understand") {
-            return Ok(empty);
-        }
         let account = self.account()?;
         if !self.session(|s| std::mem::replace(&mut s.tidied, true))? {
             let _ = memory.drop_cards(&|mid| account.cache.summary(mid).is_some());

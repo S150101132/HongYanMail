@@ -29,11 +29,20 @@ pub struct UreqHttp {
 
 impl UreqHttp {
     pub fn new(timeout: Duration) -> Self {
+        Self::with(timeout, true)
+    }
+
+    /// 只给演示用：连本机的假 AI 服务（明文）。
+    pub fn local(timeout: Duration) -> Self {
+        Self::with(timeout, false)
+    }
+
+    fn with(timeout: Duration, https_only: bool) -> Self {
         use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
         let agent = ureq::Agent::config_builder()
             .tls_config(tls)
-            .https_only(true)
+            .https_only(https_only)
             .max_redirects(0)
             .max_redirects_will_error(false) // 3xx 作为响应返回（映射为 AI_NOT_FOUND），不跟随。
             .http_status_as_error(false)

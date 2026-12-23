@@ -89,8 +89,7 @@ async function showUnderstand(kind, quiet) {
     renderList();
     $('#list-sub').textContent = view.total ? T`${view.total} 封` : '';
     $('#list-sub').title = kind === 'wait' ? T('最近 30 天你发出的、提了问的邮件；对方回复后自动消失') : T('最近 30 天，由 AI 判断；判断不对时可以在右键菜单中纠正');
-    if (typeof memTop === 'function') memTop(kind);
-  } catch (err) { if (token === S.listToken) $('#mail-list').innerHTML = `<div class="list-foot">${esc(err.message)}</div>`; }
+  } catch (err) { if (token === S.listToken) loadFailed($('#mail-list'), err.message, () => showUnderstand(kind)); }
 }
 // The view is reached from 今天 → 在等别人 (today.js wraps ucOpen) and the conversation.
 function ucOpen(kind) {
@@ -163,7 +162,11 @@ async function ucCorrect(mid, change, info) {
   ucAfterChange();
   if (change.kind) {
     toast(T`已改为「${UC_KIND[change.kind]}」`, { ms: 9000, action: { label: T('以后同类都这样'), run: () => ucRuleDialog(info, change.kind) } });
-  } else if (change.done) toast(T('已标为已处理'));
+  } else if (change.done === true) {
+    toast(T('已标为已处理'), { action: { label: T('撤销'), run: () => ucCorrect(mid, { done: false }, info) } });
+  } else if (change.done === false) {
+    toast(T('已撤销'));
+  }
 }
 async function ucProject(mid, c, info) {
   const value = await promptDialog({ title: T('改项目'), okText: T('保存'),
@@ -250,25 +253,18 @@ async function ucRound() {
 }
 setInterval(ucRound, 3 * 60 * 1000);
 
-// First start with AI set up: ask once (the design's Q1 and Q5).
-async function ucAsk() {
-  // Not while writing, typing or in another dialog: try again a little later.
-  const busy = isTyping(document.activeElement) || $$('.modal').some((m) => !m.classList.contains('hidden'));
-  if (busy) { setTimeout(ucAsk, 30000); return; }
-  const ai = await api('aiSettings').catch(() => null);
-  if (!ai || !ai.ready || S.prefs.understand) return;
-  const value = await promptDialog({ title: T('让 AI 先把新邮件读一遍？'), okText: T('开启'),
-    body: `<p class="muted">${T('鸿雁会把最近 30 天收到的邮件和以后的新邮件各读一次，分成「要我做」「知会」「可以忽略」，在列表里给邮件标上「要我做」「知会」并显示一句话要点，并记下你的项目的进展。')}</p>` +
-      `<p class="muted small">${T('邮件内容会发送到「设置 → AI 助手」中配置的 AI 服务，每月约 45 万 tokens。不会标为已读，不会移动、删除或回复邮件。以后可以在设置中关闭。')}</p>` +
-      `<label class="check"><input id="uc-ask-enc" type="checkbox" checked> ${T('包括加密邮件（可以在设置中排除个别文件夹和发件人）')}</label>`,
-    collect: () => ({ encrypted: $('#uc-ask-enc').checked }) });
+// Offered as a dismissible line in 今天 (today.js) when AI is set up and no choice is stored yet.
+function ucShouldOffer() {
+  return !!(UC.offer && UC.status && UC.status.available && !S.prefs.understand && !UC.status.state);
+}
+async function ucRespond(on) {
   try {
-    if (!value) { await api('setUnderstand', { state: 'off' }); S.prefs.understand = 'off'; toast(T('可以在「设置 → AI 助手」中随时开启「理解新邮件」')); return; }
-    await api('setAiEncrypted', { allow: value.encrypted });
-    UC.status = await api('setUnderstand', { state: 'on' });
-    S.prefs.understand = 'on';
-    renderFolders();
-    ucRound();
+    UC.status = await api('setUnderstand', { state: on ? 'on' : 'off' });
+    S.prefs.understand = UC.status.state;
+    UC.offer = false;
+    if (!on) toast(T('可以在「设置 → AI 助手」中随时开启「理解新邮件」'));
+    else { renderFolders(); ucRound(); }
+    if (S.local === 'today' && typeof showToday === 'function') showToday(TD.sub, true);
   } catch (err) { fail(err); }
 }
 const _ucEnterApp = enterApp;
@@ -277,13 +273,21 @@ enterApp = async function (...args) {
   if (POPOUT) return r;
   ucRefreshStatus().then((st) => {
     if (!st || !st.available) return;
-    if (!st.state) setTimeout(ucAsk, 6000);
+    if (!st.state) api('aiSettings').then((ai) => { UC.offer = !!(ai && ai.ready); if (S.local === 'today' && typeof tdRender === 'function') tdRender(); }).catch(() => {});
     else if (st.state === 'on') setTimeout(ucRound, 15000);
   });
   return r;
 };
 
 // ---------------------------------------------------------------- settings
+function syncUcVisible() {
+  const encOn = $('#uc-enc-allow').checked;
+  $('#uc-enc-folders').classList.toggle('hidden', !encOn);
+  const sendersRow = $('#uc-enc-senders').closest('.pref-row');
+  if (sendersRow) sendersRow.classList.toggle('hidden', !encOn);
+  const gistRow = $('#uc-gist').closest('label');
+  if (gistRow) gistRow.classList.toggle('hidden', !$('#uc-on').checked);
+}
 const _ucRenderAiSettings = renderAiSettings;
 renderAiSettings = function () { _ucRenderAiSettings(); renderUcSettings(); };
 async function renderUcSettings() {
@@ -299,6 +303,7 @@ async function renderUcSettings() {
   ucEncLoaded = true; $('#uc-enc-allow').disabled = $('#uc-enc-senders').disabled = false;
   $('#uc-on').checked = st.state === 'on';
   $('#uc-gist').checked = S.prefs.listGist !== false;
+  syncUcVisible();
   $('#mem-facts').checked = !!S.prefs.memoryFacts;
   $('#uc-status').textContent = !st.available ? (st.unavailable || T('无法打开本机的理解数据，「理解新邮件」暂不可用。')) : st.state !== 'on' ? T('未开启。') :
     T`本月已理解 ${st.month} 封邮件；要我做 ${st.counts.act} 封，知会 ${st.counts.know} 封未读，在等别人 ${st.counts.wait || 0} 封` +
@@ -310,7 +315,12 @@ async function renderUcSettings() {
     `<li><span>${esc(who(r))}${r.keyword ? T`，主题含「${esc(r.keyword)}」` : ''} → ${esc(UC_KIND[r.kind])}</span>` +
     `<button class="btn ghost sm" data-ucdel="${esc(r.id)}">${T('删除')}</button></li>`).join('') + '</ul>' : '';
   $$('[data-ucdel]', $('#uc-rules')).forEach((b) => (b.onclick = async () => {
-    try { await api('understandDeleteRule', { rule_id: b.dataset.ucdel }); renderUcSettings(); } catch (err) { fail(err); }
+    const r = rules.find((x) => x.id === b.dataset.ucdel);
+    try {
+      await api('understandDeleteRule', { rule_id: b.dataset.ucdel });
+      renderUcSettings();
+      if (r) toast(T('规则已删除'), { action: { label: T('撤销'), run: () => api('understandAddRule', { sender: r.sender || '', keyword: r.keyword || '', kind: r.kind }).then(() => { UC.cards.clear(); ucAfterChange(); renderUcSettings(); toast(T('已撤销')); }).catch(fail) } });
+    } catch (err) { fail(err); }
   }));
 }
 let ucEncLoaded = false;
@@ -318,15 +328,20 @@ async function saveUcEncrypted(values, restore) {
   if (!ucEncLoaded) { restore(); return; }
   try { await api('setAiEncrypted', values); settingsSaved(); } catch (err) { fail(err); restore(); }
 }
-$('#uc-enc-allow').addEventListener('change', (e) => saveUcEncrypted({ allow: e.target.checked }, () => { e.target.checked = !e.target.checked; }));
+$('#uc-enc-allow').addEventListener('change', (e) => {
+  syncUcVisible();
+  saveUcEncrypted({ allow: e.target.checked }, () => { e.target.checked = !e.target.checked; syncUcVisible(); });
+});
 $('#uc-enc-folders').addEventListener('change', (e) => saveUcEncrypted({ folders: $$('#uc-enc-folders [data-ucf]').filter((c) => c.checked).map((c) => c.dataset.ucf) },
   () => { e.target.checked = !e.target.checked; }));
 $('#uc-enc-senders').addEventListener('change', (e) => { const was = e.target.dataset.saved || '';
   saveUcEncrypted({ senders: e.target.value.split(/[\s,;，；]+/).filter(Boolean) }, () => { e.target.value = was; }).then(() => { if (e.target.value !== was) e.target.dataset.saved = e.target.value; }); });
 $('#uc-on').onchange = async () => {
+  syncUcVisible();
   try {
     UC.status = await api('setUnderstand', { state: $('#uc-on').checked ? 'on' : 'off' });
     S.prefs.understand = UC.status.state;
+    settingsSaved();
     if (!ucOn() && ucLocal()) selectFolder(S.folderId);
     renderFolders(); renderList();
     if (S.message) renderUcStrip(S.message);
@@ -335,7 +350,7 @@ $('#uc-on').onchange = async () => {
   } catch (err) { fail(err); }
 };
 $('#uc-gist').onchange = async () => {
-  try { S.prefs = await api('setPrefs', { values: { listGist: $('#uc-gist').checked } }); renderList(); } catch (err) { fail(err); }
+  try { S.prefs = await api('setPrefs', { values: { listGist: $('#uc-gist').checked } }); settingsSaved(); renderList(); } catch (err) { fail(err); }
 };
 $('#uc-clear').onclick = async () => {
   if (!(await confirmDialog(T('清除理解结果和规则'), T('删除本机保存的全部理解结果和你添加的规则。之后「理解新邮件」开着时，会重新读最近 30 天的邮件（再次发送给 AI 服务）。'), T('清除'), true))) return;

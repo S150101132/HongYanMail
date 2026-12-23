@@ -141,6 +141,16 @@ impl Tray {
         self.added
     }
 
+    /// 换语言后立刻更新右键菜单。
+    #[allow(clippy::unused_self)]
+    pub fn set_menu(&self, menu: Vec<(Act, &'static str)>) {
+        STATE.with_borrow_mut(|s| {
+            if let Some(s) = s {
+                s.menu = menu;
+            }
+        });
+    }
+
     pub fn tip(&self, text: &str) {
         STATE.with_borrow_mut(|s| {
             if let Some(s) = s {

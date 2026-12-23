@@ -5,7 +5,7 @@ const Weekly = (() => {
   const weekButtons = $$('#weekly-week button[data-offset]');
   const days = [T('周一'), T('周二'), T('周三'), T('周四'), T('周五'), T('周六'), T('周日')];
   const slots = [['morning', T('上午')], ['afternoon', T('下午')], ['evening', T('晚上')]];
-  let record, trigger, timer, loading = false, closing = false, dirty = false, generating = '', undoable = null;
+  let record, trigger, timer, savedTimer, loading = false, closing = false, dirty = false, generating = '', genReq = '', undoable = null;
   let saving = Promise.resolve(true);
 
   function controls() {
@@ -13,7 +13,15 @@ const Weekly = (() => {
     $('#weekly-gen-summary').disabled = $('#weekly-gen-plan').disabled = fields.disabled;
     weekButtons.forEach((b) => { b.disabled = loading || !!generating || closing; });
     $('#weekly-close').disabled = loading || closing;
+    if (loading || generating) clearTimeout(savedTimer);
     $('#weekly-status').textContent = loading ? T('正在打开…') : generating ? generating === 'summary' ? T('正在生成总结…') : T('正在生成计划…') : '';
+  }
+
+  function showSaved() {
+    if (loading || generating || closing || !record) return;
+    $('#weekly-status').textContent = T('已保存');
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => { if (!loading && !generating && !closing) $('#weekly-status').textContent = ''; }, 1600);
   }
 
   function save() {
@@ -21,7 +29,10 @@ const Weekly = (() => {
     if (!dirty || !record) return saving;
     dirty = false;
     const payload = structuredClone(record);
-    const request = api('weeklySave', { record: payload }).then(() => true, (err) => {
+    const request = api('weeklySave', { record: payload }).then(() => {
+      if (saving === request && !dirty) showSaved();
+      return true;
+    }, (err) => {
       if (saving === request && record?.key === payload.key) dirty = true;
       fail(err);
       return false;
@@ -43,11 +54,13 @@ const Weekly = (() => {
     input.setAttribute('aria-label', label);
     const copy = document.createElement('button'); copy.className = 'icon-btn weekly-copy';
     function copied(ok) {
+      const has = !!input.value.trim();
       copy.classList.toggle('copied', ok);
+      copy.classList.toggle('hidden', !has);
       copy.innerHTML = iconSvg(ok ? 'check' : 'copy');
       copy.title = ok ? T`已复制${label}` : T`复制${label}`;
       copy.setAttribute('aria-label', copy.title);
-      copy.disabled = !input.value.trim();
+      copy.disabled = !has;
     }
     copied(false);
     input.oninput = () => { items[index] = input.value; copied(false); onEdit?.(); changed(); };
@@ -92,7 +105,22 @@ const Weekly = (() => {
       if (next) renderCarried(next, items);
     }
     const label = T`${days[day]}${name}`;
-    const makeEditor = (i) => editor(items, i, T`${label}新增第 ${i + 1} 条`, 2, T('计划条目'), updateNext);
+    const makeEditor = (i) => {
+      const cell = editor(items, i, T`${label}新增第 ${i + 1} 条`, 2, T('计划条目'), updateNext);
+      if (i > 0) {
+        const del = document.createElement('button'); del.className = 'icon-btn weekly-copy danger';
+        del.innerHTML = iconSvg('close'); del.title = T('删除条目'); del.setAttribute('aria-label', del.title);
+        del.onclick = () => {
+          items.splice(i, 1);
+          const fresh = renderSlot(day, key, name);
+          slot.replaceWith(fresh);
+          updateNext(); changed();
+          $$('textarea', fresh)[Math.max(0, i - 1)]?.focus();
+        };
+        cell.append(del);
+      }
+      return cell;
+    };
     const editors = Array.from({ length: Math.max(1, items.length) }, (_, i) => makeEditor(i));
     const add = document.createElement('button'); add.className = 'btn ghost sm weekly-add';
     add.textContent = T('+ 添加条目');
@@ -120,6 +148,8 @@ const Weekly = (() => {
   }
 
   function hide() {
+    clearTimeout(savedTimer);
+    if (genReq) { const req = genReq; genReq = ''; generating = ''; api('cancelAi', { reqs: [req] }).catch(() => {}); }
     modal.classList.add('hidden'); $('#app').inert = false;
     record = null; dirty = false; saving = Promise.resolve(true);
     if (trigger && !trigger.closest('.hidden')) trigger.focus();
@@ -175,6 +205,7 @@ const Weekly = (() => {
 
   async function close() {
     if (loading || closing) return;
+    if (generating) { hide(); return; }
     closing = true; controls();
     try {
       if (await save() || await confirmDialog(T('关闭周报'), T('周报修改未保存。关闭窗口会丢失这些修改。'), T('关闭'), true)) hide();
@@ -183,12 +214,13 @@ const Weekly = (() => {
 
   async function generate(part) {
     if (!record || loading || generating || closing) return;
-    generating = part; controls();
+    const req = 'wk-' + Math.random().toString(36).slice(2, 10);
+    generating = part; genReq = req; controls();
     try {
       if (!(await save())) return;
       const before = structuredClone(part === 'summary' ? record.days : record.plan), key = record.key;
-      const result = await api('weeklyGenerate', { part, offset: record.offset });
-      if (record?.key !== result.key) return;
+      const result = await api('weeklyGenerate', { part, offset: record.offset, req });
+      if (genReq !== req || record?.key !== result.key) return;
       // Keep the other part's input values and copy marks intact.
       if (part === 'summary') { record.days = result.days; renderDays(); $('#weekly-body').scrollTop = 0; }
       else { record.plan = result.plan; renderPlan(); $('#weekly-plan-title').scrollIntoView({ block: 'start' }); }
@@ -198,8 +230,8 @@ const Weekly = (() => {
         if (part === 'summary') { record.days = before; renderDays(); } else { record.plan = before; renderPlan(); }
         changed();
       } } });
-    } catch (err) { fail(err); }
-    finally { generating = ''; controls(); }
+    } catch (err) { if (genReq === req && err?.code !== 'AI_CANCELLED') fail(err); }
+    finally { if (genReq === req) { generating = ''; genReq = ''; controls(); } }
   }
 
   function key(e) {
