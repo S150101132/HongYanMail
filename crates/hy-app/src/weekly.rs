@@ -143,6 +143,19 @@ impl App {
 
     /// 写一部分并保存；另一部分和贴进来的计划里用户改过的保留。
     fn weekly_generate(&self, params: &Map<String, Value>) -> AppResult<Value> {
+        // 一开始就登记，读材料的时候点“停止”也算数。
+        let req: String = params.get("req").and_then(Value::as_str).unwrap_or_default().chars().take(40).collect();
+        let stop = Arc::new(AtomicBool::new(false));
+        if req.is_empty() {
+            return self.weekly_write(params, &stop);
+        }
+        crate::guard(&self.ai_running).insert(req.clone(), stop.clone());
+        let done = self.weekly_write(params, &stop);
+        crate::guard(&self.ai_running).remove(&req);
+        done
+    }
+
+    fn weekly_write(&self, params: &Map<String, Value>, stop: &AtomicBool) -> AppResult<Value> {
         let part = match params.get("part").and_then(Value::as_str) {
             Some("summary") => Part::Summary,
             Some("plan") => Part::Plan,
@@ -190,11 +203,6 @@ impl App {
             .map(|items| hy_memory::profile::prompt(&items, &self.projects(), false))
             .unwrap_or_default();
         let messages = hy_ai::material::with_profile(week_report::messages(part, &material), &about);
-        let req: String = params.get("req").and_then(Value::as_str).unwrap_or_default().chars().take(40).collect();
-        let stop = Arc::new(AtomicBool::new(false));
-        if !req.is_empty() {
-            crate::guard(&self.ai_running).insert(req.clone(), stop.clone());
-        }
         let name = if part == Part::Summary { "summary" } else { "plan" };
         let mut generated = Err(AppError::new(ErrorCode::AiBadResponse));
         for attempt in 0..2 {
@@ -217,9 +225,6 @@ impl App {
                     break;
                 }
             }
-        }
-        if !req.is_empty() {
-            crate::guard(&self.ai_running).remove(&req);
         }
         if stop.load(Ordering::SeqCst) {
             return Err(ErrorCode::AiCancelled.into());

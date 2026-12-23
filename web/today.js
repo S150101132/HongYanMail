@@ -164,6 +164,9 @@ function tdKey(e) {
   if (k === 'Enter' && TD.task && (e.target === document.body || e.target.closest('#mail-list'))) {
     e.preventDefault(); openTask(TD.task); return true;
   }
+  if (k === 'Enter' && S.selected && (e.target === document.body || e.target.closest('#mail-list'))) {
+    e.preventDefault(); popOut(S.selected); return true;
+  }
   return false;
 }
 
@@ -225,4 +228,3 @@ ucRefreshStatus = function () { if (S.local === 'today' && TD.sub && TD.sub !== 
 const _tdUcOpen = ucOpen;
 ucOpen = function (kind) { return kind === 'wait' ? showToday('wait') : _tdUcOpen(kind); };
 
-$('#btn-refresh').addEventListener('click', () => { if (S.local === 'today') showToday(TD.sub, true); });

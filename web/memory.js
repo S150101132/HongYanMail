@@ -5,7 +5,7 @@
    the person popover's extra lines and the project list in 设置 → AI 助手. Facts are plain
    text only (esc). Loaded after understand.js and contacts.js. */
 
-const MEM = { recent: new Map(), week: 0, brief: null, weekAll: new Set() };  // recent: project -> memoryRecent result (or a promise)
+const MEM = { recent: new Map(), week: 0, brief: null, weekAll: new Set(), pending: new Map() };  // recent: project -> memoryRecent result (or a promise)
 // brief: the AI summary of the week shown ({key, data | loading | failed}); weekAll: projects showing every fact
 const MEM_TYPE = { status: T('进展'), decision: T('决定'), owner: T('分工'), date: T('日期'), other: T('其他') };
 function memReset() { MEM.recent.clear(); }
@@ -95,13 +95,13 @@ async function memNoFollow(mid) {
 // ---------------------------------------------------------------- a project's memory (时间线)
 async function memTimeline(project) {
   let data, only = '';
-  const pending = new Map();  // fact_id -> 'wrong' | 'stale' while waiting out the undo toast
+  const pending = MEM.pending;  // fact_id -> 'wrong' | 'stale' while waiting out the undo toast
   const applyPending = (d) => ({
     ...d,
     facts: d.facts.filter((f) => pending.get(f.id) !== 'wrong')
       .map((f) => pending.get(f.id) === 'stale' ? { ...f, state: 'superseded' } : f),
   });
-  try { data = await api('memoryFacts', { project }); } catch (err) { fail(err); return; }
+  try { data = applyPending(await api('memoryFacts', { project })); } catch (err) { fail(err); return; }
   const tag = (f) => f.project !== data.project ? `<span class="mem-sys">${esc(f.project)}</span>` : '';
   const state = { current: '', superseded: T('已更新'), pending: T('待确认'), wrong: '' };
   const source = (f) => f.sources.slice(-2).map((s) => `<a data-mid="${esc(s.mid)}" title="${T('打开出处邮件')}">${esc(s.subject || T('（无主题）'))}</a>` +
@@ -119,14 +119,13 @@ async function memTimeline(project) {
       ${f.sources.length ? `<div class="muted small mem-src">${T`出处：${source(f)}`}</div>` : ''}</li>`).join('') + '</ul>'
     : `<p class="muted">${T('这里还没有记下事实。鸿雁理解新邮件时会自动记下。')}</p>`);
   const dlg = promptDialog({ title: T`工作记忆 · ${data.project}`, body: `<div id="mem-timeline">${html()}</div>` });
+  const root = $('#mem-timeline');  // This timeline's own: another project's may be open when an undo comes.
   const redraw = () => {
-    const root = $('#mem-timeline'); if (!root) return;
     const list = $('.mem-facts', root), top = list ? list.scrollTop : 0;
     root.innerHTML = html(); wire();
     const next = $('.mem-facts', root); if (next) next.scrollTop = top;
   };
   const wire = () => {
-    const root = $('#mem-timeline'); if (!root) return;
     renderIcons(root);
     $$('[data-mid]', root).forEach((a) => (a.onclick = () => { $('#prompt [data-close]').click(); memOpenMail(a.dataset.mid); }));
     $$('[data-only]', root).forEach((b) => (b.onclick = () => { only = b.dataset.only; redraw(); }));
@@ -143,19 +142,19 @@ async function memTimeline(project) {
           pending.set(id, action);
           if (action === 'wrong') data.facts.splice(idx, 1); else data.facts[idx] = { ...orig, state: 'superseded' };
           redraw();
+          const restore = () => {
+            pending.delete(id);
+            if (action === 'wrong') data.facts.splice(Math.min(idx, data.facts.length), 0, orig);
+            else { const cur = data.facts.findIndex((f) => f.id === id); if (cur >= 0) data.facts[cur] = orig; }
+            if (root.isConnected) redraw(); else MEM.refresh();
+          };
           afterUndo(action === 'wrong' ? T('已标为不对') : T('已标为已过时'), async () => {
             if (pending.get(id) !== action) return;
             try {
               await api('memoryCorrect', { fact_id: id, action, text: '' });
               pending.delete(id); memReset(); if (S.message) renderUcStrip(S.message);
-            } catch (err) { pending.delete(id); fail(err); }
-          }, () => {
-            if (pending.get(id) !== action) return;
-            pending.delete(id);
-            if (action === 'wrong') data.facts.splice(Math.min(idx, data.facts.length), 0, orig);
-            else { const cur = data.facts.findIndex((f) => f.id === id); if (cur >= 0) data.facts[cur] = orig; }
-            redraw();
-          });
+            } catch (err) { restore(); fail(err); }
+          }, () => { if (pending.get(id) === action) restore(); });
           return;
         }
         try {
@@ -183,6 +182,11 @@ async function memTimeline(project) {
         } }]);
       void e;
     }));
+  };
+  // An undo from an earlier opening shows in the timeline open now, whichever it is.
+  MEM.refresh = async () => {
+    if (!root.isConnected) return;
+    try { data = applyPending(await api('memoryFacts', { project: data.project })); redraw(); } catch (err) { fail(err); }
   };
   wire();
   await dlg;
@@ -306,13 +310,14 @@ async function renderMemProjects(on) {
     el.onclick = async () => {
       if (el.dataset.mp === 'view') { memTimeline(name); return; }
       if (el.dataset.mp === 'remove') {
+        const systems = projects.filter((x) => x.parent === name).map((x) => x.name);  // Removing lets them go; undo ties them back.
         api('memoryProject', { name, remove: true }).then(() => {
           memReset(); renderMemProjects(true);
           toast(T`已移除项目「${name}」`, { ms: 8000, action: { label: T('撤销'), run: () => {
             const restore = { name, role: p.role };
             if (p.parent) restore.parent = p.parent;
             if (p.aliases && p.aliases.length) restore.aliases = p.aliases;
-            api('memoryProject', restore).then(() => { memReset(); renderMemProjects(true); toast(T('已撤销')); }).catch(fail);
+            api('memoryProject', restore).then(async () => { for (const x of systems) await api('memoryProject', { name: x, parent: name }).catch(fail); memReset(); renderMemProjects(true); toast(T('已撤销')); }).catch(fail);
           } } });
         }).catch(fail);
         return;

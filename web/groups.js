@@ -162,7 +162,7 @@ function renderGroups() {
   if (CT.mode === 'groups') { drawGroups(); if (CT.group) showGroup(CT.group); }
 }
 function showGroups() {
-  CT.token++; CT.mode = 'groups'; CT.dn = null; CT.person = null; CT.group = null;
+  CT.token++; CT.searching = false; CT.mode = 'groups'; CT.dn = null; CT.person = null; CT.group = null;
   if (typeof updateContactsSearch === 'function') updateContactsSearch();
   renderTree(); $('#ct-title').textContent = T('收件人组'); drawGroups(); renderCard(null);
 }

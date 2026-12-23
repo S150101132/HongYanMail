@@ -607,6 +607,9 @@ impl App {
     }
 
     pub fn set_prefs(&self, values: &Map<String, Value>) -> AppResult<Map<String, Value>> {
+        // 读出来、改、写回去：宿主和页面同时改时不互相盖掉。
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let account = self.account()?;
         let mut merged = prefs::merge(self.prefs(), values)?;
         if let Some(on) = values.get("autostart").and_then(Value::as_bool)

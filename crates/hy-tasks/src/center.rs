@@ -434,7 +434,16 @@ impl TaskCenter {
         self.write(ctx, "canceled", vec![task], rev, &reason, &on_day, Vec::new(), Vec::new())
     }
 
-    pub fn reopen(&self, ctx: &Ctx, id: i64, rev: Option<i64>, status: &str, reason: &str) -> AppResult<Value> {
+    /// blockers：同时改阻塞与依赖（一步，撤销也一起撤）；None 不改。
+    pub fn reopen(
+        &self,
+        ctx: &Ctx,
+        id: i64,
+        rev: Option<i64>,
+        status: &str,
+        reason: &str,
+        blockers: Option<&str>,
+    ) -> AppResult<Value> {
         self.writable()?;
         let (old, mut task) = self.open_task(id, rev)?;
         if old.is_open() || !OPEN_STATUSES.contains(&status) {
@@ -443,6 +452,10 @@ impl TaskCenter {
         let reason = rules::text(reason, false)?.trim().to_owned();
         let on_day = self.today();
         task.status = status.into();
+        if let Some(b) = blockers {
+            let fields = Map::from_iter([("blockers".to_owned(), json!(b))]);
+            Self::apply(&mut task, rules::check_fields(&fields, &["blockers"])?);
+        }
         task.set("end", String::new());
         task.set("updated", on_day.clone());
         task.extra.insert("order".into(), json!(self.next_order()));
@@ -1013,7 +1026,7 @@ impl TaskCenter {
             "update" => self.update(ctx, id, rev, &a.fields(), a.note(), ""),
             "complete" => self.complete(ctx, id, rev, a.date(), a.note()),
             "cancel" => self.cancel(ctx, id, rev, a.reason(), a.date()),
-            "reopen" => self.reopen(ctx, id, rev, a.status.as_deref().unwrap_or("进行中"), a.reason()),
+            "reopen" => self.reopen(ctx, id, rev, a.status.as_deref().unwrap_or("进行中"), a.reason(), None),
             _ => self.create(ctx, &a.fields(), ""),
         }
     }

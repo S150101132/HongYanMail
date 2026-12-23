@@ -88,8 +88,8 @@ enum UserEvent {
     Ask(single::Ask),
     /// 收信之后：收件箱未读数，和有新邮件时的提醒（标题、正文、点开的邮件）。
     Mail(i64, Option<(String, String, String)>),
-    /// 后台发信的结果（标题、正文、有没有未发出的；窗口不在时提醒）。
-    Sent(String, String, bool),
+    /// 后台发信的结果（标题、正文、点开看哪里；窗口不在时提醒）。
+    Sent(String, String, NoticeTarget),
     /// 退出登录了。
     SignedOut,
     /// 界面语言切换了：立刻更新标题、托盘提示和托盘菜单。
@@ -388,8 +388,8 @@ fn main() -> wry::Result<()> {
                             let code = e.code.as_str();
                             json!({"state": "Error", "localId": local_id, "code": code, "message": user_message(code)})
                         });
-                        if let Some((title, text, failed)) = sent_notice(std::slice::from_ref(&value)) {
-                            let _ = proxy.send_event(UserEvent::Sent(title, text, failed));
+                        if let Some((title, text, open)) = sent_notice(std::slice::from_ref(&value)) {
+                            let _ = proxy.send_event(UserEvent::Sent(title, text, open));
                         }
                         let _ = proxy.send_event(UserEvent::Event("sendResult".into(), value.to_string()));
                     }
@@ -527,6 +527,7 @@ fn main() -> wry::Result<()> {
                     match &latest {
                         NoticeTarget::Message(id) => to_page("openMessage", json!(id)),
                         NoticeTarget::Pending => to_page("showPending", Value::Null),
+                        NoticeTarget::Drafts => to_page("showDrafts", Value::Null),
                         NoticeTarget::None => {}
                     }
                 }
@@ -554,11 +555,11 @@ fn main() -> wry::Result<()> {
                     window.request_user_attention(Some(tao::window::UserAttentionType::Informational));
                 }
             }
-            Event::UserEvent(UserEvent::Sent(head, text, failed)) => {
+            Event::UserEvent(UserEvent::Sent(head, text, open)) => {
                 if !window.is_visible()
                     && let Some(t) = &tray
                 {
-                    latest = if failed { NoticeTarget::Pending } else { NoticeTarget::None };
+                    latest = open;
                     t.balloon(&head, &text);
                 }
             }
@@ -769,8 +770,10 @@ fn main() -> wry::Result<()> {
 }
 
 /// 点击系统提醒时要打开什么。
-enum NoticeTarget {
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoticeTarget {
     None,
+    Drafts,
     Message(String),
     Pending,
 }

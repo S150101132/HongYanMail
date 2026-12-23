@@ -45,7 +45,8 @@ async function loadTasks() {
     if (token !== TK.token) return;
     TK.rows = TK.ids ? view.rows.filter((r) => TK.ids.includes(r.id)) : view.rows; TK.counts = view.counts; TK.status = status;
     renderTaskList(); renderTasksNav();
-    if (TK.selected && TK.rows.some((r) => r.id === TK.selected)) showTask(TK.selected);
+    // Also a task that just left this list (完成, 重新打开): the card shows it as it is now.
+    if (TK.selected && (TK.rows.some((r) => r.id === TK.selected) || TK.detail && TK.detail.task.id === TK.selected)) showTask(TK.selected);
     else if (TK.selected == null || !TK.detail) renderTaskEmpty();
   } catch (err) { loadFailed($('#tk-list'), err.message, () => loadTasks()); }
 }
@@ -372,7 +373,8 @@ $('#tk-detail').addEventListener('click', async (e) => {
         try { await api('taskLink', { id: taskId, mid }); loadMailIndex(); if (S.local === 'tasks') loadTasks(); toast(T('已撤销')); } catch (err) { fail(err); }
       } } : null });
     } else if (accept || reject) {
-      afterSave(await api('taskReview', { seq: Number((accept || reject).dataset.accept || (accept || reject).dataset.reject), accept: !!accept }), !!reject, accept ? T('已采纳建议') : '');
+      const seq = Number((accept || reject).dataset.accept || (accept || reject).dataset.reject);
+      afterSave(await api('taskReview', { seq, accept: !!accept }), !!reject, accept ? T('已采纳建议') : '', seq);
     }
   } catch (err) { fail(err); if (err.code === 'TASK_CONFLICT') loadTasks(); }
 });
@@ -477,7 +479,12 @@ function tkCollect(dlg) {
 }
 
 // The steps this change just wrote, when all of them can be taken back; a new task cannot (its number stays).
-async function undoSeqs(result) {
+async function undoSeqs(result, seq) {
+  if (seq && result.ids && result.ids.length) {
+    // An accepted change from Excel keeps its own place among the steps; an accepted AI suggestion is written as a new step.
+    const d = await api('taskGet', { id: result.ids[0] }).catch(() => null), own = d && d.events.find((e) => e.seq === seq);
+    if (own && own.review === 'confirmed') return (d.undoable || []).includes(seq) ? [seq] : [];
+  }
   const ids = [...new Set(result.ids || [])], out = [];
   if (!ids.length || ids.length > 20 || (result.done && result.done.length !== ids.length)) return [];
   for (const id of ids) {
@@ -489,17 +496,19 @@ async function undoSeqs(result) {
 }
 const undoTasks = (seqs) => runChange(async () => {
   let last;
-  for (const seq of seqs) last = await api('taskUndo', { seq });
+  try {
+    while (seqs.length) { last = await api('taskUndo', { seq: seqs[0] }); seqs.shift(); }
+  } catch (err) { if (last) loadTasks(); throw err; }  // Some may be back already; the rest can be tried again.
   return last;
 }, T('已撤销'));
-async function afterSave(result, quiet, label) {
+async function afterSave(result, quiet, label, seq) {
   loadMailIndex();
   if (result && result.unblocked && result.unblocked.length) offerUnblock(result.unblocked);
   TK.story = null;
   const ex = result && result.export;
   const badExport = ex && ex.state && ex.state !== 'ok';
   if (!quiet && result && result.verify) {
-    const seqs = label === T('已撤销') ? [] : await undoSeqs(result);
+    const seqs = label === T('已撤销') ? [] : await undoSeqs(result, seq);
     const msg = (label || T('已保存')) + (badExport ? T('；导出未完成，见任务列表上方的提示') : '');
     const el = toast(msg, { ms: 8000, error: !!badExport,
       action: seqs.length ? { label: T('撤销'), run: () => undoTasks(seqs) }
@@ -596,14 +605,7 @@ async function taskAction(act) {
       collect: () => tkCollect($('#prompt')),
       submit: tkCheck((x) => tkBlockerMissing(x, t.status) ? { message: TK_BLOCKER_MSG, field: '[data-f="blockers"]' } : '') });
     if (!v) return;
-    runChange(async () => {
-      let curRev = rev;
-      if (v.blockers !== tkText(t.blockers)) {
-        await api('taskUpdate', { id, rev: curRev, fields: { blockers: v.blockers }, note: '' });
-        curRev = (await api('taskGet', { id })).rev;
-      }
-      return api('taskReopen', { id, rev: curRev, status: v.status, reason: v.reason });
-    }, T`已重新打开 #${id}`);
+    runChange(() => api('taskReopen', { id, rev, status: v.status, reason: v.reason, blockers: v.blockers }), T`已重新打开 #${id}`);
   }
 }
 

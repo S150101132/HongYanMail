@@ -187,7 +187,7 @@ fn a_stale_revision_is_refused_and_reopen_keeps_the_number() {
     let code =
         s.center.update(&Ctx::default(), 333, rev, &fields(json!({"next": "另一个"})), "", "").err().map(|e| e.code);
     assert_eq!(code, Some(ErrorCode::TaskConflict));
-    ok(s.center.reopen(&Ctx::default(), 331, s.rev(331), "进行中", "客户又提出问题"));
+    ok(s.center.reopen(&Ctx::default(), 331, s.rev(331), "进行中", "客户又提出问题", Some("等客户确认")));
     assert_eq!((s.task(331).status.as_str(), s.task(331).end.shown()), ("进行中", ""));
     let back = ok(transfer::parse_books(&books(&s.folder))).tasks;
     assert!(back.iter().any(|t| t.id == 331 && t.status == "进行中"));

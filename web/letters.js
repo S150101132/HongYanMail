@@ -72,13 +72,13 @@ on('letterDiscarded', (snap) => {
     if (S.selected === serverId) removeRow(serverId);
     else if (rowOf(serverId)) S.rows = S.rows.filter((r) => r.id !== serverId);
   }
-  renderFolders(); if (inDraftsFolder()) renderList();
+  renderFolders(); if (inDraftsFolder() || S.search) renderList();
   afterUndo(T('已丢弃草稿'), () => {
     if (mine()) api('deleteDraft', { local_id: id }).then(refreshDraftCount).catch(() => {});
     if (mineServer && mineServer()) api('delete', { mid: serverId }).then(() => {
       api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
       if (inDraftsFolder()) loadList(true);
-    }).catch(fail);
+    }).catch((err) => { fail(err); if (inDraftsFolder()) loadList(true); });
   }, () => {
     PENDING_DELETE.delete(id);
     if (serverId) PENDING_DELETE.delete(serverId);

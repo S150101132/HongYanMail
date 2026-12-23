@@ -200,9 +200,14 @@ impl App {
                 Self::unblocked(&center, done, &[id])
             }
             "taskCancel" => center.cancel(&ctx, id()?, rev(params), &text("reason")?, &text("date")?)?,
-            "taskReopen" => {
-                center.reopen(&ctx, id()?, rev(params), &a.str_or("status", "进行中")?, &text("reason")?)?
-            }
+            "taskReopen" => center.reopen(
+                &ctx,
+                id()?,
+                rev(params),
+                &a.str_or("status", "进行中")?,
+                &text("reason")?,
+                params.get("blockers").and_then(Value::as_str),
+            )?,
             "taskReview" => center.review(a.int_or("seq", 0)?, a.bool_or("accept", false)?)?,
             "tasksPending" => json!(center.pending()?),
             "tasksVerify" => center.verify()?,

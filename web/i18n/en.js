@@ -2361,5 +2361,6 @@ const HY_EN = {
   "可在上方输入姓名搜索全公司。": "Type a name above to search the whole company.",
   "请选择下级部门查看成员，或在上方输入姓名搜索全公司。": "Choose a sub-department to see its members, or type a name above to search the whole company.",
   "同事可能登记在上级部门或其他部门，可在上方输入姓名搜索全公司。": "The person may be listed in a parent or another department. Type a name above to search the whole company.",
-  "选择左侧部门查看成员，或在上方输入姓名或邮箱搜索全公司。": "Choose a department on the left to see its members, or type a name or address above to search the whole company."
+  "选择左侧部门查看成员，或在上方输入姓名或邮箱搜索全公司。": "Choose a department on the left to see its members, or type a name or address above to search the whole company.",
+  "这一页的改动还没有保存。可以留在这里改好，也可以放弃这些改动。": "The changes on this page are not saved. You can stay and correct them, or discard them."
 };

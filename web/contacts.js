@@ -170,6 +170,7 @@ function showContactsHint() {
 
 async function openDepartment(dn, name, refresh = false) {
   const token = ++CT.token;
+  CT.searching = false;
   CT.mode = 'dept'; CT.dn = dn; CT.title = name; CT.person = null; CT.page = null;
   updateContactsSearch();
   renderTree();
@@ -194,7 +195,7 @@ function showMembers(page) {
   drawMembers();
 }
 function showPersonal() {
-  CT.token++; CT.mode = 'personal'; CT.dn = null; CT.title = T('个人通讯录'); CT.rows = CT.personal; CT.total = CT.personal.length; CT.person = null;
+  CT.token++; CT.searching = false; CT.mode = 'personal'; CT.dn = null; CT.title = T('个人通讯录'); CT.rows = CT.personal; CT.total = CT.personal.length; CT.person = null;
   updateContactsSearch(); renderTree(); $('#ct-title').textContent = T('个人通讯录'); drawMembers();
 }
 function showPersonalRows(pab) {
@@ -298,21 +299,23 @@ $('#ct-list').addEventListener('dblclick', (e) => {
 let ctTimer = null;
 $('#ct-search').addEventListener('input', (e) => {
   clearTimeout(ctTimer);
-  if (CT.mode === 'search' && !$('#ct-search').value.trim()) {
+  if ((CT.mode === 'search' || CT.searching) && !$('#ct-search').value.trim()) {
     const back = CT.prevMode || 'dept';
     if (back === 'personal') showPersonal();
     else if (back === 'groups') showGroups();
     else if (CT.dn) openDepartment(CT.dn, CT.title);
-    else { CT.mode = 'dept'; showContactsHint(); }
+    else { CT.token++; CT.searching = false; CT.mode = 'dept'; showContactsHint(); }
     return;
   }
   if (e.isComposing) return;  // Half-typed pinyin is not a name yet; compositionend comes next.
-  // Nobody here by that name: the whole company is searched by itself.
+  // Nobody here by that name: the whole company is searched by itself, unless another list was opened meanwhile.
+  const token = CT.token;
   ctTimer = setTimeout(() => {
+    if (token !== CT.token && !CT.searching) return;
     if (CT.mode === 'groups') { drawGroups(); return; }
     if (CT.mode !== 'search') { drawMembers(); if ($('#ct-list .ct-row')) return; }
     const q = $('#ct-search').value.trim();
-    if (q.length > 1) ctTimer = setTimeout(() => searchCompany(q), 380);
+    if (q.length > 1) ctTimer = setTimeout(() => { if (token === CT.token || CT.searching) searchCompany(q); }, 380);
   }, 120);
 });
 $('#ct-search').addEventListener('compositionend', (e) => e.target.dispatchEvent(new Event('input')));
@@ -326,6 +329,7 @@ $('#ct-search').addEventListener('keydown', (e) => {
 async function searchCompany(q) {
   if (CT.mode !== 'search') CT.prevMode = CT.mode;
   const token = ++CT.token;
+  CT.searching = true;
   $('#ct-title').textContent = T('全公司搜索'); $('#ct-sub').textContent = T('正在搜索…');
   try {
     const rows = await api('findPeople', { query: q });
@@ -333,7 +337,8 @@ async function searchCompany(q) {
     CT.mode = 'search'; CT.rows = rows; CT.total = rows.length; CT.person = null; renderTree();
     drawMembers();  // Every server match is shown (the directory also matches pinyin).
     $('#ct-sub').textContent = T`${rows.length} 人` + (rows.length >= 20 ? T(' · 最多显示 20 人') : '');
-  } catch (err) { if (token === CT.token) { $('#ct-sub').textContent = ''; fail(err); } }
+  } catch (err) { if (token === CT.token) { $('#ct-title').textContent = CT.mode === 'search' ? T('全公司搜索') : CT.title || T('通讯录'); $('#ct-sub').textContent = ''; fail(err); } }
+  finally { if (token === CT.token) CT.searching = false; }
 }
 
 // A colleague's details come from the directory (backend.person: encrypted cache,

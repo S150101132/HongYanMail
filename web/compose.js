@@ -169,7 +169,7 @@ $('#cmp-image').onclick = async () => {
     if (!picked.length) return;
     insertImageData(picked.filter(isBodyImage), range);
     const others = picked.filter((a) => !isBodyImage(a));
-    if (others.length) { addAttachments(others); toast(T('不是图片的文件已作为附件添加')); }
+    if (others.length && addAttachments(others)) toast(T('不是图片的文件已作为附件添加'));
   } catch (err) { fail(err); }
 };
 

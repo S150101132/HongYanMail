@@ -452,10 +452,10 @@ async function summarizeMessage(m, opts = {}) {
   const current = S.ai.get(m.id);
   if (current && current.loading) return;
   if (current && !current.kind && !current.error && !opts.refresh) { S.ai.delete(m.id); renderAiPanel(m); return; }
+  S.ai.set(m.id, { loading: true });  // Also while asking, so a second press starts nothing.
   const allow = await allowEncrypted(m, T('总结'));
-  if (allow === null) return;
-  S.ai.set(m.id, { loading: true });
-  renderAiPanel(m);
+  if (allow === null) { if (current) S.ai.set(m.id, current); else S.ai.delete(m.id); return; }
+  if (S.message && S.message.id === m.id) renderAiPanel(S.message);
   try {
     S.ai.set(m.id, await api('summarize', { mid: m.id, allow_encrypted: allow, refresh: !!opts.refresh }));
   } catch (err) {
@@ -518,8 +518,12 @@ function fillModels(current, ids) {
 $('#ai-model-list').onchange = (e) => {
   const manual = !e.target.value;
   $('#ai-model').classList.toggle('hidden', !manual);
+  if (manual) { $('#ai-model').value = ''; $('#ai-model').focus(); return; }
+  const model = $('#ai-model').value = e.target.value;
+  // A key or an address still being typed is saved together with the model, by the button or on closing.
+  if ($('#ai-key').value.trim() || $('#ai-base').value.trim() !== (aiState.base || '')) { aiDirty = true; return; }
   aiDirty = false;
-  if (manual) { $('#ai-model').value = ''; $('#ai-model').focus(); } else { $('#ai-model').value = e.target.value; api('setAiSettings', { model: e.target.value }).then(settingsSaved, fail); }
+  api('setAiSettings', { model }).then(() => { aiState.model = model; settingsSaved(); }, fail);
 };
 function aiValues() {
   const values = { base_url: $('#ai-base').value.trim(), model: $('#ai-model').value.trim() };
@@ -780,7 +784,7 @@ function planCard(p, turn, j) {
     foot = `<span class="plan-ok">${T`已执行 ${o.done.length} 项${o.failed.length ? T`，${o.failed.length} 项没有执行` : ''}`}</span>` +
       `<span class="muted small">${T`核验通过：未完成 ${c.open} · 已完成 ${c.done} · 已取消 ${c.canceled}`}</span><span class="spacer"></span>` +
       `<button class="btn ghost sm" ${at} data-plan-act="verify">${T('核验结果')}</button>` +
-      (p.undone ? `<span class="muted small">${T('已撤销')}</span>` : p.seqs && p.seqs.length ? `<button class="btn ghost sm" ${at} data-plan-act="undo">${T('撤销')}</button>` : '');
+      (p.undone ? `<span class="muted small">${T('已撤销')}</span>` : p.seqs && p.seqs.length ? `<button class="btn ghost sm" ${at} data-plan-act="undo"${p.undoing ? ' disabled' : ''}>${T('撤销')}</button>` : '');
   } else if (p.state === 'off') foot = `<span class="muted small">${esc(p.note)}</span>`;
   else if (ready) {
     foot = `<span class="muted small">${picking ? T('取消勾选的项不会执行；依赖新任务的项要和新任务一起执行') : T('点「执行」后才会写入任务清单')}</span><span class="spacer"></span>` +
@@ -925,6 +929,11 @@ async function runPlan(p) {
   try { p.nudge = await api('assistantNudge', { nudge: p.outcome.nudge }); } catch (err) { return; }  // Only a reminder.
   if (p.nudge) patchPlanObj(p);
 }
+async function planUndo(p) {
+  if (p.undoing || p.undone) return;
+  p.undoing = true; patchPlanObj(p);
+  p.undone = await undoTasks(p.seqs); p.undoing = false; patchPlanObj(p);
+}
 // A newer plan for the same tasks replaces an older one still waiting (the backend dropped it too).
 function supersedePlans(result) {
   const ids = new Set((result.plans || []).flatMap((p) => (p.preview || []).map((x) => x.op !== 'create' && x.id)).filter(Boolean));
@@ -1059,7 +1068,7 @@ $('#ask-out').addEventListener('click', async (e) => {
     else if (planAct.dataset.planAct === 'link') linkRun(p);
     else if (planAct.dataset.planAct === 'remember') rememberRun(p);
     else if (planAct.dataset.planAct === 'mail') mailRun(p);
-    else if (planAct.dataset.planAct === 'undo') { if (p.kind === 'mail') mailUndo(p); else if (!p.undone && await undoTasks(p.seqs)) { p.undone = true; patchPlanObj(p); } }
+    else if (planAct.dataset.planAct === 'undo') { if (p.kind === 'mail') mailUndo(p); else planUndo(p); }
     else if (planAct.dataset.planAct.startsWith('nudge-')) nudgeAct(p, turn, planAct.dataset.planAct);
     else if (planAct.dataset.planAct === 'skip') { p.state = 'off'; p.note = p.kind === 'link' ? T('没有关联。') : p.kind === 'remember' ? T('没有记。') : T('没有起草。'); patchPlanObj(p); }
     else { p.state = 'off'; p.note = T('没有执行。在下面说说要怎么改，例如「日期改成昨天」。'); patchPlanObj(p); $('#ask-input').focus(); }

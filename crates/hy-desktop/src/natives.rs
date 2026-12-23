@@ -98,8 +98,8 @@ fn token(params: &Map<String, Value>) -> AppResult<u64> {
 }
 
 static LAST_SAVE_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// 最近通过系统对话框选中的证书路径，只允许在紧接着的解锁调用里使用。
-static PICKED_CERT: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// 本次运行里通过系统对话框选过的证书；解锁只认这里面的。
+static PICKED_CERT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn writable(dir: &Path) -> bool {
     std::fs::create_dir_all(dir).is_ok() && {
@@ -338,7 +338,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             let mut out = Vec::new();
             for path in dialog.pick_files().unwrap_or_default() {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
+                let size = std::fs::metadata(&path).map_err(io_error)?.len();
                 if size > 10 * 1024 * 1024 {
                     // 超过 10 MB 的文件不读入内存，只带名字和大小给页面逐个提示，其余正常添加。
                     out.push(json!({"name": name, "type": media_type(&name), "size": size, "data": ""}));
@@ -354,16 +354,14 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
             let given = str_arg(params, "path");
             if !given.is_empty() {
                 let picked = PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                let Some(path) = picked.filter(|p| p.display().to_string() == given) else {
+                let Some(path) = picked.into_iter().find(|p| p.display().to_string() == given) else {
                     return Err(ErrorCode::InvalidRequest.into());
                 };
-                let status = app.unlock_certificate(
+                app.unlock_certificate(
                     &path.display().to_string(),
                     str_arg(params, "password"),
                     bool_arg(params, "remember"),
-                )?;
-                *PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                status
+                )?
             } else {
                 let start = app
                     .call("certificateStatus", &Map::new())
@@ -388,7 +386,7 @@ pub fn call(app: &App, method: &str, params: &Map<String, Value>, window: &dyn F
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     json!({"path": path.display().to_string(), "name": name})
                 });
-                *PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = picked;
+                PICKED_CERT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(picked);
                 shown
             }
         }

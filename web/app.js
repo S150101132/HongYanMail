@@ -115,7 +115,8 @@ function toast(text, opts = {}) {
   const active = () => $$('.toast:not(.leaving)', box);
   const key = `${opts.error ? 1 : 0}|${text}|${(opts.action && opts.action.label) || ''}`;
   const life = opts.ms || (opts.action ? 8000 : opts.error ? 6000 : 3500);
-  if (!opts.expire && !opts.onClose) {
+  // The same words with an 撤销 or 继续写 still belong to different mail: each keeps its own.
+  if (!opts.expire && !opts.onClose && !(opts.action && (!opts.error || opts.action.label === T('撤销')))) {
     const same = active().find((t) => !t.classList.contains('hold') && !t.dataset.expire && !t.dataset.unique && t.dataset.toastKey === key);
     if (same && same._refresh) { same._refresh(opts, life); return same; }
   }
@@ -1729,14 +1730,14 @@ async function moveMessage(id, folderId, undo) {
     const from = r && r.fid;
     await api('move', { mid: id, folder_id: String(folderId) });
     if (r) r.fid = String(folderId);
-    if (undo) { toast(T('已撤销')); if (S.search) runSearch(S.search); else loadList(true); }
+    if (undo) { toast(T('已撤销')); if (S.search) runSearch(S.search); else if (!S.local) loadList(true); }
     else {
       if (S.search) renderList();
       toast(T`已移到「${(folderById(folderId) || {}).name || T('文件夹')}」`, { action: from ? { label: T('撤销'), run: () => moveMessage(id, from, true) } : null });
     }
     api('folders').then((f) => { S.folders = f; renderFolders(); }).catch(() => {});
     if (boxOf(folderId)) loadShared();
-  } catch (err) { fail(err); if (S.search) runSearch(S.search); else loadList(true); }
+  } catch (err) { fail(err); if (S.search) runSearch(S.search); else if (!S.local) loadList(true); }
 }
 async function pickFolder(id) {
   const r = rowOf(id) || {};
@@ -1843,8 +1844,8 @@ async function batchMove(folderId, opts = {}) {
     const name = (folderById(target) || {}).name || (opts.delete ? T('已删除') : T('文件夹'));
     toast(T`已将 ${res.done.length} 封移到「${name}」` + (res.failed.length ? T`，${res.failed.length} 封未完成` : ''),
       { ms: 8000, error: !!res.failed.length, action: res.done.length ? { label: T('撤销'), run: () => undoMove(res.done, origin) } : null });
-    if (res.failed.length) loadList(true);
-  } catch (err) { fail(err); loadList(true); }
+    if (res.failed.length && !S.local) loadList(true);
+  } catch (err) { fail(err); if (!S.local) loadList(true); }
 }
 async function undoMove(ids, origin) {
   const groups = new Map();
@@ -1853,7 +1854,7 @@ async function undoMove(ids, origin) {
     for (const [fid, group] of groups) { const res = await api('move', { mid: group, folder_id: fid }); if (res.folders.length) S.folders = res.folders; }
     renderFolders(); toast(T('已撤销'));
   } catch (err) { fail(err); }
-  if (S.search) runSearch(S.search); else loadList(true);
+  if (S.search) runSearch(S.search); else if (!S.local) loadList(true);
 }
 async function pickBatchFolder() {
   const n = S.multi.size;
@@ -2187,6 +2188,22 @@ function renderAtts() {
   const total = atts.reduce((s, a) => s + (a.size || 0), 0);
   $('#cmp-size').textContent = atts.length ? T`${atts.length} 个附件 · ${size(total)}` : '';
 }
+// A selection as positions in the tree, so that it can be found again after the same HTML is put back.
+function caretPath(root) {
+  const s = getSelection(); if (!s.rangeCount || !root.contains(s.anchorNode) || !root.contains(s.focusNode)) return null;
+  root.normalize();  // As it will be read back: neighbouring text in one piece.
+  const path = (n) => { const out = []; for (; n !== root; n = n.parentNode) out.unshift([...n.parentNode.childNodes].indexOf(n)); return out; };
+  const r = s.getRangeAt(0);
+  return [[path(r.startContainer), r.startOffset], [path(r.endContainer), r.endOffset]];
+}
+function setCaret(root, at) {
+  const r = document.createRange(), s = getSelection();
+  try {
+    const [a, b] = at.map(([path, off]) => [path.reduce((n, i) => n.childNodes[i], root), off]);
+    r.setStart(...a); r.setEnd(...b);
+  } catch (e) { r.selectNodeContents(root); r.collapse(false); }
+  s.removeAllRanges(); s.addRange(r);
+}
 function addAttachments(list) {
   const atts = C.draft.attachments || (C.draft.attachments = []), big = [];
   let added = 0;
@@ -2196,10 +2213,11 @@ function addAttachments(list) {
   }
   if (big.length === 1) toast(T`「${big[0]}」超过 10 MB，未添加`, { error: true });
   else if (big.length > 1) toast(T`${big.map((n) => T`「${n}」`).join(T('、'))}超过 10 MB，未添加`, { error: true });
-  if (!added) return;
+  if (!added) return 0;
   const total = atts.reduce((s, a) => s + (a.size || 0), 0);
   if (total > 20 * 1048576 || atts.length > 20) toast(T('附件总计不能超过 20 MB / 20 个，发送前请删减'), { error: true });
   C.dirty = true; renderAtts();
+  return added;
 }
 $('#cmp-attach').onclick = async () => { try { const files = await api('pickFiles'); if (files.length) addAttachments(files); } catch (err) { fail(err); } };
 function readFile(file) {
@@ -2247,14 +2265,14 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
   if (!keepPlain && (!types.includes('text/html') || types.includes('vscode-editor-data')) && !(e.clipboardData.files || []).length && mdLooksLike(plain)) {
     e.preventDefault();
     const ed = $('#cmp-editor'), raw = plain.replace(/\r\n?/g, '\n');
+    const before = ed.innerHTML, at = caretPath(ed);
     const md = tbPaste(mdToHtml(plain));  // Its tables get the same look as any other.
     document.execCommand('insertHTML', false, md ? md.html : mdToHtml(plain));
     C.dirty = true;
     const after = ed.innerHTML;
     toast(T('已按 Markdown 排版'), { ms: 8000, action: { label: T('改用原文'), run: () => {
       if (ed.innerHTML !== after) { toast(T('正文已经改动，无法自动替换')); return; }
-      ed.focus();
-      document.execCommand('undo');
+      ed.innerHTML = before; ed.focus(); setCaret(ed, at);  // Not the browser's undo: that may take back the subject or the recipients.
       document.execCommand('insertText', false, raw);
       C.dirty = true;
     } } });
@@ -2290,7 +2308,7 @@ $('#cmp-editor').addEventListener('paste', async (e) => {
   e.preventDefault();
   const images = files.filter(isBodyImage), others = files.filter((f) => !isBodyImage(f));
   if (images.length) await insertImageFiles(images);
-  if (others.length) { addAttachments(await Promise.all(others.map(readFile))); toast(T('粘贴的文件已作为附件添加')); }
+  if (others.length && addAttachments(await Promise.all(others.map(readFile)))) toast(T('粘贴的文件已作为附件添加'));
 });
 $('#cmp-editor').addEventListener('keydown', (e) => { C.plainPaste = e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'v'; });
 $('#cmp-editor').addEventListener('input', () => { C.dirty = true; });
@@ -2723,9 +2741,14 @@ async function closeSettings() {
   try {
     if (typeof hideImageTools === 'function') hideImageTools();
     saveSettingsNow();
-    if (typeof AR !== 'undefined' && AR.saveIfDirty && !(await AR.saveIfDirty())) return;
-    if (typeof saveAiIfDirty === 'function' && !(await saveAiIfDirty())) return;
-    if (typeof saveNoteIfDirty === 'function' && !(await saveNoteIfDirty())) return;
+    // What cannot be saved as it is: stay and put it right, or let it go. Never a page that will not close.
+    for (const [save, drop] of [[() => AR.saveIfDirty(), () => AR.render()],
+      [saveAiIfDirty, () => { aiDirty = false; clearFormError($('[data-pane="ai"]'), $('#ai-error')); renderAiSettings(); }],
+      [saveNoteIfDirty, () => { NT.editing = false; ntEditor(); }]]) {
+      if (await save()) continue;
+      if (!(await confirmDialog(T('放弃未保存的修改？'), T('这一页的改动还没有保存。可以留在这里改好，也可以放弃这些改动。'), T('放弃'), true))) return;
+      drop();
+    }
     $('#settings').classList.add('hidden');
   } finally { settingsClosing = false; }
 }
@@ -2918,6 +2941,7 @@ on('askClose', async ({ tray }) => {
 on('compose', () => startCompose('new'));
 on('mailto', (addr) => startCompose('new', null, { to: [decodeURIComponent(addr || '')] }));
 on('showPending', () => showPending());
+on('showDrafts', () => { const f = S.folders.find((x) => x.role === 'drafts'); if (f) selectFolder(f.id); });
 on('openMessage', async (id) => {
   if (!id) return;
   const inbox = S.folders.find((f) => f.role === 'inbox');

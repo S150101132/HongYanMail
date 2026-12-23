@@ -1,6 +1,6 @@
 //! 收信的节奏和提醒：排队合并、推送与定时、收信后的预取，以及新邮件和后台发信该提醒什么。
 
-use crate::{Job, UserEvent, error_payload};
+use crate::{Job, NoticeTarget, UserEvent, error_payload};
 use hy_app::App;
 use hy_core::i18n::pick;
 use hy_core::say;
@@ -89,18 +89,26 @@ fn new_mail(polled: &Value) -> Option<(String, String, String)> {
     Some((say!("{n} 封新邮件", "{n} new messages"), subjects.join("\n"), id))
 }
 
-/// 后台发信的结果值得提醒什么：（标题，正文，有没有未发出的）。
-pub fn sent_notice(results: &[Value]) -> Option<(String, String, bool)> {
+/// 后台发信的结果值得提醒什么：（标题，正文，点开看哪里：待发送、草稿箱或不用看）。
+pub fn sent_notice(results: &[Value]) -> Option<(String, String, NoticeTarget)> {
     let state = |r: &Value| r["state"].as_str().unwrap_or_default().to_owned();
+    let title = || pick("邮件未发出", "Message not sent").to_owned();
+    if results.iter().any(|r| state(r) == "Unknown") {
+        let text = pick(
+            "发送结果待确认。点这里到「待发送」查看。",
+            "The result of sending is unknown. Click to check it in To send.",
+        );
+        return Some((title(), text.to_owned(), NoticeTarget::Pending));
+    }
     if results.iter().any(|r| !["Accepted", "Cancelled", "Queued"].contains(&state(r).as_str())) {
         let text = pick(
-            "有邮件发送失败或结果待确认，草稿已保留。打开鸿雁查看「待发送」。",
-            "A message failed to send or its result is unknown. The draft is kept; open Hongyan and check To send.",
+            "有邮件发送失败，草稿已保留在草稿箱。点这里打开。",
+            "A message failed to send. It is kept in Drafts; click to open.",
         );
-        return Some((pick("邮件未发出", "Message not sent").to_owned(), text.to_owned(), true));
+        return Some((title(), text.to_owned(), NoticeTarget::Drafts));
     }
     let done = results.iter().find(|r| state(r) == "Accepted")?;
-    Some((pick("邮件已发送", "Message sent").to_owned(), subject(done).to_owned(), false))
+    Some((pick("邮件已发送", "Message sent").to_owned(), subject(done).to_owned(), NoticeTarget::None))
 }
 
 /// 收一次信；成功后补发离线发件箱（原 internal:poll / internal:flush）。断网时 15 秒后重试。
@@ -125,8 +133,8 @@ pub fn poll(app: &Arc<App>, proxy: &EventLoopProxy<UserEvent>, serial: &mpsc::Se
                 && flushed["results"].as_array().is_some_and(|r| !r.is_empty())
             {
                 emit("outboxFlushed", &flushed);
-                if let Some((title, text, failed)) = sent_notice(rows(&flushed["results"])) {
-                    let _ = proxy.send_event(UserEvent::Sent(title, text, failed));
+                if let Some((title, text, open)) = sent_notice(rows(&flushed["results"])) {
+                    let _ = proxy.send_event(UserEvent::Sent(title, text, open));
                 }
             }
         }
@@ -164,9 +172,10 @@ mod tests {
     fn background_sends_report_failures_first() {
         let r = |state: &str| json!({"state": state, "subject": "S"});
         let ok = sent_notice(&[r("Accepted")]).unwrap();
-        assert_eq!((ok.0.as_str(), ok.2), ("邮件已发送", false));
+        assert_eq!((ok.0.as_str(), ok.2), ("邮件已发送", NoticeTarget::None));
         let bad = sent_notice(&[r("Accepted"), r("Error")]).unwrap();
-        assert_eq!((bad.0.as_str(), bad.2), ("邮件未发出", true));
+        assert_eq!((bad.0.as_str(), bad.2), ("邮件未发出", NoticeTarget::Drafts));
+        assert_eq!(sent_notice(&[r("Unknown")]).unwrap().2, NoticeTarget::Pending);
         assert_eq!(sent_notice(&[r("Queued"), r("Cancelled")]), None);
     }
 }
